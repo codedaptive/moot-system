@@ -6,13 +6,13 @@
 // One 256-bit data key per estate, keyed by the estate's file path (see
 // `estateAccount(for:)`), generated once and stored in the Keychain. Every
 // process that opens a given estate (the app and the managed server it spawns,
-// per ADR-005) derives the same account from the same estate path, loads the
+// per the app/engine boundary) derives the same account from the same estate path, loads the
 // same key, and passes it to `EstateEncryptionConfig.fullDatabase(key:)`, so
 // SQLCipher opens the file with one consistent key. Distinct estates get
 // distinct keys, mirroring the Rust port's per-estate `db.key`: a key compromise
 // is scoped to one estate, and deleting an estate disposes its key (`deleteKey`).
 //
-// Key protection (ADR-014):
+// Key protection:
 //   - `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` — the key is available
 //     to the resident process for background work after the first device unlock,
 //     never leaves the device, and is not synced to iCloud.
@@ -116,6 +116,36 @@ public struct KeychainKeyStore: Sendable {
         case let other:
             throw StorageError.backendError(underlying: "keychain: SecItemDelete failed (\(other))")
         }
+    }
+
+    /// Store a key that already exists for this estate under this account:
+    /// the relocation path, when an estate file moves and its key must follow
+    /// it to the account of the new path. Refuses a wrong-length key and an
+    /// account that already holds an item, so a relocation can never
+    /// overwrite a live key. Not the minting path; `loadOrCreateKey` is.
+    public func storeKey(_ key: Data) throws {
+        guard key.count == Self.keyByteCount else {
+            throw StorageError.backendError(
+                underlying: "keychain: refusing to store a key of \(key.count) bytes (expected \(Self.keyByteCount))")
+        }
+        switch addKey(key) {
+        case errSecSuccess:
+            return
+        case errSecDuplicateItem:
+            throw StorageError.backendError(underlying: "keychain: an item already exists for this estate account")
+        case let status:
+            throw StorageError.backendError(underlying: "keychain: SecItemAdd failed (\(status))")
+        }
+    }
+
+    /// Return the existing key if one has been minted, or nil if no key exists
+    /// for this estate. Never creates a new key — a nil return means the estate
+    /// has no Keychain entry, not that one was generated and discarded. Callers
+    /// that need read-without-mint semantics (e.g. inspection tools that must not
+    /// create key material as a side effect of opening an estate) use this method
+    /// instead of `loadOrCreateKey()`.
+    public func loadExistingKey() throws -> Data? {
+        try readKey()
     }
 
     // MARK: - Internals

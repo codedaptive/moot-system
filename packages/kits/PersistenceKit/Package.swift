@@ -7,20 +7,20 @@
 // swappable backends (SQLite, PostgreSQL, InMemory for tests).
 //
 // PersistenceKit owns no vector-search engine. Dense-embedding k-NN
-// lives solely in VectorKit (ADR-008 persistencekit-vector-contract-
+// lives solely in SynapseKit (SynapseKit-owned vector search persistencekit-vector-contract-
 // correction). Every backend instead guarantees the ACCOMMODATION
 // contract: it accommodates vector workloads' storage needs (vector-
 // payload round-trip, bulk hydration, count, delete) through the
 // general RowStore / BlobStore surfaces.
 //
-// Design per DECISION_STORAGEKIT_DESIGN_2026-05-19.md.
-// Eleven-kit graph per DECISION_KIT_GRAPH_REFACTOR_2026-05-19.md.
+// Design per the PersistenceKit storage surface.
+// Eleven-kit graph per current kit ownership.
 //
 // cp-persistencekit-report (2026-06-06): added IntellectusLib as a
 // package dependency so the PersistenceKit core target can emit
 // storage-health metrics via Intellectus.report(_:). IntellectusLib is
 // the zero-dep telemetry floor; adding it here is strictly
-// Authority: DECISION_LIFT_PACKAGE_SWIFT_RULE_2026-05-28 +
+// Authority: in-repository dependency direction +
 //            MANAGER_1.0_PLAN §4 (P2 self-report coverage for PersistenceKit).
 
 import PackageDescription
@@ -28,8 +28,8 @@ import PackageDescription
 let package = Package(
     name: "PersistenceKit",
     platforms: [
-        .macOS(.v26),
-        .iOS(.v26),
+        .macOS("27.0"),
+        .iOS("27.0"),
     ],
     products: [
         .library(name: "PersistenceKit", targets: ["PersistenceKit"]),
@@ -43,8 +43,14 @@ let package = Package(
         // Replication primitive (§5 full-snapshot flush/hydrate).
         // Depends only on the core PersistenceKit protocol surface — no backend
         .library(name: "PersistenceKitReplication", targets: ["PersistenceKitReplication"]),
+        // Test-support: faulting Storage/RowStore decorator for fail-closed
+        // pre-read tests. Not imported by production targets; exported so
+        // GeniusLocusKit's test target can inject query faults without
+        // modifying the Storage implementations.
+        .library(name: "PersistenceKitTestSupport", targets: ["PersistenceKitTestSupport"]),
     ],
     dependencies: [
+        .package(name: "MootProductIdentity", path: "../../libs/MootProductIdentity"),
         .package(path: "../../libs/SubstrateTypes"),
         .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.21.0"),
         // swift-nio-ssl: provides NIOSSLContext for PostgreSQL TLS (SECFIX-WS2-PK F3).
@@ -56,7 +62,7 @@ let package = Package(
         // health metrics (size, WAL, cache, tx stats) via Intellectus.report(_:),
         // which is a no-op when monitoring is disabled (the default). Off-path
         // cost: one Atomic<Bool> load + branch (~1 ns, lock-free). No lock on
-        // the off-path. Authority: DECISION_LIFT_PACKAGE_SWIFT_RULE_2026-05-28.
+        // the off-path. Authority: in-repository dependency direction.
         .package(name: "IntellectusLib", path: "../../libs/IntellectusLib"),
     ],
     targets: [
@@ -64,10 +70,11 @@ let package = Package(
         .target(
             name: "PersistenceKit",
             dependencies: [
+                .product(name: "MootProductIdentity", package: "MootProductIdentity"),
                 "SubstrateTypes",
                 // IntellectusLib: PersistenceKitTelemetry.swift emits storage-health
                 // metrics via Intellectus.report(_:). Zero cost when monitoring is
-                // disabled (the default). Authority: DECISION_LIFT_PACKAGE_SWIFT_RULE_2026-05-28.
+                // disabled (the default). Authority: in-repository dependency direction.
                 "IntellectusLib",
             ],
             path: "Sources/PersistenceKit"
@@ -99,6 +106,16 @@ let package = Package(
                 .define("SQLITE_HAS_CODEC"),
                 .define("SQLCIPHER_CRYPTO_CC"),
                 .define("SQLITE_TEMP_STORE", to: "2"),
+                // Raise the hard blob/text ceiling from SQLite's 1e9 default to
+                // the engine maximum (2^31-3). This is COMPILE-TIME and load
+                // bearing: sqlite3_limit() can only LOWER a limit below the
+                // compile-time max, never raise it — so the defensive
+                // sqlite3_limit(SQLITE_LIMIT_LENGTH, INT_MAX) call in
+                // SQLiteConnection is a silent no-op without this define
+                // after chunked basis persistence shipped, because OTHER
+                // unbounded blobs — matrix snapshots, migration progress
+                // records — share the same ceiling).
+                .define("SQLITE_MAX_LENGTH", to: "2147483645"),
                 // Mandatory for SQLCipher: wires the codec init/shutdown hooks.
                 .define("SQLITE_EXTRA_INIT", to: "sqlcipher_extra_init"),
                 .define("SQLITE_EXTRA_SHUTDOWN", to: "sqlcipher_extra_shutdown"),
@@ -130,7 +147,12 @@ let package = Package(
         ),
         .target(
             name: "PersistenceKitSQLite",
-            dependencies: ["PersistenceKit", "SubstrateTypes", "SQLCipher"],
+            dependencies: [
+                .product(name: "MootProductIdentity", package: "MootProductIdentity"),
+                "PersistenceKit",
+                "SubstrateTypes",
+                "SQLCipher",
+            ],
             path: "Sources/PersistenceKitSQLite"
         ),
         .target(
@@ -152,11 +174,15 @@ let package = Package(
 
         // Replication primitive (§5).
         // NET-NEW module — no existing target gains a dependency on it.
-        // Rationale: DECISION_LIFT_PACKAGE_SWIFT_RULE_2026-05-28 permits controlled
+        // Rationale: in-repository dependency direction permits controlled
         // intra-repo dependency additions when a recorded architectural decision requires it.
         .target(
             name: "PersistenceKitReplication",
-            dependencies: ["PersistenceKit", "SubstrateTypes"],
+            dependencies: [
+                .product(name: "MootProductIdentity", package: "MootProductIdentity"),
+                "PersistenceKit",
+                "SubstrateTypes",
+            ],
             path: "Sources/PersistenceKitReplication"
         ),
 
@@ -170,6 +196,15 @@ let package = Package(
             name: "PersistenceKitConformance",
             dependencies: ["PersistenceKit", "SubstrateTypes"],
             path: "Tests/PersistenceKitConformance"
+        ),
+        // Test-support target: faulting Storage/RowStore decorator.
+        // Placed beside PersistenceKitConformance (also a non-test target
+        // under Tests/) so GeniusLocusKit can import it as a library product
+        // without it being compiled into the production binary.
+        .target(
+            name: "PersistenceKitTestSupport",
+            dependencies: ["PersistenceKit"],
+            path: "Tests/PersistenceKitTestSupport"
         ),
         .testTarget(
             name: "PersistenceKitConformanceTests",
@@ -193,9 +228,11 @@ let package = Package(
             dependencies: [
                 "PersistenceKit",
                 "PersistenceKitSQLite",
-                // PersistenceKitInMemory: TransactionBoundaryTests uses InMemoryStorage
-                // as a comparison backend. Pre-existing implicit dep — made explicit here
-                // to fix the linker failure on SPM 6 strict mode. (MX-TAB-1 surfaced this.)
+                // PersistenceKitInMemory: TransactionBoundaryTests contrasts the SQLite
+                // transaction seam against the in-memory backend's no-op path, using
+                // InMemoryStorage as a comparison backend. Pre-existing implicit dep —
+                // made explicit here to fix the linker failure on SPM 6 strict mode.
+                // (MX-TAB-1 surfaced this.)
                 "PersistenceKitInMemory",
                 "PersistenceKitConformance",
                 "SubstrateTypes",
@@ -204,9 +241,6 @@ let package = Package(
                 "SQLCipher",
                 // IntellectusLib for telemetry isolation tests (GlobalTestLock + CapturingSink).
                 "IntellectusLib",
-                // InMemoryStorage: TransactionBoundaryTests contrasts the SQLite
-                // transaction seam against the in-memory backend's no-op path.
-                "PersistenceKitInMemory",
             ],
             path: "Tests/PersistenceKitSQLiteTests"
         ),

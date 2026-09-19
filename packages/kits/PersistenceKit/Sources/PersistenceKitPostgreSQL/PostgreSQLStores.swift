@@ -31,6 +31,26 @@ final class PostgreSQLRowStore: RowStore, Sendable {
         self.txn = txn
     }
 
+    /// Resolve the internal `RowKey` for a row about to be written, from its
+    /// primary-key column(s) and the values being written.
+    ///
+    /// Single-column PK only (composite/multi-column PKs are out of gap-5's
+    /// scope — Kong's guard — and fall through to the random-mint default,
+    /// unchanged). For a `.uuid`-typed PK, the value itself IS the key. For
+    /// a `.text`-typed PK, gap 5: previously this branch did not exist at
+    /// all — every `.text`-PK row (including a UUID-shaped one) got a fresh
+    /// random `RowKey`, forking row identity between the row actually
+    /// persisted and what observers/ConvergenceKit's federation gate saw.
+    /// `RowKeyDerivation.deterministicRowKey(from:)` parses a UUID-shaped
+    /// string directly, or derives a stable UUID from SHA-256 of the string
+    /// otherwise — see `RowKeyDerivation.swift` for the full rationale.
+    private static func resolveRowKey(primaryKey: [String], values: [String: TypedValue]) -> RowKey {
+        guard primaryKey.count == 1, let pkVal = values[primaryKey[0]] else { return UUID() }
+        if case .uuid(let u) = pkVal { return u }
+        if case .text(let s) = pkVal { return RowKeyDerivation.deterministicRowKey(from: s) }
+        return UUID()
+    }
+
     private func withConnection<T: Sendable>(_ block: @Sendable (PostgresConnection) async throws -> T) async throws -> T {
         if let txn { return try await block(txn.connection) }
         let conn = try await backend.pool.acquire()
@@ -57,7 +77,7 @@ final class PostgreSQLRowStore: RowStore, Sendable {
         // column and stamp the keyID before binding. No-op for plaintext. The
         // structural invariant then confirms a content row carries a keyID, so
         // the seam cannot silently write unreadable plaintext content.
-        let values = try encryptedForWrite(values, config: backend.encryptionConfig)
+        let values = try encryptedForWrite(values, table: table, config: backend.encryptionConfig)
         try assertContentKeyIDInvariant(values, table: table, config: backend.encryptionConfig)
         let cols = Array(values.keys).sorted()
         let placeholders = (1...cols.count).map { "$\($0)" }.joined(separator: ", ")
@@ -65,12 +85,7 @@ final class PostgreSQLRowStore: RowStore, Sendable {
         let sql = "INSERT INTO \"\(table)\" (\(colList)) VALUES (\(placeholders))"
         let bindings = cols.map { values[$0]! }
         let pk = await backend.primaryKey(for: table)
-        let key: RowKey
-        if pk.count == 1, let pkVal = values[pk[0]], case let .uuid(u) = pkVal {
-            key = u
-        } else {
-            key = UUID()
-        }
+        let key: RowKey = Self.resolveRowKey(primaryKey: pk, values: values)
         try await withConnection { conn in
             _ = try await conn.executeParameterized(sql, bindings: bindings, logger: Logger(label: "pg.row.insert"))
         }
@@ -84,10 +99,15 @@ final class PostgreSQLRowStore: RowStore, Sendable {
         try validatePSQLIdentifier(table)
         for name in values.keys { try validatePSQLIdentifier(name) }
         for name in conflictColumns { try validatePSQLIdentifier(name) }
-        // upsert is not wired to encrypt: in the LocusKit schema it is only
-        // called for non-content tables. The structural invariant guards
-        // against a future content-bearing upsert writing plaintext with a
-        // null keyID — it must extend the encryption seam first.
+        // At-rest encryption seam (Mode 2 / RowEncryption): seal this table's
+        // protected columns and stamp the keyID before binding, matching
+        // insert and update. The earlier design left upsert unwired on the
+        // assumption it only reached non-content tables; snapshot replication
+        // upserts drawer rows read back as plaintext, so that assumption was
+        // false and plaintext could reach an encrypting estate at rest.
+        let values = try encryptedForWrite(values, table: table, config: backend.encryptionConfig)
+        // Structural safety net beneath the seam: after sealing, protected
+        // text can only remain if the seam could not run.
         try assertContentKeyIDInvariant(values, table: table, config: backend.encryptionConfig)
         let cols = Array(values.keys).sorted()
         let placeholders = (1...cols.count).map { "$\($0)" }.joined(separator: ", ")
@@ -109,10 +129,7 @@ final class PostgreSQLRowStore: RowStore, Sendable {
             _ = try await conn.executeParameterized(sql, bindings: bindings, logger: Logger(label: "pg.row.upsert"))
         }
         let pk = await backend.primaryKey(for: table)
-        if pk.count == 1, let pkVal = values[pk[0]], case let .uuid(u) = pkVal {
-            return RowHandle(table: table, key: u)
-        }
-        return RowHandle(table: table, key: UUID())
+        return RowHandle(table: table, key: Self.resolveRowKey(primaryKey: pk, values: values))
     }
 
     func update(table: String, values: [String: TypedValue], where predicate: StoragePredicate) async throws -> Int {
@@ -120,10 +137,16 @@ final class PostgreSQLRowStore: RowStore, Sendable {
         // name and all value-map column names before interpolating into the UPDATE.
         try validatePSQLIdentifier(table)
         for name in values.keys { try validatePSQLIdentifier(name) }
-        // update does not run the encryption seam, so a content update on an
-        // encrypting estate would write plaintext with a null keyID. Guard it
-        // like the other write paths; all current callers update only
-        // bitmap/timestamp columns, so this is a no-op for them.
+        // At-rest encryption seam (Mode 2): UPDATE is a protected-text write
+        // path since ssc_facts joined the protected column set (an SSC-facts
+        // write is an UPDATE carrying "ssc_facts" text —
+        // SPEC_DISTILLATION_STORAGE §2/§7.2). The seam seals non-empty
+        // protected text and stamps keyID; it is a no-op for the
+        // bitmap/timestamp updates and for the expunge scrub (empty text is
+        // exempt). Mirrors the SQLite backend's updateRows wiring.
+        let values = try encryptedForWrite(values, table: table, config: backend.encryptionConfig)
+        // Structural content/keyID invariant (FUP-D): after the seam, a
+        // protected-text update on an encrypting estate must carry a keyID.
         try assertContentKeyIDInvariant(values, table: table, config: backend.encryptionConfig)
         let cols = Array(values.keys).sorted()
         var bindings: [TypedValue] = []
@@ -201,14 +224,17 @@ final class PostgreSQLRowStore: RowStore, Sendable {
         let _sql = sql
         let _bindings = bindings
         let _columns = columns
-        // Capture the encryption config for the @Sendable closure; the per-row
-        // decrypt seam reverses encryptedForWrite on read (no-op for plaintext).
+        // Capture the encryption config and the table for the @Sendable
+        // closure; the per-row decrypt seam reverses encryptedForWrite on
+        // read (no-op for plaintext) and selects its protected columns by
+        // table, so both values have to cross the closure boundary.
         let _encConfig = backend.encryptionConfig
+        let _table = table
         return try await withConnection { conn in
             let pgRows = try await conn.executeParameterized(_sql, bindings: _bindings, logger: Logger(label: "pg.row.query"))
             var out: [StorageRow] = []
             for try await row in pgRows {
-                let decoded = try decryptedForRead(decodeRow(row, columns: _columns), config: _encConfig)
+                let decoded = try decryptedForRead(decodeRow(row, columns: _columns), table: _table, config: _encConfig)
                 out.append(StorageRow(values: decoded))
             }
             return out

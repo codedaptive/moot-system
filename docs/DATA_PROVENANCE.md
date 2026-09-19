@@ -3,10 +3,10 @@
 
 This venue contains package source loaded by the public-library publisher.
 
-- Venue release: `v1.0.32`
+- Venue release: `v1.1.0`
 - Canonical source repository: `mootx01-ee`
-- Canonical source commit: `6fe29be84ff7ccdae2aaa0dcffb78ecada6076cb`
-- Source snapshot date: `2026-07-15T02:11:28-05:00`
+- Canonical source commit: `e5322216103157685d9f3a66a01b377add352e06`
+- Source snapshot date: `2026-09-18T21:32:44-05:00`
 - Publisher: `scripts/lib_publish/publish-libraries.py`
 - Venue license: Apache-2.0, subject to any exception recorded in
   [`LICENSES_THIRD_PARTY.md`](LICENSES_THIRD_PARTY.md)
@@ -16,6 +16,7 @@ This venue contains package source loaded by the public-library publisher.
 - `packages/kits/PersistenceKit`
 - `packages/kits/QueueKit`
 - `packages/kits/ConvergenceKit`
+- `packages/libs/EstateEncryption`
 - `packages/libs/ObserverSink`
 - `packages/libs/LoopbackHTTP`
 

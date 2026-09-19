@@ -5,6 +5,7 @@ members = [
     "packages/kits/ConvergenceKit/rust",
     "packages/kits/PersistenceKit/rust",
     "packages/kits/QueueKit/rust",
+    "packages/libs/EstateEncryption/rust",
     "packages/libs/ObserverSink/rust",
 ]
 

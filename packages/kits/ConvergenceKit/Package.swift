@@ -7,24 +7,29 @@
 // ecosystem), Federation (substrate-native CRDT exchange),
 // None (single-device passthrough).
 //
-// Design per DECISION_SYNCKIT_DESIGN_2026-05-19.md.
-// Eleven-kit graph per DECISION_KIT_GRAPH_REFACTOR_2026-05-19.md.
+// Design per the ConvergenceKit replication surface.
+// Eleven-kit graph per current kit ownership.
 
 import PackageDescription
 
 let package = Package(
     name: "ConvergenceKit",
     platforms: [
-        .macOS(.v26),
-        .iOS(.v26),
+        .macOS("27.0"),
+        .iOS("27.0"),
     ],
     products: [
         .library(name: "ConvergenceKit", targets: ["ConvergenceKit"]),
+        .library(
+            name: "ConvergenceKitAppleSecurity",
+            targets: ["ConvergenceKitAppleSecurity"]
+        ),
         .library(name: "ConvergenceKitNone", targets: ["ConvergenceKitNone"]),
         .library(name: "ConvergenceKitCloudKit", targets: ["ConvergenceKitCloudKit"]),
         .library(name: "ConvergenceKitFederation", targets: ["ConvergenceKitFederation"]),
     ],
     dependencies: [
+        .package(name: "MootProductIdentity", path: "../../libs/MootProductIdentity"),
         .package(path: "../../libs/SubstrateTypes"),
         .package(path: "../PersistenceKit"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
@@ -38,6 +43,14 @@ let package = Package(
                 .product(name: "PersistenceKit", package: "PersistenceKit"),
             ],
             path: "Sources/ConvergenceKit"
+        ),
+        .target(
+            name: "ConvergenceKitAppleSecurity",
+            dependencies: [
+                .product(name: "MootProductIdentity", package: "MootProductIdentity"),
+                "ConvergenceKit",
+            ],
+            path: "Sources/ConvergenceKitAppleSecurity"
         ),
 
         // Backends.
@@ -53,6 +66,7 @@ let package = Package(
         .target(
             name: "ConvergenceKitCloudKit",
             dependencies: [
+                .product(name: "MootProductIdentity", package: "MootProductIdentity"),
                 "ConvergenceKit",
                 "SubstrateTypes",
                 .product(name: "PersistenceKit", package: "PersistenceKit"),
@@ -62,6 +76,7 @@ let package = Package(
         .target(
             name: "ConvergenceKitFederation",
             dependencies: [
+                .product(name: "MootProductIdentity", package: "MootProductIdentity"),
                 "ConvergenceKit",
                 "SubstrateTypes",
                 .product(name: "PersistenceKit", package: "PersistenceKit"),
@@ -85,8 +100,22 @@ let package = Package(
         // Test targets.
         .testTarget(
             name: "ConvergenceKitTests",
-            dependencies: ["ConvergenceKit", "SubstrateTypes"],
+            dependencies: [
+                "ConvergenceKit",
+                "SubstrateTypes",
+                // SkewQueueTests uses InMemoryStorage to exercise PendingSkewQueue
+                // and SkewReplay in isolation (CVK-ICLOUD P3-M4).
+                .product(name: "PersistenceKitInMemory", package: "PersistenceKit"),
+            ],
             path: "Tests/ConvergenceKitTests"
+        ),
+        .testTarget(
+            name: "ConvergenceKitAppleSecurityTests",
+            dependencies: [
+                "ConvergenceKitAppleSecurity",
+                "ConvergenceKit",
+            ],
+            path: "Tests/ConvergenceKitAppleSecurityTests"
         ),
         .testTarget(
             name: "ConvergenceKitNoneTests",
@@ -105,6 +134,7 @@ let package = Package(
                 "ConvergenceKitCloudKit",
                 "ConvergenceKitConformance",
                 .product(name: "PersistenceKitInMemory", package: "PersistenceKit"),
+                .product(name: "PersistenceKitSQLite", package: "PersistenceKit"),
             ],
             path: "Tests/ConvergenceKitCloudKitTests"
         ),
@@ -113,10 +143,23 @@ let package = Package(
             dependencies: [
                 "ConvergenceKit",
                 "ConvergenceKitFederation",
+                // P5-M1b: needed to call CKSideSchema.ensure in retention tests that
+                // verify OutboxStore.deleteMatchingParked works when the CK outbox table
+                // exists on a storage instance also used by the Federation backend.
+                "ConvergenceKitCloudKit",
                 "ConvergenceKitConformance",
                 .product(name: "PersistenceKitInMemory", package: "PersistenceKit"),
             ],
             path: "Tests/ConvergenceKitFederationTests"
+        ),
+        .testTarget(
+            name: "ConvergenceKitSecretSyncConformanceTests",
+            dependencies: [
+                "ConvergenceKit",
+                "ConvergenceKitAppleSecurity",
+                "ConvergenceKitCloudKit",
+            ],
+            path: "Tests/ConvergenceKitSecretSyncConformanceTests"
         ),
     ]
 )

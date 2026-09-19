@@ -77,6 +77,10 @@ public final class SQLiteStorage: Storage, Sendable {
         try await backend.openSchema(schema)
     }
 
+    public func openExisting(schema: SchemaDeclaration) async throws {
+        try await backend.openExistingSchema(schema)
+    }
+
     public func close() async {
         await backend.close()
     }
@@ -87,6 +91,10 @@ public final class SQLiteStorage: Storage, Sendable {
 
     public func currentSchemaVersion(for kitID: String) async throws -> Int {
         try await backend.currentSchemaVersion(kitID: kitID)
+    }
+
+    public func renameSchemaKit(from oldKitID: String, to newKitID: String) async throws -> SchemaKitRenameOutcome {
+        try await backend.renameSchemaKit(from: oldKitID, to: newKitID)
     }
 
     public func migrate(to schema: SchemaDeclaration) async throws {
@@ -108,6 +116,10 @@ public final class SQLiteStorage: Storage, Sendable {
         }
         return result
     }
+
+    public func captureInventorySnapshot(limits: InventorySnapshotLimits) async throws -> InventorySnapshot {
+        try await backend.captureInventorySnapshot(limits: limits)
+    }
 }
 
 // MARK: - StorageIntrospection
@@ -128,6 +140,10 @@ extension SQLiteStorage: StorageIntrospection {
 actor SQLiteBackend {
     let connection: SQLiteConnection
     private var inTransaction: Bool = false
+    // Snapshot-test observation seam. This advances immediately before a
+    // complete database row is decoded, allowing the oversized-body test to
+    // prove that its rejection came from the length preflight.
+    private(set) var inventorySnapshotFullRowMaterializations: Int = 0
     /// Blob change notifications buffered while a transaction is open.
     ///
     /// putBlob/deleteBlob append here instead of calling notifyBlobChange
@@ -136,10 +152,19 @@ actor SQLiteBackend {
     /// writes never reach incremental replication sessions (SECFIX-WS2-PK F3).
     private var pendingBlobNotifications: [BlobChange] = []
     let observerRegistry: SQLiteObserverRegistry?
-    /// Retained on openSchema so queryRows can resolve declared
-    /// column types (bool, uuid, timestamp, bitmap, hlc, generated)
-    /// and decode each column to its proper TypedValue case.
-    private var schemaDeclaration: SchemaDeclaration?
+    /// All table declarations applied to this storage instance, keyed by table
+    /// name so schemas owned by multiple kits can share one estate.
+    ///
+    /// SQLite stores UUIDs and timestamps with TEXT affinity. The declaration
+    /// registry is therefore required at read time to recover their semantic
+    /// `TypedValue` cases. A single retained `SchemaDeclaration` is insufficient:
+    /// opening the application schema and later migrating ConvergenceKit's side
+    /// schema would otherwise leave `_ck_outbox.id` decoded as `.text`.
+    private struct RegisteredTableDeclaration {
+        let kitID: String
+        let table: TableDeclaration
+    }
+    private var tableDeclarations: [String: RegisteredTableDeclaration] = [:]
     /// `.plaintext` makes the crypto seam in insertRow/queryRows a no-op.
     let encryptionConfig: EstateEncryptionConfig
 
@@ -151,6 +176,188 @@ actor SQLiteBackend {
         self.connection = connection
         self.observerRegistry = observerRegistry
         self.encryptionConfig = encryptionConfig
+    }
+
+    /// Waits for any caller-owned transaction to finish, then performs both
+    /// reads synchronously on this actor's sole connection inside one SQLite
+    /// read transaction. No await occurs after BEGIN, so no other backend
+    /// operation can interleave with the two table reads.
+    func captureInventorySnapshot(limits: InventorySnapshotLimits) async throws -> InventorySnapshot {
+        var waitedNanos: UInt64 = 0
+        let waitLimitNanos: UInt64 = 60_000_000_000
+        while inTransaction {
+            guard waitedNanos < waitLimitNanos else {
+                throw StorageError.transactionConflict(
+                    detail: "inventory snapshot waited 60 s for active transaction")
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+            waitedNanos += 25_000_000
+        }
+
+        try connection.exec("BEGIN")
+        do {
+            var serializedBytes = 0
+            let drawers = try boundedInventoryRows(
+                table: InventorySnapshot.drawersTable,
+                limits: limits,
+                serializedBytes: &serializedBytes
+            )
+            let nodes = try boundedInventoryRows(
+                table: InventorySnapshot.nodesTable,
+                limits: limits,
+                serializedBytes: &serializedBytes
+            )
+            try connection.exec("COMMIT")
+            return InventorySnapshot(drawers: drawers, nodes: nodes)
+        } catch {
+            try? connection.exec("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func boundedInventoryRows(
+        table: String,
+        limits: InventorySnapshotLimits,
+        serializedBytes: inout Int
+    ) throws -> [StorageRow] {
+        try validateSQLIdentifier(table)
+        guard let schema = tableDeclarations[table]?.table else {
+            throw StorageError.invalidQuery(detail: "inventory snapshot: schema for \(table) not registered")
+        }
+        try preflightInventoryRows(
+            table: table,
+            schema: schema,
+            limits: limits,
+            serializedBytes: serializedBytes
+        )
+        let statement = try connection.prepareCached(
+            "SELECT * FROM \"\(table)\" LIMIT \(limits.maxRowsPerTable + 1)"
+        )
+        defer { statement.finalize() }
+
+        var rows: [StorageRow] = []
+        let columnCount = statement.columnCount()
+        while try statement.step() {
+            guard rows.count < limits.maxRowsPerTable else {
+                throw InventorySnapshotError.rowLimitExceeded(
+                    table: table,
+                    limit: limits.maxRowsPerTable
+                )
+            }
+            inventorySnapshotFullRowMaterializations += 1
+            var values: [String: TypedValue] = [:]
+            for index in 0..<columnCount {
+                let name = statement.columnName(index)
+                values[name] = try readColumn(
+                    stmt: statement,
+                    index: index,
+                    schema: schema,
+                    columnName: name,
+                    table: table
+                )
+            }
+            let decoded = try decryptedForRead(values, table: table, config: encryptionConfig)
+            let row = StorageRow(values: decoded)
+            let rowBytes = InventorySnapshot.serializedByteCount(of: row)
+            guard rowBytes <= limits.maxSerializedBytes - serializedBytes else {
+                throw InventorySnapshotError.byteLimitExceeded(limit: limits.maxSerializedBytes)
+            }
+            serializedBytes += rowBytes
+            rows.append(row)
+        }
+        return rows
+    }
+
+    /// Reject exact known canonical totals before `SELECT *`. SQLite stores
+    /// JSON as arbitrary BLOB, so strict UTF-8 validity cannot be decided in
+    /// SQL: that case contributes its raw byte count here, bounding its later
+    /// FFI acquisition, then the decoded row is exact-counted before retain.
+    private func preflightInventoryRows(
+        table: String,
+        schema: TableDeclaration,
+        limits: InventorySnapshotLimits,
+        serializedBytes: Int
+    ) throws {
+        let columns = schema.columns + schema.generatedColumns.map {
+            ColumnDeclaration(name: $0.name, type: $0.type, nullable: true)
+        }
+        guard !columns.isEmpty else { return }
+        let expressions = try columns.map { column -> String in
+            try validateSQLIdentifier(column.name)
+            let keyBytes = column.name.utf8.count + 1
+            let quoted = "\"\(column.name)\""
+            let bytes = "length(CAST(\(quoted) AS BLOB))"
+            let textEncoding = "(3.0 + length(CAST(\(bytes) AS TEXT)) + \(bytes))"
+            let blobEncoding = "(3.0 + length(CAST(\(bytes) AS TEXT)) + 2.0 * \(bytes))"
+            let integerEncoding = "(2.0 + length(CAST(\(quoted) AS TEXT)))"
+            // Mirror `readColumn`'s runtime-type fallback. This makes a wrong
+            // SQLite storage class contribute its raw body (or its exact
+            // canonical encoding) before `SELECT *`, rather than allowing an
+            // arbitrarily large corrupt scalar to reach the FFI read.
+            let runtimeEncoding = "CASE typeof(\(quoted)) WHEN 'integer' THEN \(integerEncoding) WHEN 'real' THEN 18.0 WHEN 'text' THEN \(textEncoding) WHEN 'blob' THEN \(blobEncoding) ELSE 1.0 END"
+            let boundedContribution: String
+            switch column.type {
+            case .text:
+                let plaintext = "(\(bytes) - 28)"
+                let plaintextEncoding = "(3.0 + length(CAST(\(plaintext) AS TEXT)) + \(plaintext))"
+                if encryptionConfig.usesRowCrypto,
+                   rowCryptoProtectedColumns(for: table).contains(column.name),
+                   columns.contains(where: { $0.name == rowCryptoKeyIDColumn }),
+                   let keyID = encryptionConfig.keyIdentifier {
+                    let escapedKeyID = keyID.replacingOccurrences(of: "'", with: "''")
+                    boundedContribution = "CASE WHEN typeof(\(quoted)) = 'blob' AND \"\(rowCryptoKeyIDColumn)\" = '\(escapedKeyID)' AND \(bytes) >= 28 THEN \(plaintextEncoding) ELSE \(runtimeEncoding) END"
+                } else {
+                    boundedContribution = runtimeEncoding
+                }
+            case .blob:
+                boundedContribution = runtimeEncoding
+            case .json:
+                // A valid JSON UTF-8 body is at least this large; invalid
+                // UTF-8 expands to hex and is caught by exact post-read count.
+                boundedContribution = "CASE WHEN typeof(\(quoted)) = 'blob' THEN \(bytes) ELSE \(runtimeEncoding) END"
+            case .uuid:
+                boundedContribution = "CASE WHEN typeof(\(quoted)) = 'text' AND \(bytes) = 36 THEN 38.0 ELSE \(runtimeEncoding) END"
+            case .float:
+                boundedContribution = runtimeEncoding
+            case .bool:
+                boundedContribution = "CASE WHEN typeof(\(quoted)) = 'integer' THEN 3.0 ELSE \(runtimeEncoding) END"
+            case .int, .bitmap:
+                boundedContribution = runtimeEncoding
+            case .hlc:
+                // HLC stores UInt64 bits in SQLite's signed Int64 slot. For a
+                // negative stored integer, the unsigned canonical decimal has
+                // 19 digits through 9_999_999_999_999_999_999 and 20 above.
+                // Counting the stored minus sign would overcount the high-bit
+                // boundary by one and reject an exact canonical fit.
+                let unsignedDigits = "CASE WHEN \(quoted) < -8446744073709551616 THEN 19.0 WHEN \(quoted) < 0 THEN 20.0 ELSE length(CAST(\(quoted) AS TEXT)) END"
+                boundedContribution = "CASE WHEN typeof(\(quoted)) = 'integer' THEN 2.0 + \(unsignedDigits) ELSE \(runtimeEncoding) END"
+            case .timestamp:
+                // Accepted RFC-3339 text is 20 or 24 bytes while canonical
+                // epoch-millisecond encoding can be as short as `s:0`.
+                // Subtracting at most 21 bytes preserves every exact canonical fit, yet any
+                // corrupt text admitted to the row read is bounded by the
+                // remaining budget plus that fixed parser-width allowance.
+                boundedContribution = "CASE WHEN typeof(\(quoted)) = 'text' THEN MAX(\(bytes) - 21, 0) ELSE \(runtimeEncoding) END"
+            case .fingerprint:
+                boundedContribution = "CASE WHEN typeof(\(quoted)) = 'blob' AND \(bytes) = 32 THEN 66.0 ELSE \(runtimeEncoding) END"
+            }
+            return "CASE WHEN \(quoted) IS NULL THEN \(Double(keyBytes + 1)) ELSE \(Double(keyBytes)) + \(boundedContribution) END"
+        }
+        let separators = max(columns.count - 1, 0)
+        let rowBoundedBytes = "(\(expressions.joined(separator: " + ")) + \(Double(separators)))"
+        let remainingBytes = limits.maxSerializedBytes - serializedBytes
+        let statement = try connection.prepareCached(
+            "SELECT COUNT(*), CASE WHEN COALESCE(SUM(\(rowBoundedBytes)), 0.0) > \(Double(remainingBytes)) THEN 1 ELSE 0 END FROM \"\(table)\""
+        )
+        defer { statement.finalize() }
+        guard try statement.step() else { return }
+        let count = statement.columnInt64(0)
+        guard count <= Int64(limits.maxRowsPerTable) else {
+            throw InventorySnapshotError.rowLimitExceeded(table: table, limit: limits.maxRowsPerTable)
+        }
+        guard statement.columnInt64(1) == 0 else {
+            throw InventorySnapshotError.byteLimitExceeded(limit: limits.maxSerializedBytes)
+        }
     }
 
     private func notifyObservers(_ change: TableChange) {
@@ -185,8 +392,35 @@ actor SQLiteBackend {
 
     // MARK: - Schema and migrations
 
+    func openExistingSchema(_ schema: SchemaDeclaration) throws {
+        guard try currentSchemaVersion(kitID: schema.kitID) == schema.version else {
+            throw StorageError.constraintViolation(detail: "frozen schema requires migration: \(schema.kitID)")
+        }
+        for table in schema.tables {
+            let quoted = table.name.replacingOccurrences(of: "\"", with: "\"\"")
+            let statement = try connection.prepare("PRAGMA table_xinfo(\"\(quoted)\")")
+            var columns: [String: String] = [:]
+            while try statement.step() {
+                if let name = statement.columnText(1) { columns[name] = statement.columnText(2)?.uppercased() ?? "" }
+            }
+            statement.finalize()
+            guard !columns.isEmpty, table.columns.allSatisfy({ column in
+                let storedType = columns[column.name]
+                // Shipped migrations (including Synapse vectors v6) declare
+                // JSON extension columns as TEXT; fresh declarations use BLOB.
+                // Both are supported persisted representations. Frozen opening
+                // must admit either without rewriting a current estate.
+                return storedType == SQLiteSchema.nativeType(column.type)
+                    || (column.type == .json && storedType == "TEXT")
+            }) else {
+                throw StorageError.constraintViolation(detail: "frozen schema is incomplete: \(table.name)")
+            }
+        }
+        try registerTableDeclarations(from: schema)
+    }
+
     func openSchema(_ schema: SchemaDeclaration) throws {
-        self.schemaDeclaration = schema
+        try registerTableDeclarations(from: schema)
         // Internal tables first.
         try connection.exec(SQLiteSchema.migrationsTableSQL)
         try connection.exec(SQLiteSchema.auditTableSQL)
@@ -240,13 +474,11 @@ actor SQLiteBackend {
     }
 
     func applyMigrations(_ schema: SchemaDeclaration) throws {
-        // Retain the schema declaration so queryRows can resolve declared column
-        // types (bool, uuid, timestamp, bitmap, hlc) when migrate(to:) is called
-        // directly without a prior openSchema call. openSchema also sets this;
-        // keeping both sites in sync ensures the hint is always present.
-        if schemaDeclaration == nil {
-            schemaDeclaration = schema
-        }
+        // Register every schema package before its tables are queried. Distinct
+        // kits accumulate declarations; a later version from the same kit
+        // replaces its prior full declaration so newly-added typed columns are
+        // decoded correctly.
+        try registerTableDeclarations(from: schema)
 
         // Ensure the migrations bookkeeping table and all user-declared tables
         // exist before running pending migration steps. This matches the Rust
@@ -263,6 +495,7 @@ actor SQLiteBackend {
         // so the existing callers that invoke migrate(to:) after open(schema:) are
         // unaffected.
         try connection.exec(SQLiteSchema.migrationsTableSQL)
+        try normalizeLegacyMigrationTimestamps()
         for table in schema.tables {
             try connection.exec(SQLiteSchema.createTable(table))
             for trigger in SQLiteSchema.appendOnlyTriggers(table) {
@@ -304,6 +537,96 @@ actor SQLiteBackend {
         }
     }
 
+    /// Normalize ledger timestamps written by pre-convergence SQLite ports.
+    ///
+    /// The ledger's public readers only require its version, so legacy
+    /// INTEGER epoch-millisecond values remain readable while this schema
+    /// application rewrites them to the canonical TEXT representation. Rust
+    /// builds that wrote the epoch sentinel also carry no useful applied-at
+    /// instant, so replace that exact value with this migration's timestamp.
+    /// Both predicates are false after the rewrite, making repeat opens no-ops.
+    private func normalizeLegacyMigrationTimestamps() throws {
+        let stmt = try connection.prepare("""
+            UPDATE "_storagekit_migrations"
+            SET "applied_at" = CASE
+                WHEN typeof("applied_at") = 'integer'
+                    THEN strftime('%Y-%m-%dT%H:%M:%S',
+                        CASE WHEN "applied_at" < 0 AND "applied_at" % 1000 != 0
+                             THEN "applied_at" / 1000 - 1
+                             ELSE "applied_at" / 1000
+                        END,
+                        'unixepoch'
+                    ) || printf('.%03dZ',
+                        CASE WHEN "applied_at" < 0 AND "applied_at" % 1000 != 0
+                             THEN 1000 + "applied_at" % 1000
+                             ELSE "applied_at" % 1000
+                        END
+                    )
+                WHEN typeof("applied_at") = 'text'
+                    AND "applied_at" = '1970-01-01T00:00:00.000Z'
+                    THEN ?
+                ELSE "applied_at"
+            END
+            WHERE typeof("applied_at") = 'integer'
+               OR (typeof("applied_at") = 'text'
+                   AND "applied_at" = '1970-01-01T00:00:00.000Z')
+            """)
+        defer { stmt.finalize() }
+        try stmt.bind(.text(ISO8601.string(from: Date())), at: 1)
+        _ = try stmt.step()
+    }
+
+    /// Add a schema package's tables to the read-time type registry.
+    ///
+    /// Different kits may intentionally share an identical declaration, but a
+    /// differing layout under the same SQLite table name is ambiguous and must
+    /// fail before DDL or data access. The same kit may replace its declaration
+    /// during a forward schema migration because the incoming declaration is the
+    /// authoritative full layout at the target version.
+    private func registerTableDeclarations(from schema: SchemaDeclaration) throws {
+        for table in schema.tables {
+            if let existing = tableDeclarations[table.name] {
+                if existing.kitID == schema.kitID {
+                    tableDeclarations[table.name] = RegisteredTableDeclaration(
+                        kitID: schema.kitID,
+                        table: table
+                    )
+                } else if !tableLayoutsMatch(existing.table, table) {
+                    throw StorageError.constraintViolation(
+                        detail: "table \(table.name) has conflicting declarations from "
+                            + "\(existing.kitID) and \(schema.kitID)"
+                    )
+                }
+            } else {
+                tableDeclarations[table.name] = RegisteredTableDeclaration(
+                    kitID: schema.kitID,
+                    table: table
+                )
+            }
+        }
+    }
+
+    /// Compare the complete persisted layout used by SQLite DDL and decoding.
+    private func tableLayoutsMatch(_ lhs: TableDeclaration, _ rhs: TableDeclaration) -> Bool {
+        guard
+            lhs.name == rhs.name,
+            lhs.primaryKey == rhs.primaryKey,
+            lhs.uniqueConstraints == rhs.uniqueConstraints,
+            lhs.generatedColumns == rhs.generatedColumns,
+            lhs.appendOnly == rhs.appendOnly,
+            lhs.hashable == rhs.hashable,
+            lhs.columns.count == rhs.columns.count
+        else { return false }
+
+        return zip(lhs.columns, rhs.columns).allSatisfy { left, right in
+            left.name == right.name
+                && left.type == right.type
+                && left.nullable == right.nullable
+                && left.defaultValue == right.defaultValue
+                && left.role == right.role
+        }
+    }
+
     private func applyOperation(_ op: SchemaOperation) throws {
         switch op {
         case .createTable(let decl):
@@ -324,6 +647,12 @@ actor SQLiteBackend {
             if !column.nullable { sql += " NOT NULL DEFAULT " + SQLiteSchema.literalSQL(column.defaultValue ?? .null) }
             try connection.exec(sql)
         case .dropColumn(let table, let columnName):
+            // Idempotent, the addColumn rule in reverse: a migration capsule
+            // replays a kit's ladder on estates that may already carry the
+            // drop (a fresh estate creates the latest layout, a re-run of the
+            // capsule finds the column gone). SQLite has no DROP COLUMN IF
+            // EXISTS, so probe the table's columns and skip when absent.
+            if try !columnExists(table: table, column: columnName) { break }
             try connection.exec("ALTER TABLE \"\(table)\" DROP COLUMN \"\(columnName)\"")
         case .renameColumn(let table, let from, let to):
             try connection.exec("ALTER TABLE \"\(table)\" RENAME COLUMN \"\(from)\" TO \"\(to)\"")
@@ -337,9 +666,9 @@ actor SQLiteBackend {
     }
 
     /// True when `table` already has a column named `column`.
-    /// Used to make `.addColumn` idempotent (SQLite lacks ADD COLUMN IF NOT
-    /// EXISTS). PRAGMA table_info returns one row per column; column index 1 is
-    /// the column name.
+    /// Used to make `.addColumn` and `.dropColumn` idempotent (SQLite lacks
+    /// ADD COLUMN IF NOT EXISTS and DROP COLUMN IF EXISTS). PRAGMA table_info
+    /// returns one row per column; column index 1 is the column name.
     private func columnExists(table: String, column: String) throws -> Bool {
         let stmt = try connection.prepare("PRAGMA table_info(\"\(table)\")")
         defer { stmt.finalize() }
@@ -362,6 +691,36 @@ actor SQLiteBackend {
             return Int(stmt.columnInt64(0))
         }
         return 0
+    }
+
+    /// The ledger row's version for `kitID`, or nil when the kit has no row.
+    /// Distinct from `currentSchemaVersion(kitID:)`, which folds "no row"
+    /// into 0; the rename below must tell the two apart.
+    private func ledgerVersion(kitID: String) throws -> Int? {
+        let stmt = try connection.prepare("SELECT \"version\" FROM \"_storagekit_migrations\" WHERE \"kit_id\" = ?")
+        defer { stmt.finalize() }
+        try stmt.bind(.text(kitID), at: 1)
+        if try stmt.step() { return Int(stmt.columnInt64(0)) }
+        return nil
+    }
+
+    /// Move the ledger row for `oldKitID` to `newKitID` (SPEC I-7a). The
+    /// presence checks and the UPDATE all run on this actor, so no other
+    /// ledger write can interleave between the conflict check and the
+    /// rewrite; `kit_id` is the table's primary key and the check above
+    /// guarantees the UPDATE cannot collide. `version` and `applied_at` are
+    /// untouched.
+    func renameSchemaKit(from oldKitID: String, to newKitID: String) throws -> SchemaKitRenameOutcome {
+        guard let oldVersion = try ledgerVersion(kitID: oldKitID) else { return .noRow }
+        if let newVersion = try ledgerVersion(kitID: newKitID) {
+            return .conflict(oldVersion: oldVersion, newVersion: newVersion)
+        }
+        let stmt = try connection.prepare("UPDATE \"_storagekit_migrations\" SET \"kit_id\" = ? WHERE \"kit_id\" = ?")
+        defer { stmt.finalize() }
+        try stmt.bind(.text(newKitID), at: 1)
+        try stmt.bind(.text(oldKitID), at: 2)
+        _ = try stmt.step()
+        return .renamed(version: oldVersion)
     }
 
     private func recordSchemaVersion(kitID: String, version: Int) throws {
@@ -474,7 +833,7 @@ actor SQLiteBackend {
 
     // MARK: - Row operations
 
-    func insertRow(table: String, values: [String: TypedValue]) throws -> RowHandle {
+    func insertRow(table: String, values: [String: TypedValue], origin: ChangeOrigin = .local) throws -> RowHandle {
         // SQL-identifier injection guard (CAND-047 / SECFIX-WS2-PK F9): validate
         // the table name before it is interpolated into the INSERT statement, and
         // validate all column names from the caller-supplied `values` map before
@@ -486,7 +845,7 @@ actor SQLiteBackend {
         for name in values.keys { try validateSQLIdentifier(name) }
         // At-rest encryption seam (mode 2/3): encrypt the content column
         // and stamp the key identifier before binding. No-op for mode 1.
-        let values = try encryptedForWrite(values, config: encryptionConfig)
+        let values = try encryptedForWrite(values, table: table, config: encryptionConfig)
         // Structural content/keyID invariant (FUP-D): after the seam, a
         // content row on an encrypting estate must carry a keyID. A correct
         // encrypting insert has already become .blob + keyID here, so the
@@ -513,22 +872,25 @@ actor SQLiteBackend {
             }
             throw error
         }
-        let key = extractRowKey(values: values)
-        notifyObservers(TableChange(table: table, event: .insert, rowKey: key, values: values))
+        let key = extractRowKey(table: table, values: values)
+        // changedColumns for insert = all columns in the written row.
+        notifyObservers(TableChange(
+            table: table, event: .insert, rowKey: key, values: values, origin: origin,
+            changedColumns: Set(values.keys)
+        ))
         return RowHandle(table: table, key: key)
     }
 
-    // The at-rest encryption seam (ENC-01) lives on insertRow/queryRows
-    // only. upsertRow is deliberately NOT wired: in the LocusKit schema it
-    // is only ever called for non-content tables (manifest,
-    // container_fingerprints, node_bundles), none of which carry a
-    // "content" column. The content/keyID invariant is enforced
-    // structurally (FUP-D): a content-bearing upsert on an encrypting
-    // estate throws rather than silently writing plaintext content with a
-    // null keyID (an unreadable row). A future content-upsert path must
-    // extend the encryption seam symmetrically with insertRow before this
-    // guard would let such a write through.
-    func upsertRow(table: String, values: [String: TypedValue], conflictColumns: [String]) throws -> RowHandle {
+    // The at-rest encryption seam (ENC-01) runs on every write verb —
+    // insertRow, upsertRow and updateRows — so no verb can place plaintext in
+    // a protected column on an encrypting estate. upsertRow was the last one
+    // wired: the earlier design assumed upsert only ever reached non-content
+    // tables (manifest, container_fingerprints, node_bundles), but snapshot
+    // replication upserts drawer rows it has just read back as plaintext, so
+    // upsert is a content write path in practice. Sealing here rather than in
+    // the replication layer keeps the destination's key inside the store that
+    // owns it.
+    func upsertRow(table: String, values: [String: TypedValue], conflictColumns: [String], origin: ChangeOrigin = .local) throws -> RowHandle {
         // SQL-identifier injection guard (CAND-047 / SECFIX-WS2-PK F9): validate
         // the table name, all value-map column names, and the conflict-column list
         // before interpolating into the INSERT … ON CONFLICT … DO UPDATE SQL.
@@ -537,6 +899,15 @@ actor SQLiteBackend {
         try validateSQLIdentifier(table)
         for name in values.keys { try validateSQLIdentifier(name) }
         for name in conflictColumns { try validateSQLIdentifier(name) }
+        // At-rest encryption seam (mode 2/3): seal this table's protected
+        // columns and stamp the key identifier before binding, matching
+        // insertRow and updateRows. No-op for mode 1 and for tables with no
+        // protected columns. Sealing cannot disturb the ON CONFLICT match:
+        // the only protected table is "drawers" and its conflict column is
+        // the primary key "id", which is never protected.
+        let values = try encryptedForWrite(values, table: table, config: encryptionConfig)
+        // Structural safety net beneath the seam: after sealing, protected
+        // text can only remain if the seam could not run.
         try assertContentKeyIDInvariant(values, table: table, config: encryptionConfig)
         let sortedKeys = values.keys.sorted()
         let cols = sortedKeys.map { "\"\($0)\"" }.joined(separator: ", ")
@@ -560,9 +931,39 @@ actor SQLiteBackend {
         for (i, key) in sortedKeys.enumerated() {
             try stmt.bind(values[key]!, at: Int32(i + 1))
         }
+        // Pre-read existing row before the upsert for changedColumns diff (CVK-WB4).
+        // One O(1) SELECT on the conflict-column index before the INSERT ON CONFLICT.
+        // The SQLite actor serializes writes so there is no interleaving between
+        // this read and the upsert below. If the row exists, compute the column diff;
+        // if not, treat as insert (all columns are new).
+        //
+        // On an encrypting estate this diff OVER-REPORTS protected columns, by
+        // design. fetchRowByConflictColumns is a raw SELECT that does not run
+        // decryptedForRead, so it returns stored ciphertext, and the seam above
+        // re-seals under a fresh AES-GCM nonce every call. Identical plaintext
+        // therefore compares unequal and the column is reported changed. That
+        // is conservative in the safe direction: changedColumns drives
+        // ConvergenceKit's field-level LWW column stamping, where an extra
+        // stamp is redundant work and a missing one would lose an update.
+        // Decrypting the pre-read to compare plaintext would add a decrypt per
+        // row on the replication hot path to save that redundancy — not worth
+        // it. This is a known trade, not an oversight.
+        let existingRowForDiff = try? fetchRowByConflictColumns(
+            table: table, values: values, conflictColumns: conflictColumns)
         _ = try stmt.step()
-        let key = extractRowKey(values: values)
-        notifyObservers(TableChange(table: table, event: .update, rowKey: key, values: values))
+        let key = extractRowKey(table: table, values: values)
+        let changedCols: Set<String>
+        if let existing = existingRowForDiff {
+            // Upsert-as-update: stamp only columns that differ from the stored row.
+            changedCols = Set(values.keys.filter { existing[$0] != values[$0] })
+        } else {
+            // Upsert-as-insert: all written columns are "new".
+            changedCols = Set(values.keys)
+        }
+        notifyObservers(TableChange(
+            table: table, event: .update, rowKey: key, values: values, origin: origin,
+            changedColumns: changedCols
+        ))
         return RowHandle(table: table, key: key)
     }
 
@@ -574,17 +975,28 @@ actor SQLiteBackend {
         // `validateSQLIdentifier`, no forked validator.
         try validateSQLIdentifier(table)
         for name in values.keys { try validateSQLIdentifier(name) }
-        // Structural content/keyID invariant (FUP-D): updateRows does not run
-        // the encryption seam, so a content update on an encrypting estate
-        // would write plaintext with a null keyID. Guard it like the other
-        // write paths. All current callers update only bitmap/timestamp
-        // columns, so this is a no-op for them.
+        // At-rest encryption seam (mode 2): UPDATE is a protected-text write
+        // path since ssc_facts joined the protected column set (an SSC-facts
+        // write is an UPDATE carrying "ssc_facts" text, and a subjecting
+        // write one carrying "subject" —
+        // SPEC_DISTILLATION_STORAGE §2/§7.2). The seam seals any non-empty
+        // text in a column protected for this table and stamps keyID; it is a
+        // no-op for the bitmap/timestamp updates that were this path's only
+        // traffic before, and for the expunge scrub (empty text is exempt so
+        // erasure stays a plaintext-empty marker).
+        let values = try encryptedForWrite(values, table: table, config: encryptionConfig)
+        // Structural content/keyID invariant (FUP-D): after the seam, a
+        // protected-text update on an encrypting estate must carry a keyID.
         try assertContentKeyIDInvariant(values, table: table, config: encryptionConfig)
-        // Pre-query row keys before mutating. The `values` dict carries only
-        // the SET columns (not the primary key), so keys must be resolved via
-        // a SELECT. The SQLiteBackend actor serializes all operations, so no
-        // interleaving is possible between this SELECT and the UPDATE.
-        let matchedKeys = try fetchMatchingRowKeys(table: table, predicate: predicate)
+        // Pre-read full rows before mutating (CVK-WB4 changedColumns diff).
+        // `fetchMatchingRowValues` does a SELECT * so we have the pre-update
+        // column values to diff against the incoming SET values. The SQLiteBackend
+        // actor serializes all writes, so no interleaving is possible between
+        // this SELECT and the UPDATE below. Cost: one extra round-trip for the
+        // full-row pre-read per `updateRows` call; acceptable because updateRows
+        // is low-frequency and the precision enables fieldLevelLWW column stamping
+        // and mixed-column storm-kill (Scorandum Q1) in ConvergenceKit.
+        let oldRows = (try? fetchMatchingRowValues(table: table, predicate: predicate)) ?? [:]
         let sortedKeys = values.keys.sorted()
         let setClause = sortedKeys.map { "\"\($0)\" = ?" }.joined(separator: ", ")
         let compiled = try SQLitePredicateCompiler.compile(predicate)
@@ -604,13 +1016,18 @@ actor SQLiteBackend {
         }
         _ = try stmt.step()
         let changes = Int(sqlite3_changes(connection.handle))
-        for key in matchedKeys {
-            notifyObservers(TableChange(table: table, event: .update, rowKey: key, values: nil))
+        for key in oldRows.keys {
+            let oldRow = oldRows[key]
+            let changedCols: Set<String> = Set(values.keys.filter { oldRow?[$0] != values[$0] })
+            notifyObservers(TableChange(
+                table: table, event: .update, rowKey: key, values: nil,
+                changedColumns: changedCols
+            ))
         }
         return changes
     }
 
-    func deleteRows(table: String, where predicate: StoragePredicate) throws -> Int {
+    func deleteRows(table: String, where predicate: StoragePredicate, origin: ChangeOrigin = .local) throws -> Int {
         // SQL-identifier injection guard (SECFIX-WS2-PK F9): validate the table
         // name before interpolation. Predicate column names are validated by
         // SQLitePredicateCompiler.compile (SECFIX-WS2-PK F7).
@@ -633,7 +1050,12 @@ actor SQLiteBackend {
         _ = try stmt.step()
         let changes = Int(sqlite3_changes(connection.handle))
         for key in matchedKeys {
-            notifyObservers(TableChange(table: table, event: .delete, rowKey: key, values: nil))
+            // changedColumns for delete = nil. Column-level information is not
+            // meaningful on a tombstone; consumers use the rowKey only.
+            notifyObservers(TableChange(
+                table: table, event: .delete, rowKey: key, values: nil, origin: origin,
+                changedColumns: nil
+            ))
         }
         return changes
     }
@@ -654,8 +1076,7 @@ actor SQLiteBackend {
         // Resolve declared types from the retained schema so typed
         // columns decode to their proper TypedValue case. An explicit
         // tableSchema argument overrides the retained lookup.
-        let resolvedSchema = tableSchema
-            ?? schemaDeclaration?.tables.first(where: { $0.name == table })
+        let resolvedSchema = tableSchema ?? tableDeclarations[table]?.table
         // Column projection (no-blob read): a non-nil `columns` list emits an
         // explicit SELECT of exactly those columns, so an unnamed column (e.g.
         // "content") is never read out of SQLite. A nil projection is the
@@ -667,12 +1088,24 @@ actor SQLiteBackend {
         // protection if a name contains `"` — the quote can escape the
         // double-quote delimiter and alter the query. Reject any name that is
         // not a safe SQL identifier: [A-Za-z_][A-Za-z0-9_]*.
+        //
+        // Key-identifier augmentation: `decryptedForRead` cannot open a
+        // sealed value without the row's keyID, and a caller's projection
+        // has no reason to know that. When the projection reads a protected
+        // column on an encrypting estate but omits keyID, SELECT it anyway
+        // and strip it from the row below — the caller's projection contract
+        // is unchanged, and the seam gets what it needs. Without this a
+        // projected read returns ciphertext bytes silently, because .blob is
+        // a legal TypedValue that a decoder reads as an absent string.
+        let injectedKeyID = rowCryptoProjectionNeedsKeyID(
+            table: table, columns: columns, config: encryptionConfig)
         let projection: String
         if let columns, !columns.isEmpty {
             for name in columns {
                 try validateSQLIdentifier(name)
             }
-            projection = columns.map { "\"\($0)\"" }.joined(separator: ", ")
+            let selected = injectedKeyID ? columns + [rowCryptoKeyIDColumn] : columns
+            projection = selected.map { "\"\($0)\"" }.joined(separator: ", ")
         } else {
             projection = "*"
         }
@@ -721,9 +1154,14 @@ actor SQLiteBackend {
                 // row is unreadable rather than receiving a silently wrong value.
                 values[name] = try readColumn(stmt: stmt, index: i, schema: resolvedSchema, columnName: name, table: table)
             }
-            // At-rest decryption seam (mode 2/3): decrypt the content
-            // column when the row carries a key identifier. No-op for mode 1.
-            rows.append(StorageRow(values: try decryptedForRead(values, config: encryptionConfig)))
+            // At-rest decryption seam (mode 2/3): decrypt this table's
+            // protected columns when the row carries a key identifier.
+            // No-op for mode 1 and for tables with no protected columns.
+            var decoded = try decryptedForRead(values, table: table, config: encryptionConfig)
+            // Drop the keyID this query added on the caller's behalf, so a
+            // projected read returns exactly the columns that were asked for.
+            if injectedKeyID { decoded[rowCryptoKeyIDColumn] = nil }
+            rows.append(StorageRow(values: decoded))
         }
         return rows
     }
@@ -750,17 +1188,29 @@ actor SQLiteBackend {
         // SQL-identifier injection guard (SECFIX-WS2-PK F9): validate the table
         // name before it is interpolated. Mirrors queryRows and all write paths.
         try validateSQLIdentifier(table)
-        let resolvedSchema = schemaDeclaration?.tables.first(where: { $0.name == table })
+        let resolvedSchema = tableDeclarations[table]?.table
         // SQL-identifier injection guard (SECFIX-WS2-PK F10): validate the
         // projected column names here, just as queryRows does for its projection
         // path. queryRowsSkipCorrupt shares the same SELECT construction, so the
         // same injection surface exists. Reject before SQL is built.
+        //
+        // Key-identifier augmentation: `decryptedForRead` cannot open a
+        // sealed value without the row's keyID, and a caller's projection
+        // has no reason to know that. When the projection reads a protected
+        // column on an encrypting estate but omits keyID, SELECT it anyway
+        // and strip it from the row below — the caller's projection contract
+        // is unchanged, and the seam gets what it needs. Without this a
+        // projected read returns ciphertext bytes silently, because .blob is
+        // a legal TypedValue that a decoder reads as an absent string.
+        let injectedKeyID = rowCryptoProjectionNeedsKeyID(
+            table: table, columns: columns, config: encryptionConfig)
         let projection: String
         if let columns, !columns.isEmpty {
             for name in columns {
                 try validateSQLIdentifier(name)
             }
-            projection = columns.map { "\"\($0)\"" }.joined(separator: ", ")
+            let selected = injectedKeyID ? columns + [rowCryptoKeyIDColumn] : columns
+            projection = selected.map { "\"\($0)\"" }.joined(separator: ", ")
         } else {
             projection = "*"
         }
@@ -823,9 +1273,14 @@ actor SQLiteBackend {
                 }
             }
             if rowIsCorrupt { continue }
-            // At-rest decryption seam: decrypt content column when the row
-            // carries a key identifier. No-op for Plaintext mode.
-            rows.append(StorageRow(values: try decryptedForRead(values, config: encryptionConfig)))
+            // At-rest decryption seam: decrypt this table's protected columns
+            // when the row carries a key identifier. No-op for Plaintext mode
+            // and for tables with no protected columns.
+            var decoded = try decryptedForRead(values, table: table, config: encryptionConfig)
+            // Drop the keyID this query added on the caller's behalf, so a
+            // projected read returns exactly the columns that were asked for.
+            if injectedKeyID { decoded[rowCryptoKeyIDColumn] = nil }
+            rows.append(StorageRow(values: decoded))
         }
         return (rows, skipped)
     }
@@ -833,8 +1288,11 @@ actor SQLiteBackend {
     // (`encryptedForWrite` / `decryptedForRead` / `assertContentKeyIDInvariant`)
     // lives in PersistenceKit core (RowCrypto.swift) so the SQLite and
     // PostgreSQL backends share one byte-compatible implementation. The call
-    // sites above (insertRow / upsertRow / updateRows / queryRows) invoke it
-    // with this backend's `encryptionConfig`.
+    // sites above (insertRow / upsertRow / updateRows / queryRows /
+    // queryRowsSkipCorrupt) invoke it with this backend's `encryptionConfig`
+    // and the table they are operating on — the seam selects protected
+    // columns per table, so the table name is a required argument, not a
+    // label for the error message.
 
     // MARK: - Introspection
 
@@ -957,11 +1415,42 @@ actor SQLiteBackend {
         return Int(stmt.columnInt64(0))
     }
 
-    private func extractRowKey(values: [String: TypedValue]) -> RowKey {
-        // Prefer "row_id" column if present and UUID-typed.
-        if let v = values["row_id"] {
+    /// Derive the outbound `RowKey` for a just-written row from its column
+    /// values, using the schema-declared primary key for `table` — the same
+    /// resolution `fetchMatchingRowKeys`/`fetchMatchingRowValues` already use
+    /// (`tableDeclarations[table]?.table.primaryKey.first ?? "row_id"`). Before this
+    /// fix the lookup was hardcoded to a literal `"row_id"` column and fell
+    /// back to a freshly-minted random `UUID()` for any table whose PK is
+    /// named something else (e.g. `"id"`). That random fallback silently
+    /// forked row identity on the outbound sync path: the row inserted with
+    /// key K was announced to observers/replication under a random key K',
+    /// so the send-side identity never matched the row actually persisted.
+    /// The `pkCol = tableDeclarations[table]?.table.primaryKey.first ?? "row_id"`
+    /// resolution above is UNCHANGED by gap 5: it still applies to the
+    /// `.uuid` fast path and the UUID-parseable-`.text` case regardless of
+    /// composite-PK shape, exactly as before.
+    ///
+    /// Gap 5 adds exactly one new branch: a `.text` PK value that does NOT
+    /// parse as a UUID string, on a genuinely SINGLE-COLUMN PK (composite/
+    /// multi-column PKs are out of scope — Kong's guard — and fall through
+    /// to the random-mint default, unchanged). `RowKeyDerivation.
+    /// deterministicRowKey(from:)` derives a stable UUID from SHA-256 of the
+    /// string, closing the gap where a genuinely non-UUID-shaped `.text` PK
+    /// value (LocusKit's documented, not-yet-exercised deterministic-id
+    /// capability) still forked row identity between federation spokes even
+    /// on this SQLite backend. See RowKeyDerivation.swift for the full
+    /// rationale.
+    private func extractRowKey(table: String, values: [String: TypedValue]) -> RowKey {
+        let pkColumns = tableDeclarations[table]?.table.primaryKey ?? []
+        let pkCol = pkColumns.first ?? "row_id"
+        if let v = values[pkCol] {
             if case .uuid(let u) = v { return u }
-            if case .text(let s) = v, let u = UUID(uuidString: s) { return u }
+            if case .text(let s) = v {
+                if let u = UUID(uuidString: s) { return u }
+                if pkColumns.count == 1 {
+                    return RowKeyDerivation.deterministicRowKey(from: s)
+                }
+            }
         }
         return UUID()
     }
@@ -974,9 +1463,7 @@ actor SQLiteBackend {
     /// The primary-key column name is read from the retained schema; "row_id"
     /// is the fallback for tables whose schema has no single-UUID PK.
     private func fetchMatchingRowKeys(table: String, predicate: StoragePredicate) throws -> [RowKey] {
-        let pkCol = schemaDeclaration?
-            .tables.first(where: { $0.name == table })?
-            .primaryKey.first ?? "row_id"
+        let pkCol = tableDeclarations[table]?.table.primaryKey.first ?? "row_id"
         // compile is now `throws` — predicate column names are validated inside
         // the compiler (SECFIX-WS2-PK F7).
         let compiled = try SQLitePredicateCompiler.compile(predicate)
@@ -999,6 +1486,84 @@ actor SQLiteBackend {
             }
         }
         return keys
+    }
+
+    /// Fetch the full column values for every row matching `predicate`.
+    ///
+    /// Returns a dict of `RowKey → [String: TypedValue]`. The key is the
+    /// primary-key UUID column (same resolution as `fetchMatchingRowKeys`).
+    ///
+    /// Used by `updateRows` to compute `changedColumns` (the diff between the
+    /// pre-update row and the SET values — CVK-WB4). Cost: one `SELECT *`
+    /// before the `UPDATE`. Acceptable because `updateRows` is already O(n) on
+    /// the matched rows, and the pre-read avoids a conservative "stamp all SET
+    /// columns" that would defeat fieldLevelLWW precision. The pre-read is on
+    /// the hot actor so there is no interleaving between SELECT and UPDATE.
+    private func fetchMatchingRowValues(
+        table: String,
+        predicate: StoragePredicate
+    ) throws -> [RowKey: [String: TypedValue]] {
+        let schema = tableDeclarations[table]?.table
+        let compiled = try SQLitePredicateCompiler.compile(predicate)
+        let sql = "SELECT * FROM \"\(table)\" WHERE \(compiled.sql)"
+        let stmt = try connection.prepareCached(sql)
+        defer { stmt.finalize() }
+        for (i, v) in compiled.bindings.enumerated() {
+            try stmt.bind(v, at: Int32(i + 1))
+        }
+        let pkCol = schema?.primaryKey.first ?? "row_id"
+        let colCount = stmt.columnCount()
+        var result: [RowKey: [String: TypedValue]] = [:]
+        while try stmt.step() {
+            var row: [String: TypedValue] = [:]
+            var rowKey: RowKey? = nil
+            for i in 0..<colCount {
+                let name = stmt.columnName(i)
+                let val = try readColumn(stmt: stmt, index: i, schema: schema, columnName: name, table: table)
+                row[name] = val
+                if name == pkCol, case .uuid(let u) = val { rowKey = u }
+            }
+            if let k = rowKey { result[k] = row }
+        }
+        return result
+    }
+
+    /// Fetch a single existing row matching all `conflictColumns` from `values`.
+    ///
+    /// Used by `upsertRow` to compute `changedColumns` (diff between the pre-
+    /// upsert row and the incoming values — CVK-WB4). Cost: one SELECT on a
+    /// unique/conflict-column index before the INSERT ON CONFLICT. The SQLite
+    /// actor serializes writes so there is no interleaving between this read
+    /// and the subsequent upsert. When `conflictColumns` is empty or no
+    /// matching values are available, returns `nil` (treat upsert as insert).
+    private func fetchRowByConflictColumns(
+        table: String,
+        values: [String: TypedValue],
+        conflictColumns: [String]
+    ) throws -> [String: TypedValue]? {
+        guard !conflictColumns.isEmpty else { return nil }
+        let schema = tableDeclarations[table]?.table
+        // Build WHERE clause from conflict columns that have a value in `values`.
+        let pairs = conflictColumns.compactMap { col -> (String, TypedValue)? in
+            guard let v = values[col] else { return nil }
+            return (col, v)
+        }
+        guard !pairs.isEmpty else { return nil }
+        let whereSQL = pairs.map { "\"\($0.0)\" = ?" }.joined(separator: " AND ")
+        let sql = "SELECT * FROM \"\(table)\" WHERE \(whereSQL) LIMIT 1"
+        let stmt = try connection.prepareCached(sql)
+        defer { stmt.finalize() }
+        for (i, pair) in pairs.enumerated() {
+            try stmt.bind(pair.1, at: Int32(i + 1))
+        }
+        guard try stmt.step() else { return nil }
+        var row: [String: TypedValue] = [:]
+        let colCount = stmt.columnCount()
+        for i in 0..<colCount {
+            let name = stmt.columnName(i)
+            row[name] = try readColumn(stmt: stmt, index: i, schema: schema, columnName: name, table: table)
+        }
+        return row
     }
 
     /// Read one column from the current statement row into a TypedValue.
@@ -1395,5 +1960,253 @@ actor SQLiteBackend {
             actor: actor,
             reason: reason
         )
+    }
+}
+
+// MARK: - StorageMaintenance (shared-content 1.1 P5)
+
+extension SQLiteStorage: StorageMaintenance {
+    public func estimatedReclaimableBytes() async throws -> Int64 {
+        try await backend.maintenanceEstimatedReclaimableBytes()
+    }
+
+    public func performMaintenance(
+        progress: (@Sendable (StorageMaintenanceProgress) -> Void)?,
+        shouldCancel: (@Sendable () -> Bool)?
+    ) async throws -> StorageMaintenanceReport {
+        try await backend.performMaintenance(progress: progress, shouldCancel: shouldCancel)
+    }
+}
+
+extension SQLiteBackend {
+
+    /// Freelist pages × page size, plus the WAL file's current size — the
+    /// filesystem bytes a checkpoint + VACUUM pass would release. Read-only
+    /// (two PRAGMAs + one file stat); safe for status polling.
+    func maintenanceEstimatedReclaimableBytes() throws -> Int64 {
+        let pageSize = try pragmaInt64("page_size")
+        let freelist = try pragmaInt64("freelist_count")
+        return freelist * pageSize + walFileBytes()
+    }
+
+    /// WAL checkpoint (TRUNCATE) + VACUUM with the four-phase contract
+    /// declared on `StorageMaintenance`: quiescence check, disk-capacity
+    /// preflight, per-phase progress, phase-boundary cancellation, and
+    /// post-operation introspection.
+    ///
+    /// Runs entirely inside the backend actor: no row/blob operation can
+    /// interleave, so the quiescence check (`inTransaction`) is authoritative
+    /// for this process. Cross-process writers are excluded by the existing
+    /// one-connection-per-estate exclusivity posture; a cross-process lock
+    /// surfaces as a backend failure from VACUUM itself, never as corruption.
+    func performMaintenance(
+        progress: (@Sendable (StorageMaintenanceProgress) -> Void)?,
+        shouldCancel: (@Sendable () -> Bool)?
+    ) throws -> StorageMaintenanceReport {
+        let started = Date()
+        let totalPhases = StorageMaintenancePhase.allCases.count
+        var completed = 0
+        func enter(_ phase: StorageMaintenancePhase) throws {
+            if shouldCancel?() == true {
+                throw StorageMaintenanceError.cancelled(atPhase: phase)
+            }
+            progress?(StorageMaintenanceProgress(
+                phase: phase, completedPhases: completed, totalPhases: totalPhases))
+        }
+
+        // Phase 1 — preflight: quiescence, baselines, disk capacity.
+        try enter(.preflight)
+        guard !inTransaction else {
+            throw StorageMaintenanceError.notQuiescent(
+                reason: "a transaction is open on the estate connection")
+        }
+        let pageSize = try pragmaInt64("page_size")
+        let pageCountBefore = try pragmaInt64("page_count")
+        let freelistBefore = try pragmaInt64("freelist_count")
+        let fileBefore = dbFileBytes()
+        let walBefore = walFileBytes()
+        // VACUUM rewrites the live pages into a temporary database before
+        // swapping it in, so the volume needs at least the live-content size
+        // free. The check is best-effort: when the volume capacity cannot be
+        // read (nil), VACUUM proceeds and its own failure is still surfaced.
+        let requiredBytes = (pageCountBefore - freelistBefore) * pageSize
+        if let available = volumeAvailableBytes(), available < requiredBytes {
+            throw StorageMaintenanceError.insufficientDiskCapacity(
+                requiredBytes: requiredBytes, availableBytes: available)
+        }
+        completed = 1
+
+        // Phase 2 — WAL checkpoint. TRUNCATE flushes every frame into the
+        // main database file and truncates the WAL to zero bytes, so the
+        // subsequent VACUUM operates on the complete committed state and the
+        // WAL's disk footprint is released along with the freelist pages.
+        try enter(.walCheckpoint)
+        do {
+            let stmt = try connection.prepare("PRAGMA wal_checkpoint(TRUNCATE)")
+            defer { stmt.finalize() }
+            _ = try stmt.step()
+        } catch {
+            throw StorageMaintenanceError.backendFailure(
+                reason: "wal_checkpoint failed: \(error)")
+        }
+        completed = 2
+
+        // Phase 3 — VACUUM INTO + atomic file swap. `VACUUM INTO 'path'` passes
+        // a real file path to SQLite's internal ATTACH, bypassing the empty-string
+        // sentinel that sqlite3RunVacuum uses for its temp file (sqlite3.c line
+        // 166984). SQLCipher's SQLITE_HAS_CODEC pager hook fails on that sentinel
+        // with SQLITE_CANTOPEN on encrypted estates; a real path succeeds because
+        // sqlite3BtreeOpen handles it without the empty-path codec shortcut.
+        // After VACUUM INTO completes, the connection is closed to release the
+        // file lock, the compacted copy is atomically swapped in, and the
+        // connection is reopened so Phase 4 PRAGMAs operate on the new file.
+        try enter(.vacuum)
+        let tempURL = connection.url
+            .deletingLastPathComponent()
+            .appendingPathComponent(".vacuum-\(UUID().uuidString).sqlite")
+        defer {
+            // Remove the compacted copy AND any journal siblings SQLite may
+            // have left next to it on a failure path (a successful run leaves
+            // none: the swap consumes the main file and the internal DETACH
+            // cleans up the journal).
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                try? FileManager.default.removeItem(atPath: tempURL.path + suffix)
+            }
+        }
+        // SQ-01: pre-create the destination as an empty owner-only file so the
+        // compacted copy is never observable at SQLite's default creation mode
+        // (0644 — world-readable, and plaintext on unencrypted estates).
+        try Self.createOwnerOnlyVacuumDestination(at: tempURL)
+        do {
+            // Single-quote-escape the path: estate directory names may legally
+            // contain apostrophes (e.g. "alice's files"). The UUID segment is
+            // hex+hyphens and is safe; only the directory component needs escaping.
+            let escapedPath = tempURL.path.replacingOccurrences(of: "'", with: "''")
+            try connection.exec("VACUUM INTO '\(escapedPath)'")
+        } catch {
+            throw StorageMaintenanceError.backendFailure(
+                reason: "VACUUM failed: \(error)")
+        }
+        // Defence-in-depth: re-assert owner-only on the destination family.
+        // The pre-created 0600 mode survives SQLite's open (POSIX open(2)
+        // applies its mode argument only at creation) and journal/WAL siblings
+        // are created by SQLite with the main database file's mode, so these
+        // calls are expected no-ops — they exist to hold the owner-only
+        // posture even if a future SQLite revision changes sibling-mode
+        // inheritance. Best-effort: a missing sibling is the normal case.
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: tempURL.path + suffix)
+        }
+        connection.close()
+        do {
+            try FileManager.default.replaceItem(
+                at: connection.url,
+                withItemAt: tempURL,
+                backupItemName: nil,
+                options: .usingNewMetadataOnly,
+                resultingItemURL: nil)
+        } catch {
+            // Original is intact; reopen the connection before surfacing the
+            // error so subsequent storage calls do not receive "connection closed".
+            // `try?` is deliberate: the swap failure is the error worth
+            // surfacing here. reopen() also applies the CAND-052 symlink
+            // refusal (SQ-01); if reopen throws — refusal included — the
+            // connection stays closed and the condition surfaces on the next
+            // storage call rather than masking the swap error.
+            try? connection.reopen()
+            throw StorageMaintenanceError.backendFailure(
+                reason: "VACUUM file swap failed: \(error)")
+        }
+        try connection.reopen()
+        completed = 3
+
+        // Phase 4 — post-operation introspection. VACUUM itself commits
+        // through the WAL in WAL mode, so a second TRUNCATE checkpoint runs
+        // first — without it the rewritten pages would sit in a fresh WAL
+        // file and the filesystem would not see the reclaim.
+        try enter(.introspection)
+        do {
+            let stmt = try connection.prepare("PRAGMA wal_checkpoint(TRUNCATE)")
+            defer { stmt.finalize() }
+            _ = try stmt.step()
+        } catch {
+            throw StorageMaintenanceError.backendFailure(
+                reason: "post-VACUUM wal_checkpoint failed: \(error)")
+        }
+        let pageCountAfter = try pragmaInt64("page_count")
+        let freelistAfter = try pragmaInt64("freelist_count")
+        let fileAfter = dbFileBytes()
+        let walAfter = walFileBytes()
+        let reclaimed = max(0, (fileBefore + walBefore) - (fileAfter + walAfter))
+        return StorageMaintenanceReport(
+            backend: "sqlite", performed: true, note: nil,
+            pageSizeBytes: pageSize,
+            pageCountBefore: pageCountBefore, pageCountAfter: pageCountAfter,
+            freelistPagesBefore: freelistBefore, freelistPagesAfter: freelistAfter,
+            fileSizeBytesBefore: fileBefore, fileSizeBytesAfter: fileAfter,
+            walBytesBefore: walBefore, walBytesAfter: walAfter,
+            reclaimedBytes: reclaimed,
+            durationSeconds: Date().timeIntervalSince(started))
+    }
+
+    // MARK: maintenance helpers
+
+    /// SQ-01: create the `VACUUM INTO` destination as an EMPTY owner-only
+    /// (0600) file before SQLite opens it.
+    ///
+    /// SQLite creates a `VACUUM INTO` destination with its default creation
+    /// mode — 0644, world-readable. On an unencrypted estate the compacted
+    /// copy is plaintext, so for the whole write window any local user could
+    /// read it; a chmod after creation would leave that race open. Instead
+    /// the destination is pre-created empty with `posixPermissions: 0o600`:
+    /// POSIX `open(2)` applies its mode argument only when it CREATES a file,
+    /// so SQLite's subsequent open preserves the 0600 mode — the copy is
+    /// owner-only at every instant of its existence. `VACUUM INTO` accepts an
+    /// existing destination as long as it is empty (the vendored sqlite3.c
+    /// rejects only `sz>0` in `sqlite3RunVacuum`), and journal/WAL siblings
+    /// SQLite creates next to a database inherit the main file's mode
+    /// (os_unix.c), so the whole temp family is owner-only too. The atomic
+    /// swap (`.usingNewMetadataOnly`) then carries this 0600 mode onto the
+    /// estate path, and `reopen()` re-asserts 0600 as defence-in-depth.
+    ///
+    /// `static` (not instance) so the mechanism is directly testable without
+    /// entering the actor: `StorageMaintenanceTests` pins both the mode and
+    /// the empty-destination acceptance.
+    static func createOwnerOnlyVacuumDestination(at url: URL) throws {
+        guard FileManager.default.createFile(
+            atPath: url.path,
+            contents: nil,
+            attributes: [.posixPermissions: 0o600])
+        else {
+            throw StorageMaintenanceError.backendFailure(
+                reason: "could not pre-create owner-only VACUUM destination "
+                    + "at \(url.lastPathComponent)")
+        }
+    }
+
+    private func pragmaInt64(_ name: String) throws -> Int64 {
+        let stmt = try connection.prepare("PRAGMA \(name)")
+        defer { stmt.finalize() }
+        return try stmt.step() ? stmt.columnInt64(0) : 0
+    }
+
+    private func dbFileBytes() -> Int64 {
+        (try? FileManager.default.attributesOfItem(atPath: connection.url.path)[.size] as? Int64)
+            .flatMap { $0 } ?? 0
+    }
+
+    private func walFileBytes() -> Int64 {
+        (try? FileManager.default.attributesOfItem(atPath: connection.url.path + "-wal")[.size] as? Int64)
+            .flatMap { $0 } ?? 0
+    }
+
+    private func volumeAvailableBytes() -> Int64? {
+        let dir = connection.url.deletingLastPathComponent()
+        guard let values = try? dir.resourceValues(
+            forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+            let capacity = values.volumeAvailableCapacityForImportantUsage
+        else { return nil }
+        return capacity
     }
 }

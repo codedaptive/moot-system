@@ -10,6 +10,7 @@ let package = Package(
     ],
     products: [
         .library(name: "ConvergenceKit", targets: ["ConvergenceKit"]),
+        .library(name: "ConvergenceKitAppleSecurity", targets: ["ConvergenceKitAppleSecurity"]),
         .library(name: "ConvergenceKitNone", targets: ["ConvergenceKitNone"]),
         .library(name: "ConvergenceKitCloudKit", targets: ["ConvergenceKitCloudKit"]),
         .library(name: "ConvergenceKitFederation", targets: ["ConvergenceKitFederation"]),
@@ -19,12 +20,14 @@ let package = Package(
         .library(name: "SQLCipher", targets: ["SQLCipher"]),
         .library(name: "PersistenceKitPostgreSQL", targets: ["PersistenceKitPostgreSQL"]),
         .library(name: "PersistenceKitReplication", targets: ["PersistenceKitReplication"]),
+        .library(name: "PersistenceKitTestSupport", targets: ["PersistenceKitTestSupport"]),
         .library(name: "QueueKit", targets: ["QueueKit"]),
+        .library(name: "EstateEncryption", targets: ["EstateEncryption"]),
         .library(name: "LoopbackHTTP", targets: ["LoopbackHTTP"]),
         .library(name: "ObserverSink", targets: ["ObserverSink"])
     ],
     dependencies: [
-        .package(url: "https://github.com/codedaptive/moot-core.git", exact: "1.0.32"),
+        .package(url: "https://github.com/codedaptive/moot-core.git", exact: "1.1.0"),
         .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.21.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
         .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.25.0")
@@ -36,18 +39,23 @@ let package = Package(
             path: "packages/kits/ConvergenceKit/Sources/ConvergenceKit"
         ),
         .target(
+            name: "ConvergenceKitAppleSecurity",
+            dependencies: [.product(name: "MootProductIdentity", package: "moot-core"), "ConvergenceKit"],
+            path: "packages/kits/ConvergenceKit/Sources/ConvergenceKitAppleSecurity"
+        ),
+        .target(
             name: "ConvergenceKitNone",
             dependencies: ["ConvergenceKit", .product(name: "SubstrateTypes", package: "moot-core"), "PersistenceKit"],
             path: "packages/kits/ConvergenceKit/Sources/ConvergenceKitNone"
         ),
         .target(
             name: "ConvergenceKitCloudKit",
-            dependencies: ["ConvergenceKit", .product(name: "SubstrateTypes", package: "moot-core"), "PersistenceKit"],
+            dependencies: [.product(name: "MootProductIdentity", package: "moot-core"), "ConvergenceKit", .product(name: "SubstrateTypes", package: "moot-core"), "PersistenceKit"],
             path: "packages/kits/ConvergenceKit/Sources/ConvergenceKitCloudKit"
         ),
         .target(
             name: "ConvergenceKitFederation",
-            dependencies: ["ConvergenceKit", .product(name: "SubstrateTypes", package: "moot-core"), "PersistenceKit", .product(name: "Crypto", package: "swift-crypto")],
+            dependencies: [.product(name: "MootProductIdentity", package: "moot-core"), "ConvergenceKit", .product(name: "SubstrateTypes", package: "moot-core"), "PersistenceKit", .product(name: "Crypto", package: "swift-crypto")],
             path: "packages/kits/ConvergenceKit/Sources/ConvergenceKitFederation"
         ),
         .target(
@@ -57,8 +65,13 @@ let package = Package(
         ),
         .testTarget(
             name: "ConvergenceKitTests",
-            dependencies: ["ConvergenceKit", .product(name: "SubstrateTypes", package: "moot-core")],
+            dependencies: ["ConvergenceKit", .product(name: "SubstrateTypes", package: "moot-core"), "PersistenceKitInMemory"],
             path: "packages/kits/ConvergenceKit/Tests/ConvergenceKitTests"
+        ),
+        .testTarget(
+            name: "ConvergenceKitAppleSecurityTests",
+            dependencies: ["ConvergenceKitAppleSecurity", "ConvergenceKit"],
+            path: "packages/kits/ConvergenceKit/Tests/ConvergenceKitAppleSecurityTests"
         ),
         .testTarget(
             name: "ConvergenceKitNoneTests",
@@ -67,17 +80,22 @@ let package = Package(
         ),
         .testTarget(
             name: "ConvergenceKitCloudKitTests",
-            dependencies: ["ConvergenceKit", "ConvergenceKitCloudKit", "ConvergenceKitConformance", "PersistenceKitInMemory"],
+            dependencies: ["ConvergenceKit", "ConvergenceKitCloudKit", "ConvergenceKitConformance", "PersistenceKitInMemory", "PersistenceKitSQLite"],
             path: "packages/kits/ConvergenceKit/Tests/ConvergenceKitCloudKitTests"
         ),
         .testTarget(
             name: "ConvergenceKitFederationTests",
-            dependencies: ["ConvergenceKit", "ConvergenceKitFederation", "ConvergenceKitConformance", "PersistenceKitInMemory"],
+            dependencies: ["ConvergenceKit", "ConvergenceKitFederation", "ConvergenceKitCloudKit", "ConvergenceKitConformance", "PersistenceKitInMemory"],
             path: "packages/kits/ConvergenceKit/Tests/ConvergenceKitFederationTests"
+        ),
+        .testTarget(
+            name: "ConvergenceKitSecretSyncConformanceTests",
+            dependencies: ["ConvergenceKit", "ConvergenceKitAppleSecurity", "ConvergenceKitCloudKit"],
+            path: "packages/kits/ConvergenceKit/Tests/ConvergenceKitSecretSyncConformanceTests"
         ),
         .target(
             name: "PersistenceKit",
-            dependencies: [.product(name: "SubstrateTypes", package: "moot-core"), .product(name: "IntellectusLib", package: "moot-core")],
+            dependencies: [.product(name: "MootProductIdentity", package: "moot-core"), .product(name: "SubstrateTypes", package: "moot-core"), .product(name: "IntellectusLib", package: "moot-core")],
             path: "packages/kits/PersistenceKit/Sources/PersistenceKit"
         ),
         .target(
@@ -89,14 +107,14 @@ let package = Package(
             name: "SQLCipher",
             path: "packages/kits/PersistenceKit/Sources/SQLCipher",
             exclude: ["LICENSE.md"],
-            publicHeadersPath: "include",
             resources: [.copy("PrivacyInfo.xcprivacy")],
-            cSettings: [.define("SQLITE_HAS_CODEC"), .define("SQLCIPHER_CRYPTO_CC"), .define("SQLITE_TEMP_STORE=2"), .define("SQLITE_EXTRA_INIT=sqlcipher_extra_init"), .define("SQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown"), .define("NDEBUG")],
+            publicHeadersPath: "include",
+            cSettings: [.define("SQLITE_HAS_CODEC"), .define("SQLCIPHER_CRYPTO_CC"), .define("SQLITE_TEMP_STORE=2"), .define("SQLITE_MAX_LENGTH=2147483645"), .define("SQLITE_EXTRA_INIT=sqlcipher_extra_init"), .define("SQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown"), .define("NDEBUG")],
             linkerSettings: [.linkedFramework("Security")]
         ),
         .target(
             name: "PersistenceKitSQLite",
-            dependencies: ["PersistenceKit", .product(name: "SubstrateTypes", package: "moot-core"), "SQLCipher"],
+            dependencies: [.product(name: "MootProductIdentity", package: "moot-core"), "PersistenceKit", .product(name: "SubstrateTypes", package: "moot-core"), "SQLCipher"],
             path: "packages/kits/PersistenceKit/Sources/PersistenceKitSQLite"
         ),
         .target(
@@ -106,7 +124,7 @@ let package = Package(
         ),
         .target(
             name: "PersistenceKitReplication",
-            dependencies: ["PersistenceKit", .product(name: "SubstrateTypes", package: "moot-core")],
+            dependencies: [.product(name: "MootProductIdentity", package: "moot-core"), "PersistenceKit", .product(name: "SubstrateTypes", package: "moot-core")],
             path: "packages/kits/PersistenceKit/Sources/PersistenceKitReplication"
         ),
         .testTarget(
@@ -118,6 +136,11 @@ let package = Package(
             name: "PersistenceKitConformance",
             dependencies: ["PersistenceKit", .product(name: "SubstrateTypes", package: "moot-core")],
             path: "packages/kits/PersistenceKit/Tests/PersistenceKitConformance"
+        ),
+        .target(
+            name: "PersistenceKitTestSupport",
+            dependencies: ["PersistenceKit"],
+            path: "packages/kits/PersistenceKit/Tests/PersistenceKitTestSupport"
         ),
         .testTarget(
             name: "PersistenceKitConformanceTests",
@@ -131,7 +154,7 @@ let package = Package(
         ),
         .testTarget(
             name: "PersistenceKitSQLiteTests",
-            dependencies: ["PersistenceKit", "PersistenceKitSQLite", "PersistenceKitInMemory", "PersistenceKitConformance", .product(name: "SubstrateTypes", package: "moot-core"), "SQLCipher", .product(name: "IntellectusLib", package: "moot-core"), "PersistenceKitInMemory"],
+            dependencies: ["PersistenceKit", "PersistenceKitSQLite", "PersistenceKitInMemory", "PersistenceKitConformance", .product(name: "SubstrateTypes", package: "moot-core"), "SQLCipher", .product(name: "IntellectusLib", package: "moot-core")],
             path: "packages/kits/PersistenceKit/Tests/PersistenceKitSQLiteTests"
         ),
         .testTarget(
@@ -162,6 +185,11 @@ let package = Package(
             resources: [.copy("Fixtures")]
         ),
         .target(
+            name: "EstateEncryption",
+            dependencies: ["SQLCipher"],
+            path: "packages/libs/EstateEncryption/Sources/EstateEncryption"
+        ),
+        .target(
             name: "LoopbackHTTP",
             path: "packages/libs/LoopbackHTTP/Sources/LoopbackHTTP"
         ),
@@ -172,7 +200,7 @@ let package = Package(
         ),
         .target(
             name: "ObserverSink",
-            dependencies: [.product(name: "IntellectusLib", package: "moot-core"), "PersistenceKit", "PersistenceKitSQLite"],
+            dependencies: [.product(name: "MootProductIdentity", package: "moot-core"), .product(name: "IntellectusLib", package: "moot-core"), "PersistenceKit", "PersistenceKitSQLite"],
             path: "packages/libs/ObserverSink/Sources/ObserverSink"
         ),
         .testTarget(

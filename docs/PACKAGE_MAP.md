@@ -10,6 +10,7 @@ source tree.
 | `QueueKit` | Durable fill-and-drain background work queue | `QueueKit` | `queuekit` | [overview](../packages/kits/QueueKit/docs/OVERVIEW.md) · [details](../packages/kits/QueueKit/docs/DETAILS.md) · [agent map](../packages/kits/QueueKit/docs/AGENT_MAP.md) |
 | `ConvergenceKit` | CloudKit, federation, and no-sync convergence engines | `ConvergenceKit plus a transport product` | `convergence-kit` | [overview](../packages/kits/ConvergenceKit/docs/OVERVIEW.md) · [details](../packages/kits/ConvergenceKit/docs/DETAILS.md) · [agent map](../packages/kits/ConvergenceKit/docs/AGENT_MAP.md) |
 | `ObserverSink` | Bounded telemetry sink and queryable stats store | `ObserverSink` | `observer-sink` | [overview](../packages/libs/ObserverSink/docs/OVERVIEW.md) · [details](../packages/libs/ObserverSink/docs/DETAILS.md) · [agent map](../packages/libs/ObserverSink/docs/AGENT_MAP.md) |
+| `EstateEncryption` | Plaintext-to-encrypted estate conversion over the storage layer | `EstateEncryption` | `estate-encryption` | [overview](../packages/libs/EstateEncryption/docs/OVERVIEW.md) · [details](../packages/libs/EstateEncryption/docs/DETAILS.md) · [agent map](../packages/libs/EstateEncryption/docs/AGENT_MAP.md) |
 | `LoopbackHTTP` | Minimal loopback-only HTTP transport | `LoopbackHTTP` | `Swift only` | [overview](../packages/libs/LoopbackHTTP/docs/OVERVIEW.md) · [details](../packages/libs/LoopbackHTTP/docs/DETAILS.md) · [agent map](../packages/libs/LoopbackHTTP/docs/AGENT_MAP.md) |
 
 ## Reading a package
@@ -24,5 +25,6 @@ source tree.
 - `packages/kits/PersistenceKit`
 - `packages/kits/QueueKit`
 - `packages/kits/ConvergenceKit`
+- `packages/libs/EstateEncryption`
 - `packages/libs/ObserverSink`
 - `packages/libs/LoopbackHTTP`

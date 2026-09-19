@@ -98,7 +98,7 @@ public final class QueueKit: Sendable {
         return result
     }
 
-    /// Drain only the jobs belonging to `stream` (ADR-021 Decision 7 / T1).
+    /// Drain only the jobs belonging to `stream`.
     ///
     /// Routes to the backend's `drainAvailable(stream:)`, which on
     /// PersistenceKitBackend uses the `(stream_id, status)` index (one
@@ -216,7 +216,7 @@ public final class QueueKit: Sendable {
         try await backend.pendingCount()
     }
 
-    /// Count pending jobs belonging to `stream` only (ADR-021 Decision 7 / T1).
+    /// Count pending jobs belonging to `stream` only.
     ///
     /// Routes to the backend's `pendingCount(stream:)`. PersistenceKitBackend
     /// uses the `(stream_id, status)` index; FilesystemBackend scans `new/` and
@@ -303,7 +303,7 @@ public final class QueueKit: Sendable {
 
     /// Block until `stream` has no pending and no in-flight work, then return.
     ///
-    /// Stream-scoped twin of `awaitDrain` (ADR-021 Decision 7 / T1). On the
+    /// Stream-scoped twin of `awaitDrain`. On the
     /// shared per-estate `queue.sqlite` a single drainer (e.g. the encode pump)
     /// processes only its own stream; the global `awaitDrain` would block forever
     /// on OTHER streams' jobs (e.g. `dreaming` enqueued on recall) that this
@@ -354,7 +354,9 @@ public final class QueueKit: Sendable {
 
     // MARK: - Maildir directory management (spec §5)
 
-    public static let maildirSubdirs = ["tmp", "new", "cur", "done"]
+    // claim/ holds in-progress two-step claims (new/ → claim/<32hex>-name →
+    // cur/name); see FilesystemBackend.claimEntry and QUEUEKIT_SPEC I-3.
+    public static let maildirSubdirs = ["tmp", "new", "cur", "claim", "done"]
 
     public static func ensureMaildir(root: URL) throws {
         let fm = FileManager.default

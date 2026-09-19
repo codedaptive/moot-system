@@ -1,6 +1,6 @@
 # ConvergenceKit
 
-ConvergenceKit replicates PersistenceKit operations across device or perimeter boundaries. Third foundation kit in the eleven-kit family per `docs/decisions/DECISION_KIT_GRAPH_REFACTOR_2026-05-19.md`. Design settled in `docs/decisions/DECISION_SYNCKIT_DESIGN_2026-05-19.md`.
+ConvergenceKit replicates PersistenceKit operations across device or perimeter boundaries. Third foundation kit in the eleven-kit family per `docs/engineering/SYSTEM_ENGINEERING_REFERENCE.md#21-dependency-direction-and-kit-ownership`. Design settled in `docs/engineering/SYSTEM_ENGINEERING_REFERENCE.md#43-convergencekit-contract`.
 
 ConvergenceKit's only consumer is PersistenceKit. Downstream kits (QueueKit, GeniusLocusKit, and app-level entity stores) get sync for free by enabling ConvergenceKit on their PersistenceKit instance. They never call ConvergenceKit directly.
 
@@ -45,7 +45,7 @@ The application never sees sync directly. Writing to PersistenceKit is sufficien
 
 ## Eight settled design decisions
 
-Per DECISION_SYNCKIT_DESIGN_2026-05-19.md:
+Per the ConvergenceKit contract:
 
 1. **Consumer model**: ConvergenceKit consumes PersistenceKit; downstream kits get sync for free.
 2. **Wire format**: SyncRecord with schemaVersion + kitID; mismatch rejects with `SyncError.schemaMismatch`.
@@ -64,7 +64,7 @@ Passthrough. `enable()` succeeds, `push()` and `pull()` return empty receipts, `
 
 ### ConvergenceKitCloudKit (v1.0 complete)
 
-Generic CKRecord mapping driven by SyncManifest. The mapper translates `[String: TypedValue]` to and from `CKRecord`, with sync metadata in reserved `_syncHLC`, `_syncSchemaVersion`, `_syncKitID` fields. Per-estate zone in the private database. Lazy container initialization so the engine can be instantiated in unit tests without iCloud entitlements.
+Generic CKRecord mapping driven by SyncManifest. The mapper translates `[String: TypedValue]` to and from `CKRecord`, with sync metadata in reserved `moot_sync_hlc`, `moot_sync_schema_version`, `moot_sync_kit_id` fields. Per-estate zone in the private database. Lazy container initialization so the engine can be instantiated in unit tests without iCloud entitlements.
 
 ```swift
 let engine = CloudKitSyncEngine()  // resolves CKContainer at enable() time
@@ -112,4 +112,4 @@ Once shipped, public API follows semantic versioning. Adding a case to `SyncDire
 
 ## Next missions
 
-ConvergenceKit sits in the substrate's storage layer. The remaining substrate kits (LocusKit, VectorKit, CorpusKit), GeniusLocusKit, NeuronKit, CognitionKit, and app integrations consume ConvergenceKit through this kit's public surface.
+ConvergenceKit sits in the substrate's storage layer. The remaining substrate kits (LocusKit, SynapseKit, CorpusKit), GeniusLocusKit, NeuronKit, CognitionKit, and app integrations consume ConvergenceKit through this kit's public surface.

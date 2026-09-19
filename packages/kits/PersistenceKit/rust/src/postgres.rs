@@ -12,7 +12,7 @@
 //! without one it is skipped. Implements RowStore, BlobStore, AuditLog,
 //! StorageObserver + schema/generated-STORED-columns/append-only. The
 //! backend owns no vector-search engine; it accommodates vector workloads'
-//! storage needs through RowStore/BlobStore (ADR-008).
+//! storage needs through RowStore/BlobStore.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -22,6 +22,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use postgres::types::ToSql;
 use postgres::{Client, NoTls};
+use postgres::fallible_iterator::FallibleIterator;
 use postgres_native_tls::MakeTlsConnector;
 use native_tls::TlsConnector as NativeTlsConnector;
 use crate::postgres_tls::{effective_sslmode, PostgresTlsMode};
@@ -30,18 +31,26 @@ use uuid::Uuid;
 
 use crate::{
     AesGcmAeadProvider, AuditEvent, AuditLog, BackendConfiguration, BlobStore, CachingRowStore,
-    ColumnType, EstateConfiguration, EstateEncryptionConfig, IndexDeclaration, IsolationLevel,
-    OrderClause, OrderDirection, RowHandle, RowKey, RowStore, SchemaDeclaration,
-    Storage, StorageError, StorageEvent, StorageObserver, StoragePredicate, StorageResult,
-    StorageRow, StorageTransaction, TableChange, TableDeclaration, TypedValue,
+    ChangeOrigin, ColumnType, EstateConfiguration, EstateEncryptionConfig, IndexDeclaration,
+    IsolationLevel, OrderClause, OrderDirection, RowHandle, RowKey, RowStore, SchemaDeclaration,
+    SchemaKitRenameOutcome, Storage, StorageError, StorageEvent, StorageObserver,
+    StoragePredicate, StorageResult, StorageRow, StorageTransaction, TableChange,
+    TableDeclaration, TypedValue,
 };
 use crate::error::validate_sql_identifier;
+use crate::inventory_snapshot::{
+    inventory_snapshot_columns, InventorySnapshot, InventorySnapshotBuilder, InventorySnapshotError, InventorySnapshotLimits,
+    InventorySnapshotResult, INVENTORY_SNAPSHOT_DRAWERS_TABLE, INVENTORY_SNAPSHOT_NODES_TABLE,
+};
 // Mode 2 (RowEncryption) content seam — shared with the SQLite backend so the
 // client-side AES-GCM-256 envelope is byte-identical across backends. Postgres
 // has no whole-file analogue (the server owns the schema), so per-row content
 // encryption is how the bytes are ciphertext at rest in the database. No-op for
 // Plaintext / FullDatabase (see EstateEncryptionConfig::uses_row_crypto).
-use crate::sqlite::{assert_content_key_id_invariant, decrypted_for_read, encrypted_for_write};
+use crate::sqlite::{
+    assert_content_key_id_invariant, decrypted_for_read, encrypted_for_write,
+    projection_needs_key_id, protected_cols_for_table, KEY_ID_COL,
+};
 
 // ─────────────────────────────────────────────────────────────────────
 // Value codec — TypedValue -> boxed postgres parameter. Native PG types
@@ -61,7 +70,7 @@ fn to_param(v: &TypedValue) -> PgParam {
         TypedValue::Blob(b) => Box::new(b.clone()),
         TypedValue::Json(b) => Box::new(b.clone()),
         TypedValue::Uuid(u) => Box::new(*u),
-        // Timestamp is epoch MILLISECONDS (ADR-023) — bind through the
+        // Timestamp is epoch MILLISECONDS — bind through the
         // millisecond constructor so the TIMESTAMPTZ carries sub-second
         // precision, matching Swift and the SQLite backend.
         TypedValue::Timestamp(ms) => Box::new(
@@ -113,7 +122,7 @@ fn read_value(row: &postgres::Row, idx: usize, kit: Option<ColumnType>) -> Typed
             .try_get::<_, Option<DateTime<Utc>>>(idx)
             .ok()
             .flatten()
-            // Timestamp is epoch MILLISECONDS (ADR-023).
+            // Timestamp is epoch MILLISECONDS.
             .map(|dt| TypedValue::Timestamp(dt.timestamp_millis()))
             .unwrap_or(TypedValue::Null),
         Some(ColumnType::Bool) => row
@@ -155,6 +164,55 @@ fn read_value(row: &postgres::Row, idx: usize, kit: Option<ColumnType>) -> Typed
 
 fn int_col(row: &postgres::Row, idx: usize) -> Option<i64> {
     row.try_get::<_, Option<i64>>(idx).ok().flatten()
+}
+
+/// Snapshot-only PostgreSQL decoder. Ordinary v1 reads intentionally retain
+/// their tolerant historical behavior; a strict inventory snapshot must never
+/// turn a non-null decode failure into a false `Null` value.
+fn strict_snapshot_read_value(
+    row: &postgres::Row,
+    idx: usize,
+    column_type: ColumnType,
+    table: &str,
+    column: &str,
+) -> StorageResult<TypedValue> {
+    macro_rules! optional {
+        ($type:ty) => {
+            row.try_get::<_, Option<$type>>(idx).map_err(|error| StorageError::CorruptStoredValue {
+                table: table.to_owned(),
+                column: column.to_owned(),
+                stored_text: format!("postgres inventory snapshot decode failed: {}", pg_err_text(&error)),
+            })?
+        }
+    }
+    Ok(match column_type {
+        ColumnType::Uuid => optional!(Uuid).map(TypedValue::Uuid).unwrap_or(TypedValue::Null),
+        ColumnType::Timestamp => optional!(DateTime<Utc>)
+            .map(|value| TypedValue::Timestamp(value.timestamp_millis()))
+            .unwrap_or(TypedValue::Null),
+        ColumnType::Bool => optional!(bool).map(TypedValue::Bool).unwrap_or(TypedValue::Null),
+        ColumnType::Float => optional!(f64).map(TypedValue::Float).unwrap_or(TypedValue::Null),
+        ColumnType::Text => optional!(String).map(TypedValue::Text).unwrap_or(TypedValue::Null),
+        ColumnType::Blob => optional!(Vec<u8>).map(TypedValue::Blob).unwrap_or(TypedValue::Null),
+        ColumnType::Json => optional!(String)
+            .map(|value| TypedValue::Json(value.into_bytes()))
+            .unwrap_or(TypedValue::Null),
+        ColumnType::Fingerprint => match optional!(Vec<u8>) {
+            None => TypedValue::Null,
+            Some(bytes) => substrate_types::fingerprint256::Fingerprint256::from_wire_bytes(&bytes)
+                .map(TypedValue::Fingerprint)
+                .map_err(|_| StorageError::CorruptStoredValue {
+                    table: table.to_owned(),
+                    column: column.to_owned(),
+                    stored_text: "postgres inventory snapshot fingerprint has invalid wire length".to_owned(),
+                })?,
+        },
+        ColumnType::Bitmap => optional!(i64).map(TypedValue::Bitmap).unwrap_or(TypedValue::Null),
+        ColumnType::Hlc => optional!(i64)
+            .map(|value| TypedValue::Hlc(unpack_hlc(value as u64)))
+            .unwrap_or(TypedValue::Null),
+        ColumnType::Int => optional!(i64).map(TypedValue::Int).unwrap_or(TypedValue::Null),
+    })
 }
 
 /// tokio-postgres `Error`'s Display is only the error *kind* ("db error");
@@ -595,7 +653,7 @@ impl Pool {
     /// no plaintext fallback) instead of silently overwriting it with `prefer`.
     ///
     /// Transport is `postgres-native-tls = "0.5"` (C-1 exception approved:
-    /// `DECISION_RUST_POSTGRES_TLS_CRATE_2026-06-28.md`). It wraps the
+    /// `the Rust PostgreSQL TLS seam`). It wraps the
     /// platform TLS stack (Security.framework / SChannel / OpenSSL) rather
     /// than bundling a cryptographic implementation.
     fn open_connection(conn_str: &str, namespace: &str) -> StorageResult<Client> {
@@ -951,6 +1009,32 @@ fn apply_schema(
 }
 
 impl Storage for PostgresStorage {
+    /// PostgreSQL page reclamation is server-managed (autovacuum); the
+    /// client cannot meaningfully estimate reclaimable bytes without
+    /// superuser-level pgstattuple access, so the estimate is 0 (explicit
+    /// per-backend contract, mirrors the Swift conformance).
+    fn estimated_reclaimable_bytes(
+        &self,
+    ) -> Result<i64, crate::maintenance::MaintenanceError> {
+        Ok(0)
+    }
+
+    /// Explicit no-op: dead-tuple reclamation and WAL recycling are the
+    /// server's responsibility (autovacuum / checkpointer). Client-driven
+    /// VACUUM FULL takes an ACCESS EXCLUSIVE lock and is an operator
+    /// decision, not a substrate maintenance primitive.
+    fn perform_maintenance(
+        &self,
+        _progress: Option<&(dyn Fn(crate::maintenance::MaintenanceProgress) + Send + Sync)>,
+        _should_cancel: Option<&(dyn Fn() -> bool + Send + Sync)>,
+    ) -> Result<crate::maintenance::MaintenanceReport, crate::maintenance::MaintenanceError>
+    {
+        Ok(crate::maintenance::MaintenanceReport::no_op(
+            "postgresql",
+            "physical reclamation is server-managed (autovacuum); no client-side maintenance is performed",
+        ))
+    }
+
     fn configuration(&self) -> &EstateConfiguration {
         &self.config
     }
@@ -986,6 +1070,36 @@ impl Storage for PostgresStorage {
         Arc::new(PgObserver {
             observers: self.observers.clone(),
         })
+    }
+
+    fn capture_inventory_snapshot(
+        &self,
+        limits: InventorySnapshotLimits,
+    ) -> InventorySnapshotResult<InventorySnapshot> {
+        // One checked-out connection remains pinned from BEGIN through both
+        // table scans. A pool-level transaction cannot give this guarantee.
+        let mut connection = self.pool.checkout().map_err(InventorySnapshotError::from)?;
+        let schema = self.schema.lock().unwrap().schema.clone();
+        let result = (|| {
+            connection
+                .get_mut()
+                .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                .map_err(|error| InventorySnapshotError::from(map_pg_err(error, "inventory snapshot begin")))?;
+            match capture_postgres_inventory_snapshot(connection.get_mut(), schema.as_ref(), &self.config.encryption_config, limits) {
+                Ok(snapshot) => {
+                    connection
+                        .get_mut()
+                        .batch_execute("COMMIT")
+                        .map_err(|error| InventorySnapshotError::from(map_pg_err(error, "inventory snapshot commit")))?;
+                    Ok(snapshot)
+                }
+                Err(error) => {
+                    let _ = connection.get_mut().batch_execute("ROLLBACK");
+                    Err(error)
+                }
+            }
+        })();
+        result
     }
 
     fn open(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
@@ -1056,6 +1170,76 @@ impl Storage for PostgresStorage {
                 })
             }
         }
+    }
+
+    /// Move the per-kit version key `schema_version:<old_kit_id>` to
+    /// `schema_version:<new_kit_id>` (SPEC I-7a). The presence checks and
+    /// the UPDATE run in one transaction on one connection, so the conflict
+    /// check and the rewrite are atomic. The global `schema_version` key is
+    /// a maximum across kits and does not change.
+    fn rename_schema_kit(
+        &self,
+        old_kit_id: &str,
+        new_kit_id: &str,
+    ) -> StorageResult<SchemaKitRenameOutcome> {
+        let mut conn = self.checkout()?;
+        let client = conn.get_mut();
+        let mut txn = client.transaction().map_err(|e| StorageError::BackendError {
+            underlying: format!("rename schema kit begin: {}", pg_err_text(&e)),
+        })?;
+        // "no key" and "key at version 0" must be told apart here, which is
+        // why this does not go through `current_schema_version_for`.
+        let mut ledger_version = |kit_id: &str| -> StorageResult<Option<i32>> {
+            let kit_key = format!("schema_version:{}", kit_id);
+            let rows = txn
+                .query(
+                    r#"SELECT "value" FROM "_storagekit_meta" WHERE "key" = $1"#,
+                    &[&kit_key],
+                )
+                .map_err(|e| StorageError::BackendError {
+                    underlying: format!("ledger version: {}", pg_err_text(&e)),
+                })?;
+            match rows.first() {
+                None => Ok(None),
+                Some(r) => {
+                    let s: String = r.get(0);
+                    s.parse::<i32>()
+                        .map(Some)
+                        .map_err(|_| StorageError::CorruptStoredValue {
+                            table: "_storagekit_meta".to_string(),
+                            column: "value".to_string(),
+                            stored_text: s.clone(),
+                        })
+                }
+            }
+        };
+        let outcome = match ledger_version(old_kit_id)? {
+            None => SchemaKitRenameOutcome::NoRow,
+            Some(old_version) => match ledger_version(new_kit_id)? {
+                Some(new_version) => SchemaKitRenameOutcome::Conflict {
+                    old_version,
+                    new_version,
+                },
+                None => {
+                    let old_key = format!("schema_version:{}", old_kit_id);
+                    let new_key = format!("schema_version:{}", new_kit_id);
+                    txn.execute(
+                        r#"UPDATE "_storagekit_meta" SET "key" = $1 WHERE "key" = $2"#,
+                        &[&new_key, &old_key],
+                    )
+                    .map_err(|e| StorageError::BackendError {
+                        underlying: format!("rename schema kit: {}", pg_err_text(&e)),
+                    })?;
+                    SchemaKitRenameOutcome::Renamed {
+                        version: old_version,
+                    }
+                }
+            },
+        };
+        txn.commit().map_err(|e| StorageError::BackendError {
+            underlying: format!("rename schema kit commit: {}", pg_err_text(&e)),
+        })?;
+        Ok(outcome)
     }
 
     fn migrate(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
@@ -1163,6 +1347,168 @@ impl Storage for PostgresStorage {
             schemas: self.dataset_schemas.clone(),
         }))
     }
+}
+
+fn capture_postgres_inventory_snapshot(
+    client: &mut Client,
+    schema: Option<&SchemaDeclaration>,
+    encryption_config: &EstateEncryptionConfig,
+    limits: InventorySnapshotLimits,
+) -> InventorySnapshotResult<InventorySnapshot> {
+    let drawer_count = postgres_snapshot_row_count(client, INVENTORY_SNAPSHOT_DRAWERS_TABLE, limits)?;
+    let node_count = postgres_snapshot_row_count(client, INVENTORY_SNAPSHOT_NODES_TABLE, limits)?;
+    let mut snapshot = InventorySnapshotBuilder::new(limits, drawer_count, node_count)?;
+    let drawer_columns = inventory_snapshot_columns(schema, INVENTORY_SNAPSHOT_DRAWERS_TABLE)?;
+    let node_columns = inventory_snapshot_columns(schema, INVENTORY_SNAPSHOT_NODES_TABLE)?;
+    // The lower-bound query reads only stored lengths. It does not reject an
+    // exact-fit canonical row; uncertain expansions are checked exactly while
+    let drawer_preflight = postgres_snapshot_raw_lower_bound_bytes(
+        client,
+        INVENTORY_SNAPSHOT_DRAWERS_TABLE,
+        &drawer_columns,
+        encryption_config,
+    )?;
+    let node_preflight = postgres_snapshot_raw_lower_bound_bytes(
+        client,
+        INVENTORY_SNAPSHOT_NODES_TABLE,
+        &node_columns,
+        encryption_config,
+    )?;
+    if drawer_preflight
+        .checked_add(node_preflight)
+        .filter(|total| *total <= limits.max_serialized_bytes())
+        .is_none()
+    {
+        return Err(InventorySnapshotError::ByteLimitExceeded {
+            limit: limits.max_serialized_bytes(),
+        });
+    }
+    postgres_snapshot_rows(
+        client,
+        encryption_config,
+        INVENTORY_SNAPSHOT_DRAWERS_TABLE,
+        &drawer_columns,
+        &mut snapshot,
+        InventorySnapshotBuilder::push_drawer,
+    )?;
+    postgres_snapshot_rows(
+        client,
+        encryption_config,
+        INVENTORY_SNAPSHOT_NODES_TABLE,
+        &node_columns,
+        &mut snapshot,
+        InventorySnapshotBuilder::push_node,
+    )?;
+    Ok(snapshot.finish())
+}
+
+fn postgres_snapshot_raw_lower_bound_bytes(
+    client: &mut Client,
+    table: &str,
+    columns: &[(String, ColumnType)],
+    encryption_config: &EstateEncryptionConfig,
+) -> InventorySnapshotResult<usize> {
+    let fields = columns.iter().map(|(name, column_type)| {
+        let column = format!("\"{name}\"");
+        let stored_bytes = match column_type {
+            ColumnType::Text => format!("octet_length({column})"),
+            ColumnType::Blob | ColumnType::Fingerprint => format!("octet_length({column})"),
+            ColumnType::Json => format!("octet_length({column}::text)"),
+            _ => "0".to_owned(),
+        };
+        if encryption_config.uses_row_crypto()
+            && protected_cols_for_table(table).contains(&name.as_str())
+        {
+            // The shared AES-GCM envelope is plaintext plus nonce and tag.
+            // This is a lower bound only; exact decoded bytes decide retention.
+            format!("CASE WHEN {column} IS NULL THEN 0 ELSE GREATEST({stored_bytes} - 28, 0) END")
+        } else {
+            match column_type {
+                ColumnType::Uuid => format!("CASE WHEN {column} IS NULL THEN 0 ELSE 38 END"),
+                ColumnType::Float => format!("CASE WHEN {column} IS NULL THEN 0 ELSE 18 END"),
+                ColumnType::Bool => format!("CASE WHEN {column} IS NULL THEN 0 ELSE 3 END"),
+                ColumnType::Text | ColumnType::Blob | ColumnType::Json | ColumnType::Fingerprint => {
+                    format!("COALESCE({stored_bytes}, 0)")
+                }
+                ColumnType::Bitmap | ColumnType::Int | ColumnType::Timestamp | ColumnType::Hlc => {
+                    format!("CASE WHEN {column} IS NULL THEN 0 ELSE 1 END")
+                }
+            }
+        }
+    }).collect::<Vec<_>>().join(" + ");
+    let query = format!("SELECT COALESCE(SUM(({fields})::bigint), 0)::bigint FROM \"{table}\"");
+    let row = client
+        .query_one(&query, &[])
+        .map_err(|error| InventorySnapshotError::from(map_pg_err(error, table)))?;
+    let total: i64 = row
+        .try_get(0)
+        .map_err(|error| InventorySnapshotError::from(map_pg_err(error, table)))?;
+    usize::try_from(total).map_err(|_| InventorySnapshotError::from(StorageError::BackendError {
+        underlying: format!("inventory snapshot raw lower bound for {table} is outside usize"),
+    }))
+}
+
+fn postgres_snapshot_row_count(
+    client: &mut Client,
+    table: &str,
+    limits: InventorySnapshotLimits,
+) -> InventorySnapshotResult<usize> {
+    let scan_limit = i64::try_from(limits.max_rows_per_table().saturating_add(1)).map_err(|_| {
+        InventorySnapshotError::from(StorageError::BackendError {
+            underlying: "inventory snapshot row limit is outside PostgreSQL range".to_owned(),
+        })
+    })?;
+    let row = client
+        .query_one(
+            &format!("SELECT COUNT(*) FROM (SELECT 1 FROM \"{table}\" LIMIT $1) AS inventory_limit"),
+            &[&scan_limit],
+        )
+        .map_err(|error| InventorySnapshotError::from(map_pg_err(error, table)))?;
+    let count: i64 = row.get(0);
+    usize::try_from(count).map_err(|_| {
+        InventorySnapshotError::from(StorageError::BackendError {
+            underlying: format!("inventory snapshot count for {table} is outside usize"),
+        })
+    })
+}
+
+fn postgres_snapshot_rows(
+    client: &mut Client,
+    encryption_config: &EstateEncryptionConfig,
+    table: &str,
+    columns: &[(String, ColumnType)],
+    snapshot: &mut InventorySnapshotBuilder,
+    push: fn(&mut InventorySnapshotBuilder, StorageRow) -> InventorySnapshotResult<()>,
+) -> InventorySnapshotResult<()> {
+    // query_raw streams rows from the pinned connection. The regular query()
+    // path materializes every row before a byte-bound snapshot can reject it.
+    let select = columns.iter().map(|(name, column_type)| match column_type {
+        // postgres-rust does not decode JSONB as String without a serde_json
+        // feature. Cast only in the snapshot path, retaining JSON's typed
+        // representation while leaving ordinary v1 reads unchanged.
+        ColumnType::Json => format!("\"{name}\"::text AS \"{name}\""),
+        _ => format!("\"{name}\""),
+    }).collect::<Vec<_>>().join(", ");
+    let mut rows = client
+        .query_raw(&format!("SELECT {select} FROM \"{table}\""), std::iter::empty::<&str>())
+        .map_err(|error| InventorySnapshotError::from(map_pg_err(error, table)))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|error| InventorySnapshotError::from(map_pg_err(error, table)))?
+    {
+        let mut values = BTreeMap::new();
+        for (index, (name, column_type)) in columns.iter().enumerate() {
+            values.insert(
+                name.clone(),
+                strict_snapshot_read_value(&row, index, *column_type, table, name)
+                    .map_err(InventorySnapshotError::from)?,
+            );
+        }
+        let values = decrypted_for_read(values, table, encryption_config, &AesGcmAeadProvider)
+            .map_err(InventorySnapshotError::from)?;
+        push(snapshot, StorageRow::new(values))?;
+    }
+    Ok(())
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -1315,7 +1661,7 @@ impl RowStore for TxRowStore {
     ) -> StorageResult<RowHandle> {
         // Mode 2: encrypt the content column client-side before it reaches
         // Postgres (no-op for Plaintext / FullDatabase). Mirrors the SQLite path.
-        let values = encrypted_for_write(values, &self.encryption_config, &AesGcmAeadProvider)?;
+        let values = encrypted_for_write(values, table, &self.encryption_config, &AesGcmAeadProvider)?;
         assert_content_key_id_invariant(&values, table, &self.encryption_config)?;
         // SQL-identifier injection guard (SECFIX-WS2-PK F9): validate the table
         // name and all column names from the caller-supplied `values` map before
@@ -1351,6 +1697,9 @@ impl RowStore for TxRowStore {
             row_key: Some(key),
             values: Some(values),
             hlc: None,
+            origin: ChangeOrigin::Local,
+            // Postgres backend does not implement pre-read diff; nil = unknown/all (CVK-WB4).
+            changed_columns: None,
         });
         Ok(RowHandle::new(table, key))
     }
@@ -1361,8 +1710,13 @@ impl RowStore for TxRowStore {
         values: BTreeMap<String, TypedValue>,
         conflict_columns: &[String],
     ) -> StorageResult<RowHandle> {
-        // Guard: a content-bearing upsert on a Mode 2 estate must already be
-        // ciphertext under a keyID (the seam runs on insert, not upsert).
+        // Mode 2: seal this table's protected columns client-side and stamp the
+        // keyID before they reach Postgres, exactly as insert and update do.
+        // A seam covering two of three write verbs was the defect; upsert is a
+        // content write path wherever snapshot replication runs.
+        let values = encrypted_for_write(values, table, &self.encryption_config, &AesGcmAeadProvider)?;
+        // Structural safety net beneath the seam: after sealing, protected text
+        // can only remain if the seam could not run.
         assert_content_key_id_invariant(&values, table, &self.encryption_config)?;
         // SQL-identifier injection guard (SECFIX-WS2-PK F9): validate the table
         // name, all value-map column names, and the conflict-column list before
@@ -1420,6 +1774,9 @@ impl RowStore for TxRowStore {
             row_key: Some(key),
             values: Some(values),
             hlc: None,
+            origin: ChangeOrigin::Local,
+            // Postgres backend does not implement pre-read diff; nil = unknown/all (CVK-WB4).
+            changed_columns: None,
         });
         Ok(RowHandle::new(table, key))
     }
@@ -1430,8 +1787,12 @@ impl RowStore for TxRowStore {
         values: BTreeMap<String, TypedValue>,
         predicate: &StoragePredicate,
     ) -> StorageResult<usize> {
-        // Guard: a content-bearing update on a Mode 2 estate must carry ciphertext
-        // under a keyID, mirroring the SQLite update path.
+        // At-rest encryption seam (Mode 2): UPDATE is a protected-text write
+        // path since ssc_facts joined the protected column set
+        // (SPEC_DISTILLATION_STORAGE §2/§7.2). Seals non-empty protected
+        // text and stamps keyID; no-op for bitmap/timestamp updates and the
+        // expunge scrub. Mirrors the SQLite update path.
+        let values = encrypted_for_write(values, table, &self.encryption_config, &AesGcmAeadProvider)?;
         assert_content_key_id_invariant(&values, table, &self.encryption_config)?;
         // SQL-identifier injection guard (SECFIX-WS2-PK F9): validate the table
         // name and all column names from the caller-supplied `values` map before
@@ -1467,6 +1828,9 @@ impl RowStore for TxRowStore {
                 row_key: None,
                 values: None,
                 hlc: None,
+                origin: ChangeOrigin::Local,
+                // Postgres backend does not implement pre-read diff; nil = unknown/all (CVK-WB4).
+                changed_columns: None,
             });
         }
         Ok(changed as usize)
@@ -1495,6 +1859,9 @@ impl RowStore for TxRowStore {
                 row_key: None,
                 values: None,
                 hlc: None,
+                origin: ChangeOrigin::Local,
+                // Delete carries no column-level granularity; nil = unknown/all (CVK-WB4).
+                changed_columns: None,
             });
         }
         Ok(changed as usize)
@@ -1559,7 +1926,7 @@ impl RowStore for TxRowStore {
                 let kit = table_column_type(schema.as_ref(), table, &name);
                 values.insert(name, read_value(row, i, kit));
             }
-            let values = decrypted_for_read(values, &self.encryption_config, &AesGcmAeadProvider)?;
+            let values = decrypted_for_read(values, table, &self.encryption_config, &AesGcmAeadProvider)?;
             out.push(StorageRow::new(values));
         }
         Ok(out)
@@ -1593,8 +1960,18 @@ impl RowStore for TxRowStore {
         // Explicit column list so the omitted columns (notably the content
         // blob) are never read off disk — the no-blob recall path's I/O win.
         // Column names are validated and quoted identifiers.
+        // Key-identifier augmentation: `decrypted_for_read` cannot open a
+        // sealed value without the row's keyID, and a caller's projection has
+        // no reason to know that. When the projection reads a protected column
+        // on an encrypting estate but omits keyID, SELECT it anyway and strip
+        // it from the row below — the caller's projection contract is
+        // unchanged, and the seam gets what it needs. Mirrors the SQLite
+        // backend and Swift's `rowCryptoProjectionNeedsKeyID`.
+        let injected_key_id = projection_needs_key_id(table, columns, &self.encryption_config);
         let select_list = columns
             .iter()
+            .copied()
+            .chain(injected_key_id.then_some(KEY_ID_COL))
             .map(|c| format!("\"{c}\""))
             .collect::<Vec<_>>()
             .join(", ");
@@ -1643,7 +2020,12 @@ impl RowStore for TxRowStore {
                 let kit = table_column_type(schema.as_ref(), table, &name);
                 values.insert(name, read_value(row, i, kit));
             }
-            let values = decrypted_for_read(values, &self.encryption_config, &AesGcmAeadProvider)?;
+            let mut values = decrypted_for_read(values, table, &self.encryption_config, &AesGcmAeadProvider)?;
+            // Drop the keyID this query added on the caller's behalf, so a
+            // projected read returns exactly the columns that were asked for.
+            if injected_key_id {
+                values.remove(KEY_ID_COL);
+            }
             out.push(StorageRow::new(values));
         }
         Ok(out)
@@ -1899,6 +2281,20 @@ struct PgRowStore {
     encryption_config: EstateEncryptionConfig,
 }
 
+/// Derive the outbound `RowKey` for a just-written row from its column
+/// values, using the schema-declared primary key for `table`.
+///
+/// Single-column PK only (composite/multi-column PKs fall through to the
+/// random-mint default below — unchanged, out of gap-5's scope, Kong's
+/// guard). For a `.uuid`-typed PK, the value itself IS the key (unchanged
+/// fast path). For a `.text`-typed PK, gap 5: previously this branch did
+/// not exist at all on this Postgres backend — every `.text`-PK row
+/// (including a UUID-shaped one) got a fresh random `RowKey`, forking row
+/// identity between the row actually persisted and what observers/
+/// ConvergenceKit's federation gate saw. `row_key_derivation::
+/// deterministic_row_key` parses a UUID-shaped string directly, or derives
+/// a stable UUID from SHA-256 of the string otherwise — see
+/// `row_key_derivation.rs` for the full rationale.
 fn extract_row_key(
     schema: Option<&SchemaDeclaration>,
     table: &str,
@@ -1906,8 +2302,10 @@ fn extract_row_key(
 ) -> RowKey {
     if let Some(decl) = schema.and_then(|s| s.tables.iter().find(|t| t.name == table)) {
         if decl.primary_key.len() == 1 {
-            if let Some(TypedValue::Uuid(u)) = values.get(&decl.primary_key[0]) {
-                return *u;
+            match values.get(&decl.primary_key[0]) {
+                Some(TypedValue::Uuid(u)) => return *u,
+                Some(TypedValue::Text(s)) => return crate::row_key_derivation::deterministic_row_key(s),
+                _ => {}
             }
         }
     }
@@ -1940,7 +2338,7 @@ impl RowStore for PgRowStore {
     ) -> StorageResult<RowHandle> {
         // Mode 2: encrypt the content column client-side before it reaches
         // Postgres (no-op for Plaintext / FullDatabase). Mirrors the SQLite path.
-        let values = encrypted_for_write(values, &self.encryption_config, &AesGcmAeadProvider)?;
+        let values = encrypted_for_write(values, table, &self.encryption_config, &AesGcmAeadProvider)?;
         assert_content_key_id_invariant(&values, table, &self.encryption_config)?;
         // SQL-identifier injection guard (SECFIX-WS2-PK F9): validate the table
         // name and all column names from the caller-supplied `values` map before
@@ -1975,6 +2373,9 @@ impl RowStore for PgRowStore {
             row_key: Some(key),
             values: Some(values),
             hlc: None,
+            origin: ChangeOrigin::Local,
+            // Postgres backend does not implement pre-read diff; nil = unknown/all (CVK-WB4).
+            changed_columns: None,
         });
         Ok(RowHandle::new(table, key))
     }
@@ -1985,8 +2386,13 @@ impl RowStore for PgRowStore {
         values: BTreeMap<String, TypedValue>,
         conflict_columns: &[String],
     ) -> StorageResult<RowHandle> {
-        // Guard: a content-bearing upsert on a Mode 2 estate must already be
-        // ciphertext under a keyID (the seam runs on insert, not upsert).
+        // Mode 2: seal this table's protected columns client-side and stamp the
+        // keyID before they reach Postgres, exactly as insert and update do.
+        // A seam covering two of three write verbs was the defect; upsert is a
+        // content write path wherever snapshot replication runs.
+        let values = encrypted_for_write(values, table, &self.encryption_config, &AesGcmAeadProvider)?;
+        // Structural safety net beneath the seam: after sealing, protected text
+        // can only remain if the seam could not run.
         assert_content_key_id_invariant(&values, table, &self.encryption_config)?;
         // SQL-identifier injection guard (SECFIX-WS2-PK F9): validate the table
         // name, all value-map column names, and the conflict-column list before
@@ -2042,6 +2448,9 @@ impl RowStore for PgRowStore {
             row_key: Some(key),
             values: Some(values),
             hlc: None,
+            origin: ChangeOrigin::Local,
+            // Postgres backend does not implement pre-read diff; nil = unknown/all (CVK-WB4).
+            changed_columns: None,
         });
         Ok(RowHandle::new(table, key))
     }
@@ -2052,8 +2461,12 @@ impl RowStore for PgRowStore {
         values: BTreeMap<String, TypedValue>,
         predicate: &StoragePredicate,
     ) -> StorageResult<usize> {
-        // Guard: a content-bearing update on a Mode 2 estate must carry ciphertext
-        // under a keyID, mirroring the SQLite update path.
+        // At-rest encryption seam (Mode 2): UPDATE is a protected-text write
+        // path since ssc_facts joined the protected column set
+        // (SPEC_DISTILLATION_STORAGE §2/§7.2). Seals non-empty protected
+        // text and stamps keyID; no-op for bitmap/timestamp updates and the
+        // expunge scrub. Mirrors the SQLite update path.
+        let values = encrypted_for_write(values, table, &self.encryption_config, &AesGcmAeadProvider)?;
         assert_content_key_id_invariant(&values, table, &self.encryption_config)?;
         // SQL-identifier injection guard (SECFIX-WS2-PK F9): validate the table
         // name and all column names from the caller-supplied `values` map before
@@ -2089,6 +2502,9 @@ impl RowStore for PgRowStore {
                 row_key: None,
                 values: None,
                 hlc: None,
+                origin: ChangeOrigin::Local,
+                // Postgres backend does not implement pre-read diff; nil = unknown/all (CVK-WB4).
+                changed_columns: None,
             });
         }
         Ok(changed as usize)
@@ -2116,6 +2532,9 @@ impl RowStore for PgRowStore {
                 row_key: None,
                 values: None,
                 hlc: None,
+                origin: ChangeOrigin::Local,
+                // Delete carries no column-level granularity; nil = unknown/all (CVK-WB4).
+                changed_columns: None,
             });
         }
         Ok(changed as usize)
@@ -2180,7 +2599,7 @@ impl RowStore for PgRowStore {
                 let kit = table_column_type(schema.as_ref(), table, &name);
                 values.insert(name, read_value(row, i, kit));
             }
-            let values = decrypted_for_read(values, &self.encryption_config, &AesGcmAeadProvider)?;
+            let values = decrypted_for_read(values, table, &self.encryption_config, &AesGcmAeadProvider)?;
             out.push(StorageRow::new(values));
         }
         Ok(out)
@@ -2213,8 +2632,18 @@ impl RowStore for PgRowStore {
         let mut conn = self.pool.checkout()?;
         // Explicit column list so the omitted columns (notably the content
         // blob) are never read off disk — the no-blob recall path's I/O win.
+        // Key-identifier augmentation: `decrypted_for_read` cannot open a
+        // sealed value without the row's keyID, and a caller's projection has
+        // no reason to know that. When the projection reads a protected column
+        // on an encrypting estate but omits keyID, SELECT it anyway and strip
+        // it from the row below — the caller's projection contract is
+        // unchanged, and the seam gets what it needs. Mirrors the SQLite
+        // backend and Swift's `rowCryptoProjectionNeedsKeyID`.
+        let injected_key_id = projection_needs_key_id(table, columns, &self.encryption_config);
         let select_list = columns
             .iter()
+            .copied()
+            .chain(injected_key_id.then_some(KEY_ID_COL))
             .map(|c| format!("\"{c}\""))
             .collect::<Vec<_>>()
             .join(", ");
@@ -2263,7 +2692,12 @@ impl RowStore for PgRowStore {
                 let kit = table_column_type(schema.as_ref(), table, &name);
                 values.insert(name, read_value(row, i, kit));
             }
-            let values = decrypted_for_read(values, &self.encryption_config, &AesGcmAeadProvider)?;
+            let mut values = decrypted_for_read(values, table, &self.encryption_config, &AesGcmAeadProvider)?;
+            // Drop the keyID this query added on the caller's behalf, so a
+            // projected read returns exactly the columns that were asked for.
+            if injected_key_id {
+                values.remove(KEY_ID_COL);
+            }
             out.push(StorageRow::new(values));
         }
         Ok(out)

@@ -493,7 +493,7 @@ fn storage_stats_reports_backend_health() {
         stats.blob_count.is_none(),
         "blob_count must be None for SQLite backend"
     );
-    // vector_count was removed from StorageStats in ADR-008 (blast-radius miss fix).
+    // vector_count was removed from StorageStats in SynapseKit-owned vector search (blast-radius miss fix).
     // The field no longer exists on the struct; the InMemory-only assertion is gone.
 }
 
@@ -805,6 +805,39 @@ fn latest_metrics_by_names_and_dropboxes_group_count() {
 }
 
 #[test]
+fn query_metrics_by_names_clamps_oversized_limit() {
+    // Store-level bound (PH-01): an oversized supplied limit is clamped to
+    // MAX_METRIC_ROWS_PER_NAMED_QUERY — the bound holds even when the
+    // `queryMetricsByNamesClampsOversizedLimit`.
+    let store = make_store();
+    let cap = StatsStore::MAX_METRIC_ROWS_PER_NAMED_QUERY;
+    let total = cap + 8;
+    for i in 0..total {
+        store
+            .insert_metric("clamp-metric", i as f64, &BTreeMap::new(), i as f64, "clamp-box")
+            .unwrap();
+    }
+
+    // Oversized limit → clamped to the cap; DESC keeps the NEWEST rows.
+    let rows = store
+        .query_metrics_by_names(&["clamp-metric"], None, Some(usize::MAX))
+        .expect("clamped query must succeed");
+    assert_eq!(rows.len(), cap, "oversized limit must be clamped to the cap");
+    assert!(
+        (rows[0].ts_epoch - (total - 1) as f64).abs() < 1e-6,
+        "clamped result must keep the newest rows (DESC); got ts {}",
+        rows[0].ts_epoch
+    );
+
+    // A normal small limit is unaffected by the clamp.
+    let ten = store
+        .query_metrics_by_names(&["clamp-metric"], None, Some(10))
+        .expect("small-limit query must succeed");
+    assert_eq!(ten.len(), 10, "a limit below the cap must be honoured exactly");
+    assert!((ten[0].ts_epoch - (total - 1) as f64).abs() < 1e-6);
+}
+
+#[test]
 fn latest_metrics_by_names_and_dropboxes_empty_inputs() {
     let store = make_store();
     let empty_names: Vec<MetricRow> = store
@@ -1002,15 +1035,14 @@ fn v4_to_v5_migration_adds_composite_index() {
         "v4→v5 migration must create idx_metric_samples_dropbox_name_ts; found {composite_count}"
     );
 
-    // 3. Old index behaviour: Rust PersistenceKit SQLite backend does NOT replay
-    // Migration.operations (DropIndex, AddColumn etc.) — it uses idempotent
-    // CREATE TABLE/INDEX IF NOT EXISTS semantics on every open(). Swift does apply
-    // per-step migration ops, so Swift drops idx_metric_samples_dropbox_id here.
-    //
-    // On Rust v4 stores the old single-column index REMAINS after open() (it is
-    // inert — SQLite's planner picks the better-matching composite for the query;
-    // both coexist safely). This assertion documents the known divergence so that
-    // any future change that does start dropping it shows up as a diff.
+    // 3. Old index behaviour — PARITY RESTORED (GLK shared-content 1.1 P4):
+    // the Rust PersistenceKit SQLite backend now EXECUTES declared
+    // Migration.operations (DropIndex, AddColumn etc.) with the same
+    // per-step semantics as Swift, so the v4→v5 DropIndex runs and the old
+    // single-column index is GONE on both ports. This assertion previously
+    // documented the divergence (Rust left the inert index in place); it
+    // now pins the agreed behaviour so a regression to ignoring declared
+    // ops shows up as a diff.
     let old_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_metric_samples_dropbox_id'",
@@ -1019,7 +1051,7 @@ fn v4_to_v5_migration_adds_composite_index() {
         )
         .expect("sqlite_master query must succeed");
     assert_eq!(
-        old_count, 1,
-        "Rust v4→v5: old idx_metric_samples_dropbox_id remains (Rust does not replay DropIndex ops); found {old_count}"
+        old_count, 0,
+        "v4→v5: old idx_metric_samples_dropbox_id must be dropped by the declared DropIndex (both ports); found {old_count}"
     );
 }

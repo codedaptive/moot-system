@@ -21,7 +21,7 @@
 // Dependency hierarchy (no inversion):
 //   IntellectusLib (floor) → PersistenceKit (kit) → ObserverSink (this lib)
 //
-// Dependency additions per DECISION_LIFT_PACKAGE_SWIFT_RULE_2026-05-28:
+// Dependency additions per in-repository dependency direction:
 //   IntellectusLib and PersistenceKit/PersistenceKitSQLite are recorded as
 //   MUST_UPDATE items in OBSERVERSINK_001_BLAST_RADIUS.md, citing
 //   MANAGER_1.0_PLAN.md §4.
@@ -34,8 +34,8 @@ import PackageDescription
 let package = Package(
     name: "ObserverSink",
     platforms: [
-        .macOS(.v26),
-        .iOS(.v26),
+        .macOS("27.0"),
+        .iOS("27.0"),
     ],
     products: [
         .library(
@@ -44,6 +44,7 @@ let package = Package(
         ),
     ],
     dependencies: [
+        .package(name: "MootProductIdentity", path: "../MootProductIdentity"),
         // IntellectusLib: the StatsSink protocol and StatSample datum.
         // Zero-dep floor library; layering is correct (ObserverSink is downstream).
         .package(path: "../../libs/IntellectusLib"),
@@ -56,6 +57,7 @@ let package = Package(
         .target(
             name: "ObserverSink",
             dependencies: [
+                .product(name: "MootProductIdentity", package: "MootProductIdentity"),
                 "IntellectusLib",
                 "PersistenceKit",
                 .product(name: "PersistenceKitSQLite", package: "PersistenceKit"),
