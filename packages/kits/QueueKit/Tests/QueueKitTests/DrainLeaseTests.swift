@@ -26,6 +26,36 @@ struct DrainLeaseTests {
         try body(dir)
     }
 
+    // MARK: - Stale temps are swept on acquire
+
+    @Test("acquire sweeps the temps of dead writers and Foundation temps, keeps a live writer's")
+    func acquireSweepsStaleTemps() throws {
+        try withTempDir { dir in
+            // A child that has already exited: its pid is gone.
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+            try child.run()
+            child.waitUntilExit()
+            let deadPid = child.processIdentifier
+            let livePid = ProcessInfo.processInfo.processIdentifier
+            let dead = dir.appendingPathComponent(".encode.drain.lease.tmp.pid-\(deadPid)-0x1")
+            let legacy = dir.appendingPathComponent("encode.drain.lease.sb-483da476-xrUrn6")
+            let live = dir.appendingPathComponent(".encode.drain.lease.tmp.pid-\(livePid)-other")
+            let otherStream = dir.appendingPathComponent(".dreaming.drain.lease.tmp.pid-\(deadPid)-0x1")
+            for u in [dead, legacy, live, otherStream] { try "x\n1".write(to: u, atomically: false, encoding: .utf8) }
+            let lease = DrainLease(directory: dir, stream: "encode", instanceToken: "mine")
+            #expect(lease.tryAcquire(now: Date()) == true)
+            let fm = FileManager.default
+            #expect(!fm.fileExists(atPath: dead.path), "dead writer's temp swept")
+            #expect(!fm.fileExists(atPath: legacy.path), "Foundation temp swept")
+            #expect(fm.fileExists(atPath: live.path), "live writer's temp kept")
+            #expect(fm.fileExists(atPath: otherStream.path), "another stream's temp is not this lease's to sweep")
+            lease.release()
+            #expect(!fm.fileExists(atPath: lease.tmpURL.path), "release leaves no temp of its own")
+            #expect(!fm.fileExists(atPath: lease.leaseURL.path))
+        }
+    }
+
     // MARK: - Acquire on free lease succeeds
 
     @Test("acquire on a free lease succeeds")
@@ -38,6 +68,28 @@ struct DrainLeaseTests {
     }
 
     // MARK: - Second owner cannot acquire while first holds a fresh lease
+
+    @Test("a fresh lease of a dead process is reclaimable at once; a live foreign holder still blocks")
+    func deadHolderLeaseIsStaleAtOnce() throws {
+        try withTempDir { dir in
+            // A child that has already exited: its pid is gone.
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+            try child.run()
+            child.waitUntilExit()
+            let deadPid = child.processIdentifier
+            let leasePath = dir.appendingPathComponent("encode.drain.lease")
+            let now = Date()
+            try "pid-\(deadPid)-old\n\(now.timeIntervalSince1970)\n".write(to: leasePath, atomically: true, encoding: .utf8)
+            let mine = DrainLease(directory: dir, stream: "encode", instanceToken: "mine")
+            #expect(!mine.isHeldByOther(now: now), "a dead holder's fresh lease is not held")
+            #expect(mine.tryAcquire(now: now), "reclaimed without waiting out the TTL")
+            // A live foreign holder (this process under another token) still blocks.
+            let other = DrainLease(directory: dir, stream: "encode", instanceToken: "other")
+            #expect(other.isHeldByOther(now: now))
+            #expect(!other.tryAcquire(now: now))
+        }
+    }
 
     @Test("second owner cannot acquire while first holds a fresh lease")
     func secondOwnerBlockedWhileLeaseHeld() throws {

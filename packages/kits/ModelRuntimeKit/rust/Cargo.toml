@@ -1,0 +1,30 @@
+[package]
+name = "model-runtime-kit"
+# autotests is off so no file becomes its own program: tests/main.rs includes them all.
+autotests = false
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+publish = false
+
+[lib]
+name = "model_runtime_kit"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { workspace = true, features = ["raw_value"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+substrate-kernel = { package = "substrate-kernel", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.8" }
+sha2 = "0.10"
+# O_NOFOLLOW and ELOOP for the receipt read (export_receipt::read_bytes).
+libc = "0.2"
+
+[dev-dependencies]
+# Scratch directories for the mootai child tests' scripted children.
+tempfile = "3"
+
+# Both integration-test files are modules of this one program (tests/main.rs).
+[[test]]
+name = "main"
+path = "tests/main.rs"

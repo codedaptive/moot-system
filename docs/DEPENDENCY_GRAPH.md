@@ -12,13 +12,15 @@ flowchart LR
 
     core --> semantics
     core --> system
+    system --> semantics
     core --> memory
     semantics --> memory
     system --> memory
 ```
 
-`moot-core` has no MOOT SDK dependency. `moot-semantics` and `moot-system`
-depend on `moot-core`. `moot-memory` composes all three lower repositories.
+`moot-core` has no MOOT SDK dependency. `moot-system` depends on `moot-core`.
+`moot-semantics` depends on `moot-core` and `moot-system`. `moot-memory`
+composes all three lower repositories.
 
 The root `Package.swift` and `Cargo.toml` files are the executable dependency
 truth for this release. [`PACKAGE_MAP.md`](PACKAGE_MAP.md) maps each package to

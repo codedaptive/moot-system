@@ -1,7 +1,6 @@
-"""QueueKit — Python implementation per docs/canon/QUEUEKIT_SPEC.md.
+"""QueueKit — Python implementation per docs/reference/QUEUEKIT_SPEC.md.
 
-Per spec §2: Python implements FilesystemBackend only.
-PersistenceKitBackend is Swift/Rust-only. Python uses FilesystemBackend exclusively.
+Per QUEUEKIT_SPEC § 7: Python implements FilesystemBackend only.
 """
 
 from .job import (
@@ -17,8 +16,17 @@ from .job import (
     encode_job,
     decode_job,
     encode_signal,
+    decode_signal,
+    MAX_CLAIM_IDENTIFIER_UTF8_BYTES,
+    MAX_STREAM_ID_UTF8_BYTES,
 )
-from .filesystem_backend import FilesystemBackend, QueueError, InvalidIdentifier
+from .errors import (
+    CounterExhausted,
+    DecodingFailed,
+    InvalidIdentifier,
+    QueueError,
+)
+from .filesystem_backend import FilesystemBackend
 from .queue import QueueKit
 
 __all__ = [
@@ -29,6 +37,8 @@ __all__ = [
     "HLC",
     "FilesystemBackend",
     "QueueError",
+    "CounterExhausted",
+    "DecodingFailed",
     "InvalidIdentifier",
     "QueueKit",
     "base64url_encode",
@@ -38,4 +48,7 @@ __all__ = [
     "encode_job",
     "decode_job",
     "encode_signal",
+    "decode_signal",
+    "MAX_CLAIM_IDENTIFIER_UTF8_BYTES",
+    "MAX_STREAM_ID_UTF8_BYTES",
 ]

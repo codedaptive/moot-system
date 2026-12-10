@@ -12,7 +12,7 @@ ConvergenceKit's only consumer is PersistenceKit. Downstream kits (QueueKit, Gen
 | ConvergenceKitNone | Complete; production-ready passthrough |
 | ConvergenceKitCloudKit | Complete v1.0; generalized CloudSync engine per SyncManifest |
 | ConvergenceKitFederation | Complete v1.0; in-process pairing via FederationRelay; Ed25519 signed messages |
-| Conformance fixture suite | Pending |
+| Conformance fixture suite | Conflict-policy fixture (`conflict-policy-vectors.json`, read by a test in each port) covers the four policies; none for fieldLevelLWW |
 
 Tests: 12 pass (4 core, 5 None, 1 CloudKit stub, 2 Federation including end-to-end pairing).
 
@@ -20,10 +20,10 @@ Tests: 12 pass (4 core, 5 None, 1 CloudKit stub, 2 Federation including end-to-e
 
 Four Swift package targets:
 
-- **ConvergenceKit** — protocols and types. Consumed by every backend.
-- **ConvergenceKitNone** — passthrough for single-device deployments, development, tests.
-- **ConvergenceKitCloudKit** — Apple ecosystem sync via CloudKit private database, generic CKRecord mapping driven by SyncManifest.
-- **ConvergenceKitFederation** — substrate-native CRDT exchange per paper section 9. Per-estate Ed25519 keypair, signed message exchange, in-process pairing via FederationRelay at v1.0.
+- **ConvergenceKit**: protocols and types. Consumed by every backend.
+- **ConvergenceKitNone**: passthrough for single-device deployments, development, tests.
+- **ConvergenceKitCloudKit**: Apple ecosystem sync via CloudKit private database, generic CKRecord mapping driven by SyncManifest.
+- **ConvergenceKitFederation**: substrate-native CRDT exchange per paper section 9. Per-estate Ed25519 keypair, signed message exchange, in-process pairing via FederationRelay at v1.0.
 
 Dependencies: SubstrateLib (HLC, Fingerprint256), PersistenceKit (the observed surface), swift-crypto 3.0+ for Ed25519.
 
@@ -54,7 +54,7 @@ Per the ConvergenceKit contract:
 5. **ConflictPolicy** per SyncedTable: lastWriterWinsByHLC (default), appendOnly (audit log), localWins, remoteWins.
 6. **Peer identity** (Federation): per-estate Ed25519 keypair.
 7. **State** for UI: SyncState enum; detailed telemetry via Logger.
-8. **Conformance**: own fixture suite, sibling to PersistenceKit's (pending).
+8. **Conformance**: own fixture suite, sibling to PersistenceKit's. `conflict-policy-vectors.json` holds the conflict vectors for the four policies above, read by a test in each port; fieldLevelLWW has no fixture.
 
 ## Backends
 
@@ -64,7 +64,7 @@ Passthrough. `enable()` succeeds, `push()` and `pull()` return empty receipts, `
 
 ### ConvergenceKitCloudKit (v1.0 complete)
 
-Generic CKRecord mapping driven by SyncManifest. The mapper translates `[String: TypedValue]` to and from `CKRecord`, with sync metadata in reserved `_syncHLC`, `_syncSchemaVersion`, `_syncKitID` fields. Per-estate zone in the private database. Lazy container initialization so the engine can be instantiated in unit tests without iCloud entitlements.
+Generic CKRecord mapping driven by SyncManifest. The mapper translates `[String: TypedValue]` to and from `CKRecord`, with sync metadata in reserved `moot_sync_hlc`, `moot_sync_schema_version`, `moot_sync_kit_id` fields. Per-estate zone in the private database. Lazy container initialization so the engine can be instantiated in unit tests without iCloud entitlements.
 
 ```swift
 let engine = CloudKitSyncEngine()  // resolves CKContainer at enable() time
@@ -112,4 +112,4 @@ Once shipped, public API follows semantic versioning. Adding a case to `SyncDire
 
 ## Next missions
 
-ConvergenceKit sits in the substrate's storage layer. The remaining substrate kits (LocusKit, VectorKit, CorpusKit), GeniusLocusKit, NeuronKit, CognitionKit, and app integrations consume ConvergenceKit through this kit's public surface.
+ConvergenceKit sits in the substrate's storage layer. The remaining substrate kits (LocusKit, SynapseKit, CorpusKit), GeniusLocusKit, NeuronKit, CognitionKit, and app integrations consume ConvergenceKit through this kit's public surface.

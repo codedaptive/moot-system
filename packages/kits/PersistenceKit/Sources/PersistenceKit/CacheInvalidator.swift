@@ -1,26 +1,36 @@
 // CacheInvalidator.swift
 //
-// Subscribes to `StorageObserver` change events and invalidates the
-// corresponding hot-tier entries in a `CachingRowStore`. Used when an
-// external writer (one that bypasses the `CachingRowStore` instance)
-// mutates the backing store, ensuring the hot tier never serves stale data.
+// Invalidates a `CachingRowStore` from backing-store change events. In Swift,
+// B-13 synchronous write-path invalidation covers row writes, transaction ends,
+// schema evolution (migrate, open-time migration and SQLite replayLadder) and
+// SQLite shard merges (mergeShard). Transaction ends, schema evolution and merges
+// evict all present entries of the storage's own cache on success and failure.
+// A first open has an empty cache (a no-op). Schema evolution and merge emit no
+// TableChange; other observers are not notified. B-14 is the second line of
+// defence for bypass writes; it runs asynchronously. Dataset appendRows is covered
+// by B-14 on all backends; PostgreSQL also awaits synchronous cache eviction before
+// returning. The public-write claim stays narrowed (K-428): dropDataset emits no
+// TableChange on any backend and does not evict the row-store cache.
 //
-// One `CacheInvalidator` manages all specified table subscriptions through
-// a single detached `Task` that fans out one child task per table.
+// before init returns. The public initializer instead registers the specified
+// table subscriptions synchronously. A detached root `Task` consumes the
+// streams through one child task per stream.
 // Cancellation (via `cancel()` or `deinit`) cancels the root task, which
 // propagates cancellation to every child and stops all observations.
+//
+// Each child records a consumed change after its eviction completes. Package
+// tests await a count of those through `waitForConsumedChanges`, which is
+// bounded by a timeout and ends early on task cancellation or when the root
+// task ends.
 
 import Foundation
-import OSLog
 
-private let invalidatorLogger = Logger(
-    subsystem: "com.mootx01.kit",
-    category: "CacheInvalidator"
-)
-
-/// Drives external invalidation of a `CachingRowStore` from `StorageObserver`
-/// events. Attach one per backing store to keep the hot tier consistent when
-/// writers bypass the caching decorator.
+/// Drives invalidation of a `CachingRowStore` from backing-store change events.
+/// Caching backends own one for all tables, including tables migrated later;
+/// consumers enable it through `EstateConfiguration.cacheConfig`.
+/// PostgreSQL, like SQLite and InMemory, supplies a live all-tables subscription.
+///
+/// For a separately constructed decorator, observe an explicit table list:
 ///
 /// ```swift
 /// let invalidator = CacheInvalidator(
@@ -34,15 +44,14 @@ private let invalidatorLogger = Logger(
 public final class CacheInvalidator: Sendable {
     // The root task is the handle for the entire fan-out subscription tree.
     private let task: Task<Void, Never>
+    private let consumption: Consumption
 
     /// Initialise and start background observation.
     ///
-    /// Subscriptions are created at the start of the background task, before
-    /// any suspension point. A write issued immediately after `init` may race
-    /// with subscription registration in pathological timing; callers that
-    /// require strict ordering should introduce a brief yield (e.g.
-    /// `Task.sleep`) before the first write they want guaranteed to be
-    /// observed.
+    /// Every table subscription is live when this initializer returns
+    /// (SPEC B-14 and B-11's subscribe-first rule). A change committed after
+    /// `init` returns reaches the invalidation; callers need not yield before
+    /// writing.
     ///
     /// - Parameters:
     ///   - cache:    The `CachingRowStore` whose hot tier should be invalidated.
@@ -54,39 +63,47 @@ public final class CacheInvalidator: Sendable {
         observer: any StorageObserver,
         tables: [String]
     ) {
-        // Capture all arguments as Sendable values before the Task.detached
-        // crossing (Task.detached closures require @Sendable captures).
-        let capturedCache = cache
-        let capturedObserver = observer
-        let capturedTables = tables
-
-        self.task = Task.detached {
-            await withTaskGroup(of: Void.self) { group in
-                for table in capturedTables {
-                    // Subscriptions are created before any await — the task
-                    // does not suspend until withTaskGroup waits on the child
-                    // tasks, so all subscriptions are live before any child
-                    // starts processing events.
-                    let stream = capturedObserver.observe(
-                        table: table,
-                        events: [.insert, .update, .delete]
-                    )
-                    group.addTask {
-                        for await change in stream {
-                            guard !Task.isCancelled else { break }
-                            invalidatorLogger.debug(
-                                "external invalidation \(change.table)/\(change.rowKey?.uuidString ?? "all")"
-                            )
-                            await capturedCache.invalidate(
-                                table: change.table,
-                                key: change.rowKey
-                            )
-                        }
-                    }
-                }
-            }
+        // Register every table before starting background consumption so
+        // writes after init returns cannot race with subscription registration.
+        let streams: [AsyncStream<TableChange>] = tables.map { table in
+            observer.observe(table: table, events: [.insert, .update, .delete])
         }
+        let consumption = Consumption()
+        self.consumption = consumption
+        self.task = Self.makeTask(cache: cache, streams: streams, consumption: consumption)
     }
+
+    package init(cache: CachingRowStore, changes: AsyncStream<TableChange>) {
+        let consumption = Consumption()
+        self.consumption = consumption
+        self.task = Self.makeTask(cache: cache, streams: [changes], consumption: consumption)
+    }
+
+    package var isCancelled: Bool { task.isCancelled }
+
+    /// Test support: counts waiters known to be parked; production behaviour is unchanged.
+    package func parkedWaiterCount() async -> Int {
+        await consumption.parkedWaiterCount
+    }
+
+    /// Await completion of `count` evictions, counted since this invalidator
+    /// started. Package test seam: call it only for changes known to have been
+    /// emitted; it is not an idle probe.
+    ///
+    /// - Parameters:
+    ///   - count:   The number of consumed changes to wait for.
+    ///   - timeout: How long to wait for them. The bound keeps a test whose
+    ///              expected change is never emitted from suspending forever.
+    /// - Returns: true once `count` changes have been consumed. false when the
+    ///   timeout passes, the calling task is cancelled, or observation ends
+    ///   first.
+    package func waitForConsumedChanges(
+        _ count: Int,
+        timeout: Duration = .seconds(10)
+    ) async -> Bool {
+        await consumption.wait(for: count, timeout: timeout)
+    }
+
 
     /// Cancel all table subscriptions. Safe to call multiple times.
     public func cancel() {

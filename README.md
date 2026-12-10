@@ -3,7 +3,7 @@
 
 MOOT System provides storage, queueing, sync, and telemetry services for MOOTx01 Framework libraries.
 
-Current version: `v1.0.37` · generated from canonical source commit `1ea9e910e`.
+Current version: `v1.1.8` · generated from canonical source commit `6dac17f03`.
 
 > **Choose this repository when:** You need storage backends, user-defined datasets, durable queues, synchronization, telemetry persistence, or a small loopback HTTP server.
 
@@ -22,18 +22,22 @@ You can install one repository or compose the family.
 | [`moot-system`](https://github.com/codedaptive/moot-system) | Storage, datasets, queues, sync, telemetry, and loopback HTTP |
 | [`moot-core`](https://github.com/codedaptive/moot-core) | Shared types, kernel, fingerprints, lifecycle rules, and memory math |
 
-Dependency order is `moot-core`, then `moot-semantics` and `moot-system`,
+Dependency order is `moot-core`, then `moot-system`, then `moot-semantics`,
 then `moot-memory`. The release tags move in lockstep.
 
 ## Packages
 
 | Package | Responsibility | Swift product | Rust crate |
 |---|---|---|---|
+| [`SQLCipher`](packages/libs/SQLCipher/docs/OVERVIEW.md) | The vendored SQLCipher engine (CommonCrypto) every SQLite consumer links | `SQLCipher` | `Swift only` |
 | [`PersistenceKit`](packages/kits/PersistenceKit/docs/OVERVIEW.md) | SQLite, PostgreSQL, and in-memory row, blob, audit, and dataset storage | `PersistenceKit plus a backend product` | `persistence-kit` |
 | [`QueueKit`](packages/kits/QueueKit/docs/OVERVIEW.md) | Durable fill-and-drain background work queue | `QueueKit` | `queuekit` |
 | [`ConvergenceKit`](packages/kits/ConvergenceKit/docs/OVERVIEW.md) | CloudKit, federation, and no-sync convergence engines | `ConvergenceKit plus a transport product` | `convergence-kit` |
 | [`ObserverSink`](packages/libs/ObserverSink/docs/OVERVIEW.md) | Bounded telemetry sink and queryable stats store | `ObserverSink` | `observer-sink` |
+| [`EstateEncryption`](packages/libs/EstateEncryption/docs/OVERVIEW.md) | Plaintext-to-encrypted estate conversion over the storage layer | `EstateEncryption` | `estate-encryption` |
 | [`LoopbackHTTP`](packages/libs/LoopbackHTTP/docs/OVERVIEW.md) | Minimal loopback-only HTTP transport | `LoopbackHTTP` | `Swift only` |
+| [`ModelRuntimeKit`](packages/kits/ModelRuntimeKit/docs/OVERVIEW.md) | Process-owned model runtime that validates, admits and hosts model packages | `ModelRuntimeKit and ModelRuntimeKitProviders` | `model-runtime-kit and model-runtime-kit-providers` |
+| [`OnnxRuntimeLib`](packages/libs/OnnxRuntimeLib/docs/OVERVIEW.md) | ONNX Runtime bindings the model runtime and corpus providers load models through | `Rust only` | `onnx-runtime-lib` |
 
 Start with PersistenceKit and one backend. Add QueueKit, ConvergenceKit, ObserverSink, or LoopbackHTTP only when your host needs them.
 
@@ -46,7 +50,7 @@ Add the repository, then select only the products your target uses.
 dependencies: [
     .package(
         url: "https://github.com/codedaptive/moot-system.git",
-        from: "1.0.37"
+        from: "1.1.8"
     ),
 ],
 targets: [
@@ -66,7 +70,7 @@ The Rust workspace uses edition 2021. Select a concrete crate by package name.
 
 ```toml
 [dependencies]
-persistence-kit = { git = "https://github.com/codedaptive/moot-system", tag = "v1.0.37" }
+persistence-kit = { git = "https://github.com/codedaptive/moot-system", tag = "v1.1.8" }
 ```
 
 Verify a checkout with both language gates:
@@ -81,11 +85,15 @@ cargo test --workspace --locked
 [`docs/README.md`](docs/README.md) is the documentation front door.
 Each package has three maintained views:
 
+- **SQLCipher:** [overview](packages/libs/SQLCipher/docs/OVERVIEW.md), [implementation detail](packages/libs/SQLCipher/docs/DETAILS.md), [AI and maintainer map](packages/libs/SQLCipher/docs/AGENT_MAP.md)
 - **PersistenceKit:** [overview](packages/kits/PersistenceKit/docs/OVERVIEW.md), [implementation detail](packages/kits/PersistenceKit/docs/DETAILS.md), [AI and maintainer map](packages/kits/PersistenceKit/docs/AGENT_MAP.md)
 - **QueueKit:** [overview](packages/kits/QueueKit/docs/OVERVIEW.md), [implementation detail](packages/kits/QueueKit/docs/DETAILS.md), [AI and maintainer map](packages/kits/QueueKit/docs/AGENT_MAP.md)
 - **ConvergenceKit:** [overview](packages/kits/ConvergenceKit/docs/OVERVIEW.md), [implementation detail](packages/kits/ConvergenceKit/docs/DETAILS.md), [AI and maintainer map](packages/kits/ConvergenceKit/docs/AGENT_MAP.md)
 - **ObserverSink:** [overview](packages/libs/ObserverSink/docs/OVERVIEW.md), [implementation detail](packages/libs/ObserverSink/docs/DETAILS.md), [AI and maintainer map](packages/libs/ObserverSink/docs/AGENT_MAP.md)
+- **EstateEncryption:** [overview](packages/libs/EstateEncryption/docs/OVERVIEW.md), [implementation detail](packages/libs/EstateEncryption/docs/DETAILS.md), [AI and maintainer map](packages/libs/EstateEncryption/docs/AGENT_MAP.md)
 - **LoopbackHTTP:** [overview](packages/libs/LoopbackHTTP/docs/OVERVIEW.md), [implementation detail](packages/libs/LoopbackHTTP/docs/DETAILS.md), [AI and maintainer map](packages/libs/LoopbackHTTP/docs/AGENT_MAP.md)
+- **ModelRuntimeKit:** [overview](packages/kits/ModelRuntimeKit/docs/OVERVIEW.md), [implementation detail](packages/kits/ModelRuntimeKit/docs/DETAILS.md), [AI and maintainer map](packages/kits/ModelRuntimeKit/docs/AGENT_MAP.md)
+- **OnnxRuntimeLib:** [overview](packages/libs/OnnxRuntimeLib/docs/OVERVIEW.md), [implementation detail](packages/libs/OnnxRuntimeLib/docs/DETAILS.md), [AI and maintainer map](packages/libs/OnnxRuntimeLib/docs/AGENT_MAP.md)
 
 Use [`docs/CONFORMANCE.md`](docs/CONFORMANCE.md) for cross-language gates.
 Use [`docs/DATA_PROVENANCE.md`](docs/DATA_PROVENANCE.md) for artifact origin.
@@ -99,8 +107,8 @@ The code here is Apache-2.0 and is intended for direct use outside the MOOTx01
 product. The publisher records the exact source and load report for every tag.
 
 - Canonical source: `mootx01-ee`
-- Source commit: `1ea9e910eb626806f4452aef03d063c04b60c82a`
-- Version: `1.0.37`
+- Source commit: `6dac17f03e3e033884300a31343af7db37e3df74`
+- Version: `1.1.8`
 - Generated by: `scripts/lib_publish/publish-libraries.py`
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) before proposing changes and

@@ -1,12 +1,12 @@
 // FederationIdentityTests.swift
 //
-// Peer coverage for Sources/ConvergenceKitFederation/FederationIdentity.swift
-// (LocalIdentity, PeerIdentity, FederationSignature). Deterministic
-// Ed25519 sign/verify — no platform or network dependency.
+// Tests for LocalIdentity (LocalIdentity.swift), PeerIdentity (PeerIdentity.swift) and
+// FederationSignature (FederationSignature.swift).
 
 import Testing
 import Foundation
 import Crypto
+import ConvergenceKit
 import ConvergenceKitFederation
 
 @Suite("Federation identity")

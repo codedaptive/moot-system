@@ -3,12 +3,20 @@
 resolver = "2"
 members = [
     "packages/kits/ConvergenceKit/rust",
+    "packages/kits/ModelRuntimeKit/rust",
+    "packages/kits/ModelRuntimeKit/rust-providers",
     "packages/kits/PersistenceKit/rust",
     "packages/kits/QueueKit/rust",
+    "packages/libs/EstateEncryption/rust",
     "packages/libs/ObserverSink/rust",
+    "packages/libs/OnnxRuntimeLib/rust",
+    "packages/libs/SQLCipher/rust",
 ]
 
 [workspace.package]
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/codedaptive/moot-system"
+
+[workspace.dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }

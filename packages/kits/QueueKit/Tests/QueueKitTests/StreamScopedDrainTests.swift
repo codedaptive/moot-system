@@ -1,14 +1,13 @@
 // StreamScopedDrainTests.swift
 //
-// Tests for the recall-driven dreaming /  stream-scoped drain capability.
+// Tests for the stream-scoped drain behind recall-driven dreaming.
 // Covers drainAvailable(stream:) and pendingCount(stream:) on both
 // PersistenceKitBackend and FilesystemBackend, plus facade passthroughs,
-// and back-compat of the all-streams paths.
+// and the all-streams paths beside them.
 //
 // Success criteria:
 //      "b" jobs claimable by a subsequent drain(stream:"b").
-//   3. Back-compat: the existing all-streams drain() and pendingCount()
-//      are unchanged.
+//      count every stream's jobs.
 
 import Testing
 import Foundation
@@ -16,14 +15,9 @@ import SubstrateTypes
 // ─────────────────────────────────────────────────────────────────
 // DO NOT REIMPLEMENT SUBSTRATE MATH.
 //
-// The substrate publishes conformance-gated, byte-identical
-// Swift+Rust implementations of every primitive listed in
-// docs/engineering/HARNESS_REFERENCE.md. If you
-// need SimHash, Hamming, OR-reduce, Fingerprint256 ops, HammingNN
-// top-K, HLC, AuditGate, MatrixDecay, AuditLogFold, Bradley-Terry,
-// NMF, FFT, eigenvalue centrality, or any other substrate primitive,
-// it's already in SubstrateTypes / SubstrateKernel / SubstrateML.
-// CI catches drift four ways. See packages/libs/Substrate{Types,
+// Substrate primitives (SimHash, Hamming, HLC, and the rest) live in
+// SubstrateTypes, SubstrateKernel, and SubstrateML. The inventory is in
+// docs/engineering/HARNESS_REFERENCE.md.
 // ─────────────────────────────────────────────────────────────────
 import PersistenceKit
 import PersistenceKitInMemory
@@ -74,7 +68,7 @@ struct StreamScopedDrainPKTests {
         try await backend.write(a2)
         try await backend.write(b2)
 
-        let drainedA = try await backend.drainAvailable(stream: StreamID(rawValue: "a"))
+        let drainedA = try await backend.drainAvailable(stream: StreamID(rawValue: "a"), limit: 100_000)
         #expect(drainedA.count == 2, "stream-a drain must return exactly 2 jobs")
         let idsA = Set(drainedA.map { $0.job.id })
         #expect(idsA.contains(a1.id))
@@ -82,7 +76,7 @@ struct StreamScopedDrainPKTests {
         #expect(!idsA.contains(b1.id))
         #expect(!idsA.contains(b2.id))
 
-        let drainedB = try await backend.drainAvailable(stream: StreamID(rawValue: "b"))
+        let drainedB = try await backend.drainAvailable(stream: StreamID(rawValue: "b"), limit: 100_000)
         #expect(drainedB.count == 2, "stream-b drain must return exactly 2 jobs")
         let idsB = Set(drainedB.map { $0.job.id })
         #expect(idsB.contains(b1.id))
@@ -100,7 +94,7 @@ struct StreamScopedDrainPKTests {
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "b")) == 1)
 
         // Drain "a" — "b" pending count must remain 1.
-        _ = try await backend.drainAvailable(stream: StreamID(rawValue: "a"))
+        _ = try await backend.drainAvailable(stream: StreamID(rawValue: "a"), limit: 100_000)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "a")) == 0)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "b")) == 1)
     }
@@ -116,20 +110,20 @@ struct StreamScopedDrainPKTests {
         #expect(try await backend.pendingCount() == 7)
     }
 
-    // ── Back-compat ─────────────────────────────────────────────────────────
+    // ── All-streams paths ───────────────────────────────────────────────────
 
-    /// The all-streams drain() still claims everything, unaffected by the
+    /// The all-streams drain() claims every stream's jobs.
     @Test func pkBackCompatAllStreamsDrain() async throws {
         let backend = try await makeBackend()
         try await backend.write(job(1, stream: "a"))
         try await backend.write(job(2, stream: "b"))
         try await backend.write(job(3, stream: "c"))
 
-        let all = try await backend.drainAvailable()
+        let all = try await backend.drainAvailable(limit: 100_000)
         #expect(all.count == 3, "all-streams drain must return all 3 jobs")
     }
 
-    /// The all-streams pendingCount() still counts everything.
+    /// The all-streams pendingCount() counts every stream's jobs.
     @Test func pkBackCompatPendingCount() async throws {
         let backend = try await makeBackend()
         try await backend.write(job(1, stream: "a"))
@@ -145,7 +139,7 @@ struct StreamScopedDrainPKTests {
         let backend = try await makeBackend()
         try await backend.write(job(1, stream: "other"))
 
-        let result = try await backend.drainAvailable(stream: StreamID(rawValue: "nojobs"))
+        let result = try await backend.drainAvailable(stream: StreamID(rawValue: "nojobs"), limit: 100_000)
         #expect(result.isEmpty)
     }
 
@@ -158,7 +152,7 @@ struct StreamScopedDrainPKTests {
 
 // MARK: - FilesystemBackend stream-scoped drain
 
-@Suite("Stream-scoped drain — FilesystemBackend", .serialized)
+@Suite("Stream-scoped drain — FilesystemBackend")
 final class StreamScopedDrainFSTests {
 
     let root: URL
@@ -207,7 +201,7 @@ final class StreamScopedDrainFSTests {
         try await backend.write(a2)
         try await backend.write(b2)
 
-        let drainedA = try await backend.drainAvailable(stream: StreamID(rawValue: "a"))
+        let drainedA = try await backend.drainAvailable(stream: StreamID(rawValue: "a"), limit: 100_000)
         #expect(drainedA.count == 2, "stream-a drain must return exactly 2 jobs")
         let idsA = Set(drainedA.map { $0.job.id })
         #expect(idsA.contains(a1.id))
@@ -215,14 +209,14 @@ final class StreamScopedDrainFSTests {
         #expect(!idsA.contains(b1.id))
         #expect(!idsA.contains(b2.id))
 
-        let drainedB = try await backend.drainAvailable(stream: StreamID(rawValue: "b"))
+        let drainedB = try await backend.drainAvailable(stream: StreamID(rawValue: "b"), limit: 100_000)
         #expect(drainedB.count == 2, "stream-b drain must return exactly 2 jobs")
         let idsB = Set(drainedB.map { $0.job.id })
         #expect(idsB.contains(b1.id))
         #expect(idsB.contains(b2.id))
     }
 
-    /// pendingCount(stream:) counts only that stream's new/ files.
+    /// pendingCount(stream:) counts only that stream's pending files (new/ and claim/).
     @Test func fsStreamIsolationPendingCount() async throws {
         let backend = try makeBackend()
         try await backend.write(job(1, stream: "encode"))
@@ -233,20 +227,20 @@ final class StreamScopedDrainFSTests {
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "dreaming")) == 1)
 
         // Drain "encode" — "dreaming" pending count must remain 1.
-        _ = try await backend.drainAvailable(stream: StreamID(rawValue: "encode"))
+        _ = try await backend.drainAvailable(stream: StreamID(rawValue: "encode"), limit: 100_000)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "encode")) == 0)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "dreaming")) == 1)
     }
 
-    // ── Back-compat ─────────────────────────────────────────────────────────
+    // ── All-streams paths ───────────────────────────────────────────────────
 
-    /// The all-streams drain() still works unchanged.
+    /// The all-streams drain() claims every stream's jobs.
     @Test func fsBackCompatAllStreamsDrain() async throws {
         let backend = try makeBackend()
         try await backend.write(job(1, stream: "a"))
         try await backend.write(job(2, stream: "b"))
 
-        let all = try await backend.drainAvailable()
+        let all = try await backend.drainAvailable(limit: 100_000)
         #expect(all.count == 2)
     }
 }
@@ -280,7 +274,7 @@ struct StreamScopedDrainFacadeTests {
         try await kit.send(job(1, stream: "encode"))
         try await kit.send(job(2, stream: "dreaming"))
 
-        let encoded = try await kit.drain(stream: StreamID(rawValue: "encode"))
+        let encoded = try await kit.drain(stream: StreamID(rawValue: "encode"), limit: 100_000)
         #expect(encoded.count == 1)
         #expect(encoded[0].job.streamID.rawValue == "encode")
 

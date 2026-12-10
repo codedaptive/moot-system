@@ -1,22 +1,23 @@
 // TransactionBoundaryTests.swift
 //
-// GLK_BATCH1 — tests for the explicit transaction boundary added to RowStore.
-// Verifies:
-//   - SQLiteRowStore begin/commit round-trip persists all rows
-//   - SQLiteRowStore begin/rollback discards all rows
-//   - CachingRowStore delegates begin/commit/rollback to backing SQLiteRowStore
-//   - InMemoryStorage rowStore inherits no-op default without error
-//   - Nested begin throws transactionConflict
+// The transaction boundary is the block-scoped `Storage.transaction { }`;
+// RowStore has no explicit begin/commit/rollback. Verifies:
+//   - a block's writes through the shared `storage.rowStore` commit together
+//   - a block that throws discards them
+//   - with the CachingRowStore decorator, both outcomes read back correctly
+//   - InMemoryStorage behaves the same
 
 import Testing
 import Foundation
 import PersistenceKit
 import PersistenceKitSQLite
 import PersistenceKitInMemory
+import PersistenceKitTestSupport
 
-@Suite("TransactionBoundaryTests")
+private struct BlockFailure: Error {}
+
+@Suite("TransactionBoundaryTests", .persistenceScratchDirectory)
 struct TransactionBoundaryTests {
-
     private func makeSchema() -> SchemaDeclaration {
         SchemaDeclaration(
             kitID: "TxnTest",
@@ -35,10 +36,7 @@ struct TransactionBoundaryTests {
     }
 
     private func freshDBURL() -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("txn-test-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("test.sqlite")
+        PersistenceScratchDirectory.url("test.sqlite")
     }
 
     private func makeSQLiteStorage() async throws -> SQLiteStorage {
@@ -68,101 +66,108 @@ struct TransactionBoundaryTests {
         ["id": .uuid(id), "val": .text(val)]
     }
 
-    // MARK: - SQLiteRowStore commit
+    // MARK: - Commit
 
-    @Test("begin/commit persists inserted rows")
+    @Test("a block's writes through storage.rowStore commit together")
     func commitPersistsRows() async throws {
         let storage = try await makeSQLiteStorage()
         let rowStore = storage.rowStore
         let id = UUID()
-        try await rowStore.beginTransaction()
-        _ = try await rowStore.insert(table: "items", values: rowValues(id: id, val: "hello"))
-        try await rowStore.commitTransaction()
-        let rows = try await rowStore.query(table: "items", where: nil)
-        #expect(rows.count == 1)
-        let idCol = rows.first?["id"]
-        #expect(idCol == .uuid(id))
-    }
-
-    // MARK: - SQLiteRowStore rollback
-
-    @Test("begin/rollback discards inserted rows")
-    func rollbackDiscardsRows() async throws {
-        let storage = try await makeSQLiteStorage()
-        let rowStore = storage.rowStore
-        let id = UUID()
-        try await rowStore.beginTransaction()
-        _ = try await rowStore.insert(table: "items", values: rowValues(id: id, val: "discard"))
-        try await rowStore.rollbackTransaction()
-        let rows = try await rowStore.query(table: "items", where: nil)
-        #expect(rows.isEmpty)
-    }
-
-    // MARK: - SQLiteRowStore nested begin throws
-
-    @Test("nested beginTransaction throws StorageError")
-    func nestedBeginThrows() async throws {
-        let storage = try await makeSQLiteStorage()
-        let rowStore = storage.rowStore
-        try await rowStore.beginTransaction()
-        defer {
-            Task { try? await rowStore.rollbackTransaction() }
+        try await storage.transaction { _ in
+            _ = try await rowStore.insert(table: "items", values: rowValues(id: id, val: "hello"))
         }
-        var threw = false
-        do {
-            try await rowStore.beginTransaction()
-        } catch {
-            threw = true
-        }
-        #expect(threw, "Expected nested beginTransaction to throw")
-    }
-
-    // MARK: - CachingRowStore delegates to backing SQLiteRowStore
-
-    @Test("CachingRowStore begin/commit delegates to backing store")
-    func cachingRowStoreCommitDelegates() async throws {
-        let storage = try await makeCachingSQLiteStorage()
-        #expect(storage.rowStore is CachingRowStore, "Expected CachingRowStore for enabled cache config")
-        let rowStore = storage.rowStore
-        let id = UUID()
-        try await rowStore.beginTransaction()
-        _ = try await rowStore.insert(table: "items", values: rowValues(id: id, val: "cached"))
-        try await rowStore.commitTransaction()
         let rows = try await rowStore.query(table: "items", where: nil)
         #expect(rows.count == 1)
         #expect(rows.first?["id"] == .uuid(id))
     }
 
-    @Test("CachingRowStore begin/rollback delegates to backing store")
-    func cachingRowStoreRollbackDelegates() async throws {
-        let storage = try await makeCachingSQLiteStorage()
+    // MARK: - Rollback
+
+    @Test("a block that throws discards its writes")
+    func rollbackDiscardsRows() async throws {
+        let storage = try await makeSQLiteStorage()
         let rowStore = storage.rowStore
         let id = UUID()
-        try await rowStore.beginTransaction()
-        _ = try await rowStore.insert(table: "items", values: rowValues(id: id, val: "discard"))
-        try await rowStore.rollbackTransaction()
+        await #expect(throws: BlockFailure.self) {
+            try await storage.transaction { _ in
+                _ = try await rowStore.insert(table: "items", values: rowValues(id: id, val: "discard"))
+                throw BlockFailure()
+            }
+        }
         let rows = try await rowStore.query(table: "items", where: nil)
         #expect(rows.isEmpty)
     }
 
-    // MARK: - InMemoryStorage rowStore inherits no-op default
+    // MARK: - Batch inserts inside one block
 
-    @Test("InMemoryStorage rowStore no-op transaction methods do not throw")
-    func inMemoryNoOp() async throws {
+    /// Row writes are direct SQL that never open their own BEGIN, so five inserts
+    /// inside one block run in that block and commit atomically.
+    @Test("batch inserts inside one transaction block commit together")
+    func batchInsertsInsideBlockSucceed() async throws {
+        let storage = try await makeSQLiteStorage()
+        let rowStore = storage.rowStore
+        let ids = (0..<5).map { _ in UUID() }
+        try await storage.transaction { _ in
+            for (i, id) in ids.enumerated() {
+                _ = try await rowStore.insert(table: "items", values: rowValues(id: id, val: "batch-\(i)"))
+            }
+        }
+        let rows = try await rowStore.query(table: "items", where: nil)
+        #expect(rows.count == 5, "All 5 batch rows must persist; got \(rows.count)")
+    }
+
+    // MARK: - CachingRowStore
+
+    @Test("CachingRowStore: a block's writes commit and read back")
+    func cachingRowStoreCommit() async throws {
+        let storage = try await makeCachingSQLiteStorage()
+        #expect(storage.rowStore is CachingRowStore, "Expected CachingRowStore for enabled cache config")
+        let rowStore = storage.rowStore
+        let id = UUID()
+        try await storage.transaction { _ in
+            _ = try await rowStore.insert(table: "items", values: rowValues(id: id, val: "cached"))
+        }
+        let rows = try await rowStore.query(table: "items", where: nil)
+        #expect(rows.count == 1)
+        #expect(rows.first?["id"] == .uuid(id))
+    }
+
+    @Test("CachingRowStore: a failed block's writes do not read back")
+    func cachingRowStoreRollback() async throws {
+        let storage = try await makeCachingSQLiteStorage()
+        let rowStore = storage.rowStore
+        let id = UUID()
+        await #expect(throws: BlockFailure.self) {
+            try await storage.transaction { _ in
+                _ = try await rowStore.insert(table: "items", values: rowValues(id: id, val: "discard"))
+                throw BlockFailure()
+            }
+        }
+        let rows = try await rowStore.query(table: "items", where: nil)
+        #expect(rows.isEmpty)
+    }
+
+    // MARK: - InMemoryStorage
+
+    @Test("InMemoryStorage: commit keeps a block's writes, a throw discards them")
+    func inMemoryBlock() async throws {
         let storage = InMemoryStorage(configuration: EstateConfiguration(
             estateID: UUID(),
             backend: .inMemory
         ))
         try await storage.open(schema: makeSchema())
         let rowStore = storage.rowStore
-        // These should all succeed silently — the protocol no-op default is
-        // correct for an in-memory store that has no persistence layer.
-        try await rowStore.beginTransaction()
-        _ = try await rowStore.insert(
-            table: "items",
-            values: rowValues(id: UUID(), val: "mem")
-        )
-        try await rowStore.commitTransaction()
-        try await rowStore.rollbackTransaction()
+        let kept = UUID(), dropped = UUID()
+        try await storage.transaction { _ in
+            _ = try await rowStore.insert(table: "items", values: rowValues(id: kept, val: "mem"))
+        }
+        await #expect(throws: BlockFailure.self) {
+            try await storage.transaction { _ in
+                _ = try await rowStore.insert(table: "items", values: rowValues(id: dropped, val: "gone"))
+                throw BlockFailure()
+            }
+        }
+        let rows = try await rowStore.query(table: "items", where: nil)
+        #expect(rows.map { $0["id"] } == [.uuid(kept)])
     }
 }

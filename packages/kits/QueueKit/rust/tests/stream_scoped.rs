@@ -2,7 +2,7 @@
 //
 // Covers:
 //      and leaves "b" jobs claimable by a subsequent drain for "b".
-//   3. Back-compat: the all-streams drain_available() and pending_count()
+//   3. Back-compat: the all-streams drain_available(limit) and pending_count()
 //      are unchanged.
 //
 // Tests run on BOTH PersistenceKitBackend (feature-gated) and FilesystemBackend.
@@ -70,7 +70,7 @@ mod pk {
 
         let stream_a = StreamId("a".to_string());
         let drained_a = backend
-            .drain_available_for_stream(&stream_a)
+            .drain_available_for_stream(&stream_a, 100_000)
             .expect("drain stream a");
         assert_eq!(drained_a.len(), 2, "stream-a drain must return exactly 2 jobs");
         let ids_a: std::collections::HashSet<String> =
@@ -82,7 +82,7 @@ mod pk {
 
         let stream_b = StreamId("b".to_string());
         let drained_b = backend
-            .drain_available_for_stream(&stream_b)
+            .drain_available_for_stream(&stream_b, 100_000)
             .expect("drain stream b");
         assert_eq!(drained_b.len(), 2, "stream-b drain must return exactly 2 jobs");
         let ids_b: std::collections::HashSet<String> =
@@ -106,7 +106,7 @@ mod pk {
         assert_eq!(backend.pending_count_for_stream(&dreaming).unwrap(), 1);
 
         // Drain "encode" — "dreaming" count must remain 1.
-        backend.drain_available_for_stream(&encode).unwrap();
+        backend.drain_available_for_stream(&encode, 100_000).unwrap();
         assert_eq!(backend.pending_count_for_stream(&encode).unwrap(), 0);
         assert_eq!(backend.pending_count_for_stream(&dreaming).unwrap(), 1);
     }
@@ -132,7 +132,7 @@ mod pk {
 
     // ── Back-compat ────────────────────────────────────────────────────────
 
-    /// The all-streams drain_available() is unchanged — still claims everything.
+    /// The all-streams drain_available(limit) is unchanged — still claims everything.
     #[test]
     fn pk_back_compat_all_streams_drain() {
         let backend = make_backend();
@@ -140,7 +140,7 @@ mod pk {
         backend.write(&make_job(2, "b")).unwrap();
         backend.write(&make_job(3, "c")).unwrap();
 
-        let all = backend.drain_available().expect("all-streams drain");
+        let all = backend.drain_available(100_000).expect("all-streams drain");
         assert_eq!(all.len(), 3, "all-streams drain must return all 3 jobs");
     }
 
@@ -164,7 +164,7 @@ mod pk {
         backend.write(&make_job(1, "other")).unwrap();
 
         let result = backend
-            .drain_available_for_stream(&StreamId("nojobs".to_string()))
+            .drain_available_for_stream(&StreamId("nojobs".to_string()), 100_000)
             .expect("drain empty stream");
         assert!(result.is_empty());
     }
@@ -200,7 +200,7 @@ mod pk {
         let dreaming = StreamId("dreaming".to_string());
 
         let now = 1_700_000_000.0f64;
-        let drained = kit.drain_for_stream(&encode, now).expect("drain_for_stream");
+        let drained = kit.drain_for_stream(&encode, 100_000, now).expect("drain_for_stream");
         assert_eq!(drained.len(), 1);
         assert_eq!(drained[0].0.stream_id.0, "encode");
 
@@ -244,7 +244,7 @@ mod fs_tests {
     // ── Isolation ─────────────────────────────────────────────────────────
 
     /// drain_available_for_stream("a") returns ONLY "a" jobs; "b" files are
-    /// renamed back to new/ and remain claimable.
+    /// never touched and remain claimable.
     #[test]
     fn fs_stream_isolation_drain() {
         let dir = TempDir::new();
@@ -262,7 +262,7 @@ mod fs_tests {
 
         let stream_a = StreamId("a".to_string());
         let drained_a = backend
-            .drain_available_for_stream(&stream_a)
+            .drain_available_for_stream(&stream_a, 100_000)
             .expect("drain stream a");
         assert_eq!(drained_a.len(), 2, "stream-a drain must return exactly 2 jobs");
         let ids_a: std::collections::HashSet<String> =
@@ -274,7 +274,7 @@ mod fs_tests {
 
         let stream_b = StreamId("b".to_string());
         let drained_b = backend
-            .drain_available_for_stream(&stream_b)
+            .drain_available_for_stream(&stream_b, 100_000)
             .expect("drain stream b");
         assert_eq!(drained_b.len(), 2, "stream-b drain must return exactly 2 jobs");
         let ids_b: std::collections::HashSet<String> =
@@ -299,14 +299,14 @@ mod fs_tests {
         assert_eq!(backend.pending_count_for_stream(&dreaming).unwrap(), 1);
 
         // Drain "encode" — "dreaming" count must remain 1.
-        backend.drain_available_for_stream(&encode).unwrap();
+        backend.drain_available_for_stream(&encode, 100_000).unwrap();
         assert_eq!(backend.pending_count_for_stream(&encode).unwrap(), 0);
         assert_eq!(backend.pending_count_for_stream(&dreaming).unwrap(), 1);
     }
 
     // ── Back-compat ────────────────────────────────────────────────────────
 
-    /// The all-streams drain_available() is unchanged.
+    /// The all-streams drain_available(limit) is unchanged.
     #[test]
     fn fs_back_compat_all_streams_drain() {
         let dir = TempDir::new();
@@ -315,7 +315,7 @@ mod fs_tests {
         backend.write(&make_job(1, "a")).unwrap();
         backend.write(&make_job(2, "b")).unwrap();
 
-        let all = backend.drain_available().expect("all-streams drain");
+        let all = backend.drain_available(100_000).expect("all-streams drain");
         assert_eq!(all.len(), 2);
     }
 
@@ -342,9 +342,9 @@ mod fs_tests {
         backend.write(&make_job(1, "other")).unwrap();
 
         let result = backend
-            .drain_available_for_stream(&StreamId("nojobs".to_string()))
+            .drain_available_for_stream(&StreamId("nojobs".to_string()), 100_000)
             .expect("drain empty stream");
-        // "nojobs" jobs are 0; "other" job was un-claimed back to new/.
+        // "nojobs" jobs are 0; the "other" job is left untouched in new/.
         assert!(result.is_empty());
         // The "other" job is still pending.
         assert_eq!(backend.pending_count().unwrap(), 1);
@@ -377,7 +377,7 @@ mod fs_tests {
         let dreaming = StreamId("dreaming".to_string());
 
         let now = 1_700_000_000.0f64;
-        let drained = kit.drain_for_stream(&encode, now).expect("drain_for_stream");
+        let drained = kit.drain_for_stream(&encode, 100_000, now).expect("drain_for_stream");
         assert_eq!(drained.len(), 1);
         assert_eq!(drained[0].0.stream_id.0, "encode");
 

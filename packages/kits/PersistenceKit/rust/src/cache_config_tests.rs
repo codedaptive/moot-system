@@ -1,5 +1,4 @@
 //! Tests for EstateCacheConfig and the cache_config field on EstateConfiguration.
-//! Mirrors EstateCacheConfigTests.swift — both ports must agree.
 
 use crate::cache_config::EstateCacheConfig;
 use crate::storage::{BackendConfiguration, EstateConfiguration};

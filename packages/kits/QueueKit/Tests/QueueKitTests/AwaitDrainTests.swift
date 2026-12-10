@@ -1,8 +1,8 @@
 // AwaitDrainTests.swift
 //
-// Covers the await-empty latch added for the Dual-Path Intake wiring
-// (P5): `QueueKit.awaitDrain(...)` blocks until both maildir frontiers
-// (pending `new/` and in-flight `cur/`) are clear, returns promptly on an
+// Covers the await-empty latch: `QueueKit.awaitDrain(...)` blocks until both
+// maildir frontiers
+// (pending `new/` plus `claim/` mid-claim, and in-flight `cur/`) are clear, returns promptly on an
 // already-empty queue, and times out rather than hanging when work never
 // completes.
 
@@ -12,13 +12,13 @@ import SubstrateTypes
 // ─────────────────────────────────────────────────────────────────
 // DO NOT REIMPLEMENT SUBSTRATE MATH.
 //
-// The substrate publishes conformance-gated, byte-identical
-// Swift+Rust implementations of every primitive listed in
+// Substrate primitives (SimHash, Hamming, HLC, and the rest) live in
+// SubstrateTypes, SubstrateKernel, and SubstrateML. The inventory is in
 // docs/engineering/HARNESS_REFERENCE.md.
 // ─────────────────────────────────────────────────────────────────
 @testable import QueueKit
 
-@Suite("awaitDrain await-empty latch (Dual-Path Intake P5)", .serialized)
+@Suite("awaitDrain await-empty latch (QUEUEKIT_SPEC B-5, I-2)")
 final class AwaitDrainTests {
 
     let root: URL
@@ -78,7 +78,7 @@ final class AwaitDrainTests {
         let worker = Task {
             // Small stagger so awaitDrain observes a non-empty frontier first.
             try await Task.sleep(for: .milliseconds(30))
-            let batch = try await kit.drain()
+            let batch = try await kit.drain(limit: 100_000)
             for pair in batch {
                 try await kit.reply(
                     to: pair.job.id, status: .done, artifacts: [])
@@ -102,7 +102,7 @@ final class AwaitDrainTests {
         let kit = try makeKit()
         try await kit.send(makeJob("a"))
         // Claim the job (new/ → cur/) but never reply — it stays in-flight.
-        _ = try await kit.drain()
+        _ = try await kit.drain(limit: 100_000)
         #expect(try await kit.inFlight().count == 1)
 
         // awaitDrain with a short timeout must throw drainTimeout, proving it
@@ -114,14 +114,12 @@ final class AwaitDrainTests {
         }
     }
 
-    // MARK: - Stream-scoped barrier ignores other streams (Bug A: encode-stall)
+    // MARK: - Stream-scoped barrier ignores other streams
 
     // On a SHARED queue carrying more than one stream, awaitDrain(stream:) must
     // streams' pending jobs (e.g. dreaming enqueued on recall) that a
-    // stream-scoped drainer never processes. The GLOBAL awaitDrain WOULD block
-    // on them — the post-T4/T6 encode-stall where every capture's encode barrier
-    // hung on pending dreaming jobs. Rust twin:
-    // await_drain_for_stream_ignores_other_streams.
+    // stream-scoped drainer never processes. The GLOBAL awaitDrain waits on
+    // them and throws drainTimeout.
     @Test func awaitDrainStreamIgnoresOtherStreams() async throws {
         let kit = try makeKit()
         // One encode job + two dreaming jobs on the same (shared) queue.
@@ -130,7 +128,7 @@ final class AwaitDrainTests {
         try await kit.send(makeJob(stream: "dreaming", "d2"))
 
         // Drain + reply ONLY the encode stream.
-        let batch = try await kit.drain(stream: StreamID(rawValue: "encode"))
+        let batch = try await kit.drain(stream: StreamID(rawValue: "encode"), limit: 100_000)
         #expect(batch.count == 1)
         for pair in batch {
             try await kit.reply(to: pair.job.id, status: .done, artifacts: [])
@@ -143,8 +141,8 @@ final class AwaitDrainTests {
             pollInterval: .milliseconds(20), timeout: .seconds(5))
         #expect((ContinuousClock.now - start) < .seconds(1))
 
-        // Sanity: the GLOBAL barrier WOULD time out — proving the bug the
-        // stream-scoped barrier fixes (dreaming jobs still pending).
+        // Contrast: the GLOBAL barrier times out, because the dreaming jobs
+        // are still pending; the stream-scoped barrier above does not wait on them.
         await #expect(throws: QueueError.self) {
             try await kit.awaitDrain(
                 pollInterval: .milliseconds(10), timeout: .milliseconds(120))
@@ -170,35 +168,32 @@ final class AwaitDrainTests {
         #expect(threwTimeout)
     }
 
-    // MARK: - Progress resets the no-progress deadline (GLK full-suite fix)
+    // MARK: - Progress resets the no-progress deadline
 
     // A slow-but-progressing drain must NOT time out even when the TOTAL wait
     // exceeds `timeout`: the deadline resets each time the outstanding count
-    // (pending + in-flight) drops below its lowest observed value. This is the
-    // regression test for the GLK full-suite drainTimeout fragility, where
-    // CPU-starved encode workers drained slowly but steadily and a wall-clock
-    // cap false-timed-out a correct drain. Rust twin:
-    // await_drain_progress_resets_deadline.
+    // (pending + in-flight) drops below its lowest observed value. A wall-clock
+    // cap would false-time-out a drain whose CPU-starved workers are still progressing.
     @Test func awaitDrainProgressResetsDeadline() async throws {
         let kit = try makeKit()
         for tag in ["a", "b", "c", "d"] { try await kit.send(makeJob(tag)) }
 
         // Worker: claim all four up front (pending → in-flight), then reply
-        // one every 200 ms. Total drain ≈ 800 ms — double the 400 ms timeout —
-        // but every completion lands well inside a fresh 400 ms window.
+        // one every 600 ms. Total drain ≈ 2.4 s, beyond the 2 s timeout,
+        // but every completion lands well inside a fresh 2 s window.
         let worker = Task {
-            let batch = try await kit.drain()
+            let batch = try await kit.drain(limit: 100_000)
             for pair in batch {
-                try await Task.sleep(for: .milliseconds(200))
+                try await Task.sleep(for: .milliseconds(600))
                 try await kit.reply(
                     to: pair.job.id, status: .done, artifacts: [])
             }
         }
 
-        // A wall-clock cap would throw at 400 ms with jobs still in flight;
+        // A wall-clock cap would throw at 2 s with jobs still in flight;
         // the progress-based deadline must ride the resets to completion.
         try await kit.awaitDrain(
-            pollInterval: .milliseconds(10), timeout: .milliseconds(400))
+            pollInterval: .milliseconds(10), timeout: .seconds(2))
         try await worker.value
         #expect(try await kit.completed().count == 4)
     }
@@ -206,12 +201,11 @@ final class AwaitDrainTests {
     // Partial progress then a stall must STILL time out: replying one of three
     // jobs resets the deadline once, but the remaining two never move, so the
     // no-progress deadline fires. Proves progress-based ≠ never-times-out.
-    // Rust twin: await_drain_times_out_when_progress_stalls.
     @Test func awaitDrainTimesOutWhenProgressStalls() async throws {
         let kit = try makeKit()
         for tag in ["a", "b", "c"] { try await kit.send(makeJob(tag)) }
         // Claim all three (new/ → cur/), reply exactly ONE, then stall.
-        let batch = try await kit.drain()
+        let batch = try await kit.drain(limit: 100_000)
         try await kit.reply(to: batch[0].job.id, status: .done, artifacts: [])
 
         var threwTimeout = false
@@ -224,5 +218,72 @@ final class AwaitDrainTests {
             #expect(inFlight == 2)
         }
         #expect(threwTimeout)
+    }
+
+    // MARK: - A job between the two claim renames is still outstanding
+
+    /// Move the one file in `new/` into `claim/` under a claim-attempt name,
+    /// the state `claimEntry` leaves a job in between its two renames.
+    private func holdInClaim() throws {
+        let fm = FileManager.default
+        let newDir = root.appendingPathComponent("new")
+        let entry = try #require(try fm.contentsOfDirectory(atPath: newDir.path).first)
+        let claimDir = root.appendingPathComponent("claim")
+        try fm.createDirectory(at: claimDir, withIntermediateDirectories: true)
+        try fm.moveItem(at: newDir.appendingPathComponent(entry),
+                        to: claimDir.appendingPathComponent(String(repeating: "0", count: 32) + "-" + entry))
+    }
+
+    // A job in `claim/` sits outside both `new/` and `cur/`. The pending
+    // frontier counts it, so a drain wait never reads the transit as a job
+    // finishing (no false progress, no early release).
+    @Test func awaitDrainCountsAJobHeldInClaim() async throws {
+        let kit = try makeKit()
+        try await kit.send(makeJob("a"))
+        try holdInClaim()
+        #expect(try await kit.pendingCount() == 1, "a job in claim/ is pending")
+        #expect(try await kit.pendingCount(stream: StreamID(rawValue: "encode")) == 1)
+        #expect(try await kit.pendingCount(stream: StreamID(rawValue: "other")) == 0)
+        var threwTimeout = false
+        do {
+            try await kit.awaitDrain(
+                pollInterval: .milliseconds(5), timeout: .milliseconds(50))
+        } catch QueueError.drainTimeout(let pending, let inFlight) {
+            threwTimeout = true
+            #expect(pending == 1)
+            #expect(inFlight == 0)
+        }
+        #expect(threwTimeout, "a job held in claim/ must keep the wait open")
+    }
+
+    // An unreadable frontier is a read failure, never a zero: the depth probe
+    // throws `backendUnavailable` (SPEC: a failed `pendingCount` read is not
+    // reported as depth 0), so a drain wait cannot release on an under-count.
+    @Test func pendingCountFailsOnAnUnreadableClaimDirectory() async throws {
+        let kit = try makeKit()
+        let claimDir = root.appendingPathComponent("claim")
+        let fm = FileManager.default
+        try fm.createDirectory(at: claimDir, withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: claimDir.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claimDir.path) }
+        await #expect { _ = try await kit.pendingCount() } throws: { Self.isBackendUnavailable($0) }
+        await #expect {
+            _ = try await kit.pendingCount(stream: StreamID(rawValue: "encode"))
+        } throws: { Self.isBackendUnavailable($0) }
+    }
+
+    private static func isBackendUnavailable(_ error: any Error) -> Bool {
+        if case QueueError.backendUnavailable = error { return true }
+        return false
+    }
+
+    // Every maildir directory is created at open; a frontier directory removed
+    // afterwards reads as empty, never as an error.
+    @Test func pendingCountReadsAMissingClaimDirectoryAsZero() async throws {
+        let kit = try makeKit()
+        try await kit.send(makeJob("a"))
+        try FileManager.default.removeItem(at: root.appendingPathComponent("claim"))
+        #expect(try await kit.pendingCount() == 1)
+        #expect(try await kit.pendingCount(stream: StreamID(rawValue: "encode")) == 1)
     }
 }

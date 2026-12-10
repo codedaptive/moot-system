@@ -1,16 +1,18 @@
-"""QueueKit facade per spec §3 — Python."""
+"""QueueKit facade per QUEUEKIT_SPEC § 1 (signatures in QUEUEKIT_INTERFACE
+§ 3) — Python."""
 
 from __future__ import annotations
 
 import os
 from typing import Callable, Iterable
 
-from .filesystem_backend import FilesystemBackend, InvalidTerminalStatus
+from .errors import InvalidTerminalStatus
+from .filesystem_backend import FilesystemBackend
 from .job import Job, ObservationStatus, ArtifactRef
 
 
 class QueueKit:
-    """Public facade. Methods: send/drain/watch/reply/in_flight/completed."""
+    """Public facade over FilesystemBackend."""
 
     def __init__(self, root: str | os.PathLike, node_id: int = 1):
         self.backend = FilesystemBackend(root, node_id=node_id)
@@ -36,3 +38,10 @@ class QueueKit:
 
     def completed(self, stream_id: str | None = None) -> list[Job]:
         return self.backend.completed(stream_id=stream_id)
+
+    def purge_completed(self, stream_id: str, submitted_before_ms: int,
+                        limit: int) -> int:
+        """Remove up to ``limit`` done jobs of ``stream_id`` submitted before
+        ``submitted_before_ms``, oldest first; return the count removed
+        (SPEC B-10)."""
+        return self.backend.purge_completed(stream_id, submitted_before_ms, limit)

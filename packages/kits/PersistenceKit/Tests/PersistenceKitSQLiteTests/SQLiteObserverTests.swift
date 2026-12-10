@@ -2,61 +2,18 @@
 //
 // Verifies that the SQLite backend emits TableChange notifications
 // carrying the actual row key for update and delete operations.
-// Prior to the fix, both emitted rowKey: nil, causing FederationSyncEngine
-// to silently skip updates and deletes on SQLite-backed estates.
+// Both must carry the row key: a nil rowKey makes FederationSyncEngine silently skip
+// updates and deletes on SQLite-backed estates.
 
 import Testing
 import Foundation
 import SubstrateTypes
 import PersistenceKit
-import PersistenceKitSQLite
+@testable import PersistenceKitSQLite
+import PersistenceKitTestSupport
 
+@Suite(.timeLimit(.minutes(1)), .persistenceScratchDirectory)
 struct SQLiteObserverTests {
-
-    func makeStorage() throws -> SQLiteStorage {
-        let tmpDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pk-observer-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-        let dbURL = tmpDir.appendingPathComponent("test.sqlite")
-        return try SQLiteStorage(configuration: EstateConfiguration(
-            estateID: UUID(),
-            backend: .sqlite(url: dbURL, busyTimeout: 5.0)
-        ))
-    }
-
-    func makeSchema() -> SchemaDeclaration {
-        SchemaDeclaration(
-            kitID: "ObserverTestKit",
-            version: 1,
-            tables: [
-                TableDeclaration(
-                    name: "items",
-                    columns: [.uuid("row_id"), .text("label"), .bitmap("flags")],
-                    primaryKey: ["row_id"]
-                )
-            ]
-        )
-    }
-
-    /// Await the first change on `stream` within `duration`, returning nil on timeout.
-    private func firstChange(
-        from stream: AsyncStream<TableChange>,
-        within duration: Duration
-    ) async -> TableChange? {
-        await withTaskGroup(of: TableChange?.self) { group in
-            group.addTask {
-                for await change in stream { return change }
-                return nil
-            }
-            group.addTask {
-                try? await Task.sleep(for: duration)
-                return nil
-            }
-            let result = await group.next() ?? nil
-            group.cancelAll()
-            return result
-        }
-    }
 
     // MARK: - Update carries the row key
 
@@ -76,8 +33,6 @@ struct SQLiteObserverTests {
             for await change in stream { return change }
             return nil
         }
-        // Allow the subscription to register before triggering the mutation.
-        try await Task.sleep(nanoseconds: 50_000_000)
 
         let updated = try await storage.rowStore.update(
             table: "items",
@@ -90,7 +45,7 @@ struct SQLiteObserverTests {
         let change = await withTaskGroup(of: TableChange?.self) { group in
             group.addTask { await collected.value }
             group.addTask {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .seconds(10))
                 collected.cancel()
                 return nil
             }
@@ -123,7 +78,6 @@ struct SQLiteObserverTests {
             for await change in stream { return change }
             return nil
         }
-        try await Task.sleep(nanoseconds: 50_000_000)
 
         let deleted = try await storage.rowStore.delete(
             table: "items",
@@ -134,7 +88,7 @@ struct SQLiteObserverTests {
         let change = await withTaskGroup(of: TableChange?.self) { group in
             group.addTask { await collected.value }
             group.addTask {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .seconds(10))
                 collected.cancel()
                 return nil
             }
@@ -165,7 +119,7 @@ struct SQLiteObserverTests {
         }
 
         let stream = storage.observer.observe(table: "items", events: [.update])
-        // Collect up to 3 notifications with a bounded wait.
+        // The suite hang guard bounds a missing notification; delivery ends this reader.
         let collected = Task<[TableChange], Never> {
             var out: [TableChange] = []
             for await change in stream {
@@ -174,7 +128,6 @@ struct SQLiteObserverTests {
             }
             return out
         }
-        try await Task.sleep(nanoseconds: 50_000_000)
 
         // Update all three rows with a single call.
         let count = try await storage.rowStore.update(
@@ -184,9 +137,6 @@ struct SQLiteObserverTests {
         )
         #expect(count == 3)
 
-        // Give the async notifications time to arrive.
-        try await Task.sleep(nanoseconds: 200_000_000)
-        collected.cancel()
         let changes = await collected.value
 
         #expect(changes.count == 3, "bulk update should produce one notification per affected row")
@@ -209,25 +159,13 @@ struct SQLiteObserverTests {
         )
 
         let stream = storage.observer.observe(table: "items", events: [.update])
-        let collected = Task<[TableChange], Never> {
-            var out: [TableChange] = []
-            for await change in stream {
-                out.append(change)
-                if out.count >= 1 { break }
-            }
-            return out
-        }
-        try await Task.sleep(nanoseconds: 50_000_000)
 
         _ = try await storage.rowStore.update(
             table: "items",
             values: ["label": .text("y")],
             where: .eq(Column(table: "items", name: "row_id"), .uuid(rowID))
         )
-        try await Task.sleep(nanoseconds: 200_000_000)
-        collected.cancel()
-
-        let changes = await collected.value
+        let changes = await beforeMarker(stream, storage: storage, event: .update)
         for change in changes {
             #expect(change.rowKey != nil, "no update notification should have a nil rowKey")
         }
@@ -246,24 +184,12 @@ struct SQLiteObserverTests {
         )
 
         let stream = storage.observer.observe(table: "items", events: [.delete])
-        let collected = Task<[TableChange], Never> {
-            var out: [TableChange] = []
-            for await change in stream {
-                out.append(change)
-                if out.count >= 1 { break }
-            }
-            return out
-        }
-        try await Task.sleep(nanoseconds: 50_000_000)
 
         _ = try await storage.rowStore.delete(
             table: "items",
             where: .eq(Column(table: "items", name: "row_id"), .uuid(rowID))
         )
-        try await Task.sleep(nanoseconds: 200_000_000)
-        collected.cancel()
-
-        let changes = await collected.value
+        let changes = await beforeMarker(stream, storage: storage, event: .delete)
         for change in changes {
             #expect(change.rowKey != nil, "no delete notification should have a nil rowKey")
         }

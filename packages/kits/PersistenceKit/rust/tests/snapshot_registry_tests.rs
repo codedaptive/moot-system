@@ -1,6 +1,5 @@
 // Snapshot registry tests.
-// Rust port of Swift SnapshotRegistryTests — CRUD round-trips,
-// attestation write/read, delete cascade, HLC ordering.
+// Covers CRUD round-trips, attestation write/read, delete cascade, and HLC ordering.
 
 use persistence_kit::{
     inmemory::InMemoryStorage,

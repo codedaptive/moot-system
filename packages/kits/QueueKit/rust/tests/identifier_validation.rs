@@ -1,8 +1,8 @@
-// Identifier validation tests (CAND-023 — planned security hardening).
+// Identifier validation tests.
 //
 // A stream_id or job id containing path separators, "." / "..", or ASCII
 // control characters must be rejected before any filesystem path is
-// constructed. Parity with Swift and Python ports.
+// constructed.
 
 use std::path::PathBuf;
 
@@ -177,6 +177,6 @@ fn accepts_hex_job_id_and_kebab_stream_id() {
     let backend = make_backend(&dir);
     let job = make_job("encode-corpus", "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4");
     backend.write(&job).expect("legitimate identifiers must not be rejected");
-    let results = backend.drain_available().expect("drain");
+    let results = backend.drain_available(100_000).expect("drain");
     assert_eq!(results.len(), 1, "drained job count must be 1");
 }

@@ -1,19 +1,13 @@
 // CKRecordMappingTests.swift
 //
-// Peer coverage for Sources/ConvergenceKitCloudKit/CKRecordMapping.swift
-// (CKRecordMapping, DecodedRecord, SyncMeta). The deterministic reference path:
-// recordType formatting, recordID, and an in-memory CKRecord
-// encode→decode round-trip. No live iCloud container or network — the
-// CKRecord objects are constructed and read entirely in process, the
-// same way the existing CloudKit stub test instantiates CloudKit types.
+// Peer coverage for CKRecordMapping, DecodedRecord and SyncMeta: recordType
+// formatting, recordID, and an in-memory CKRecord encode→decode round-trip. No live
+// iCloud container or network; the CKRecord objects are built and read in process.
 //
-// Note: CKRecordMapping.decode() reads CKRecord values back as
-// NS-bridged objects, so integers decode as `.int`. This test covers
-// `.text` and `.int` only; there is no `.bitmap` value or assertion
-// in this file (the discriminator is not carried on the wire).
-//
-// LWW tests use @testable import to reach CloudKitStateActor.applyInbound
-// directly, exercising the HLC durability fix without a live CloudKit stack.
+// Related suites live beside it: CorruptRemoteIdentityTests.swift (corrupt
+// recordName rejection), LWWDurableHLCTests.swift (durable LWW HLC),
+// CKRecordTypeFidelityTests.swift (moot_sync_type_tags round-trips) and
+// CKSideSchemaHLCRepairTests.swift (sync_hlc_wire repair).
 
 import Testing
 import Foundation
@@ -23,6 +17,7 @@ import PersistenceKit
 import PersistenceKitInMemory
 import ConvergenceKit
 @testable import ConvergenceKitCloudKit
+@testable import ConvergenceKitCloudKitTestSupport
 
 @Suite("CKRecord mapping")
 struct CKRecordMappingTests {
@@ -74,13 +69,124 @@ struct CKRecordMappingTests {
         #expect(decoded.hlc.logicalCount == 5)
         #expect(decoded.hlc.nodeID == 3)
     }
+
+    @Test("CloudKit wire metadata uses client-writable field names")
+    func wireMetadataFieldNamesAreClientWritable() throws {
+        let zoneID = CKRecordZone.ID(zoneName: "z", ownerName: CKCurrentUserDefaultName)
+        let rowKey = UUID()
+        let hlc = HLC(physicalTime: 1000, logicalCount: 5, nodeID: 3)
+        let record = try CKRecordMapping.record(
+            from: ["id": .uuid(rowKey)],
+            table: "items",
+            rowKey: rowKey,
+            hlc: hlc,
+            schemaVersion: 2,
+            kitID: "MyKit",
+            zone: zoneID,
+            columnHLCs: ColumnHLCMap(entries: ["id": PackedHLC(hlc)])
+        )
+        let tombstone = CKRecordMapping.tombstoneRecord(
+            rowKey: rowKey,
+            table: "items",
+            kitID: "MyKit",
+            deleteHLC: hlc,
+            schemaVersion: 2,
+            zone: zoneID
+        )
+
+        let metadataKeys = Set(record.allKeys())
+            .union(tombstone.allKeys())
+            .subtracting(["id"])
+
+        #expect(metadataKeys == [
+            "moot_sync_hlc",
+            "moot_sync_schema_version",
+            "moot_sync_kit_id",
+            "moot_sync_column_hlcs",
+            "moot_sync_type_tags",
+            "moot_sync_deleted",
+        ])
+        #expect(metadataKeys.allSatisfy { $0.first?.isLetter == true })
+    }
+
+    @Test("a live save clears the tombstone marker, so a changed-keys merge onto an earlier delete decodes live in both HLC representations")
+    func liveSaveClearsTheTombstoneMarker() throws {
+        let zoneID = CKRecordZone.ID(zoneName: "z", ownerName: CKCurrentUserDefaultName)
+        for representation in [HLCWireRepresentation.legacyPacked, .fullWidthV2] {
+            let rowKey = UUID()
+            let deleteHLC = HLC(physicalTime: 1000, logicalCount: 1, nodeID: 3)
+            let liveHLC = HLC(physicalTime: 2000, logicalCount: 0, nodeID: 3)
+
+            // The stored server record after a pushed delete.
+            let stored = CKRecordMapping.tombstoneRecord(
+                rowKey: rowKey, table: "items", kitID: "MyKit",
+                deleteHLC: deleteHLC, schemaVersion: 2, zone: zoneID, representation: representation)
+            #expect((stored[SyncTombstone.deletedFieldKey] as? NSNumber)?.intValue == 1)
+
+            // A later admitted live save for the same record ID.
+            let live = try CKRecordMapping.record(
+                from: ["note": .text("back")], table: "items", rowKey: rowKey,
+                hlc: liveHLC, schemaVersion: 2, kitID: "MyKit", zone: zoneID, representation: representation)
+            #expect((live[SyncTombstone.deletedFieldKey] as? NSNumber)?.intValue == 0,
+                    "a live record writes the marker as 0 so the key is in its changed set")
+            #expect(live.changedKeys().contains(SyncTombstone.deletedFieldKey))
+
+            // Model the `.changedKeys` server merge: every changed key of the
+            // live record overwrites the stored one.
+            for key in live.changedKeys() {
+                stored[key] = live[key]
+            }
+            let decoded = try CKRecordMapping.decode(stored, representation: representation)
+            #expect(!decoded.isTombstone, "the merged record must decode live, not as a tombstone with the live HLC")
+            #expect(decoded.hlc.physicalTime == 2000)
+            #expect(decoded.values["note"] == .text("back"))
+            #expect(decoded.values[SyncTombstone.deletedFieldKey] == nil, "sync metadata never reaches application values")
+        }
+    }
+
+    @Test("future wire metadata namespace keys do not leak into application values")
+    func futureMetadataKeyIsFiltered() throws {
+        let zoneID = CKRecordZone.ID(zoneName: "z", ownerName: CKCurrentUserDefaultName)
+        let rowKey = UUID()
+        let record = try CKRecordMapping.record(
+            from: ["note": .text("hello")],
+            table: "items",
+            rowKey: rowKey,
+            hlc: HLC(physicalTime: 1000, logicalCount: 5, nodeID: 3),
+            schemaVersion: 2,
+            kitID: "MyKit",
+            zone: zoneID
+        )
+        record["moot_sync_origin"] = "future-peer" as NSString
+
+        let decoded = try CKRecordMapping.decode(record)
+
+        #expect(decoded.values["note"] == .text("hello"))
+        #expect(decoded.values["moot_sync_origin"] == nil)
+    }
+
+    @Test("application values cannot occupy the wire metadata namespace")
+    func applicationMetadataCollisionIsRejected() {
+        let zoneID = CKRecordZone.ID(zoneName: "z", ownerName: CKCurrentUserDefaultName)
+        #expect(throws: SyncError.self) {
+            try CKRecordMapping.record(
+                from: ["moot_sync_origin": .text("application-value")],
+                table: "items",
+                rowKey: UUID(),
+                hlc: HLC(physicalTime: 1000, logicalCount: 5, nodeID: 3),
+                schemaVersion: 2,
+                kitID: "MyKit",
+                zone: zoneID
+            )
+        }
+    }
 }
 
 // MARK: - SyncMeta preservation
 
 extension CKRecordMappingTests {
 
-    @Test("decode populates syncMeta and values contains no _sync* keys")
+    @Test("decode populates syncMeta and values contains no wire metadata keys")
     func syncMetaPreservedThroughDecode() throws {
         let zoneID = CKRecordZone.ID(zoneName: "z", ownerName: CKCurrentUserDefaultName)
         let rowKey = UUID()
@@ -103,203 +209,9 @@ extension CKRecordMappingTests {
         #expect(decoded.syncMeta.schemaVersion == 3)
         #expect(decoded.syncMeta.kitID == "K")
 
-        // values must not leak _sync* keys.
-        #expect(decoded.values["_syncHLC"] == nil)
-        #expect(decoded.values["_syncSchemaVersion"] == nil)
-        #expect(decoded.values["_syncKitID"] == nil)
-    }
-}
-
-// MARK: - Corrupt remote identity tests
-
-@Suite("Corrupt remote identity rejection")
-struct CorruptRemoteIdentityTests {
-
-    // Helper: build a CKRecord whose recordName is not a valid UUID string.
-    // CKRecord.ID accepts arbitrary strings so this is reachable from
-    // a corrupt or tampered CloudKit row.
-    private func makeRecordWithCorruptName(_ name: String) -> CKRecord {
-        let zoneID = CKRecordZone.ID(zoneName: "z", ownerName: CKCurrentUserDefaultName)
-        let id = CKRecord.ID(recordName: name, zoneID: zoneID)
-        let record = CKRecord(recordType: "TestKit_items", recordID: id)
-        record["_syncHLC"] = NSNumber(value: Int64(1000))
-        record["_syncSchemaVersion"] = NSNumber(value: 1)
-        record["_syncKitID"] = "TestKit" as NSString
-        record["note"] = "test-value" as NSString
-        return record
-    }
-
-    @Test("corrupt recordName throws corruptRemoteIdentity, not a fresh UUID")
-    func corruptRecordNameThrowsNotFabricates() throws {
-        let record = makeRecordWithCorruptName("not-a-uuid-at-all")
-        #expect(throws: SyncError.corruptRemoteIdentity(recordName: "not-a-uuid-at-all")) {
-            try CKRecordMapping.decode(record)
-        }
-    }
-
-    @Test("partial UUID string throws corruptRemoteIdentity")
-    func partialUUIDStringThrows() throws {
-        // A UUID that is truncated mid-string — plausible corruption.
-        let partialUUID = "550E8400-E29B-41D4-A716"
-        let record = makeRecordWithCorruptName(partialUUID)
-        #expect(throws: SyncError.corruptRemoteIdentity(recordName: partialUUID)) {
-            try CKRecordMapping.decode(record)
-        }
-    }
-
-    @Test("valid UUID recordName still decodes correctly after the guard fix")
-    func validRecordNameDecodesUnchanged() throws {
-        let zoneID = CKRecordZone.ID(zoneName: "z", ownerName: CKCurrentUserDefaultName)
-        let rowKey = UUID()
-        let hlc = HLC(physicalTime: 500, logicalCount: 1, nodeID: 2)
-        let record = try CKRecordMapping.record(
-            from: ["note": .text("intact")],
-            table: "items",
-            rowKey: rowKey,
-            hlc: hlc,
-            schemaVersion: 1,
-            kitID: "TestKit",
-            zone: zoneID
-        )
-        let decoded = try CKRecordMapping.decode(record)
-        // The guard must not interfere with the legitimate path.
-        #expect(decoded.rowKey == rowKey)
-        #expect(decoded.values["note"] == .text("intact"))
-    }
-
-    @Test("corruptRemoteIdentity case carries the corrupt recordName string")
-    func errorCarriesCorruptRecordName() {
-        // Verify the associated value is threaded correctly through the error.
-        let name = "garbage-record-name-XYZ"
-        let error = SyncError.corruptRemoteIdentity(recordName: name)
-        if case .corruptRemoteIdentity(let r) = error {
-            #expect(r == name)
-        } else {
-            Issue.record("wrong error case")
-        }
-    }
-}
-
-// MARK: - LWW durable HLC tests
-
-@Suite("LWW durable HLC persistence")
-struct LWWDurableHLCTests {
-
-    func makeLWWStorage() async throws -> any Storage {
-        let storage = InMemoryStorage(configuration: EstateConfiguration(
-            estateID: UUID(),
-            backend: .inMemory
-        ))
-        try await storage.open(schema: SchemaDeclaration(
-            kitID: "TestKit",
-            version: 1,
-            tables: [
-                TableDeclaration(
-                    name: "items",
-                    columns: [.uuid("id"), .text("note")],
-                    primaryKey: ["id"]
-                )
-            ],
-            indices: [],
-            migrations: []
-        ))
-        // applyInbound reads/writes the _ck_sync_meta side table, which
-        // production creates in the engine's start path (startSync →
-        // ensureSyncMetaTable). These tests call applyInbound directly, so
-        // create the table the same way production does rather than
-        // redeclaring its schema here and risking drift.
-        try await CloudKitStateActor.ensureSyncMetaTable(storage: storage)
-        return storage
-    }
-
-    let syncedTable = SyncedTable(
-        name: "items",
-        primaryKeyColumn: "id",
-        conflictPolicy: .lastWriterWinsByHLC
-    )
-
-    func makeDecoded(id: UUID, note: String, hlcTime: Int64) -> DecodedRecord {
-        let hlc = HLC(physicalTime: hlcTime, logicalCount: 0, nodeID: 1)
-        return DecodedRecord(
-            table: "items",
-            rowKey: id,
-            values: ["id": .uuid(id), "note": .text(note)],
-            syncMeta: SyncMeta(hlc: hlc, schemaVersion: 1, kitID: "TestKit")
-        )
-    }
-
-    @Test("stale remote write does not overwrite newer local row")
-    func staleRemoteDoesNotOverwriteNewerLocalRow() async throws {
-        let storage = try await makeLWWStorage()
-        let engine = CloudKitStateActor(containerIdentifier: nil)
-        let rowID = UUID()
-
-        // First inbound at T=1000 — wins; _syncHLC must be persisted.
-        let first = makeDecoded(id: rowID, note: "first-at-T1000", hlcTime: 1000)
-        try await engine.applyInbound(first, syncedTable: syncedTable, storage: storage)
-
-        // Second inbound at T=500 — older; must be rejected because the
-        // fix persists _syncHLC so the HLC guard in applyInbound can fire.
-        let stale = makeDecoded(id: rowID, note: "stale-at-T500", hlcTime: 500)
-        try await engine.applyInbound(stale, syncedTable: syncedTable, storage: storage)
-
-        let rows = try await storage.rowStore.query(
-            table: "items",
-            where: .eq(Column(table: "items", name: "id"), .uuid(rowID))
-        )
-        #expect(rows.count == 1)
-        #expect(rows[0]["note"] == .text("first-at-T1000"),
-                "stale remote must not overwrite the newer local row")
-    }
-
-    @Test("newer remote write overwrites older local row")
-    func newerRemoteOverwritesOlderLocalRow() async throws {
-        let storage = try await makeLWWStorage()
-        let engine = CloudKitStateActor(containerIdentifier: nil)
-        let rowID = UUID()
-
-        // First inbound at T=500.
-        let old = makeDecoded(id: rowID, note: "old-at-T500", hlcTime: 500)
-        try await engine.applyInbound(old, syncedTable: syncedTable, storage: storage)
-
-        // Second inbound at T=1000 — newer; must win.
-        let newer = makeDecoded(id: rowID, note: "newer-at-T1000", hlcTime: 1000)
-        try await engine.applyInbound(newer, syncedTable: syncedTable, storage: storage)
-
-        let rows = try await storage.rowStore.query(
-            table: "items",
-            where: .eq(Column(table: "items", name: "id"), .uuid(rowID))
-        )
-        #expect(rows.count == 1)
-        #expect(rows[0]["note"] == .text("newer-at-T1000"),
-                "newer remote write must win LWW")
-    }
-
-    @Test("LWW comparison fires correctly after restart with persisted HLC")
-    func lwwWorksAfterRestartWithPersistedHLC() async throws {
-        let storage = try await makeLWWStorage()
-        let engine = CloudKitStateActor(containerIdentifier: nil)
-        let rowID = UUID()
-
-        // Write a row at T=2000. The sync HLC persists in the _ck_sync_meta
-        // side table (not on the row), so durability is proven behaviorally:
-        // a FRESH actor — the restart — must still see T=2000 through storage.
-        let first = makeDecoded(id: rowID, note: "local-at-T2000", hlcTime: 2000)
-        try await engine.applyInbound(first, syncedTable: syncedTable, storage: storage)
-
-        // Simulate a restart: a new actor holds no in-memory HLC state. A
-        // stale second inbound at T=1500 must still be rejected — the guard
-        // can only fire if the first write's HLC was persisted.
-        let restarted = CloudKitStateActor(containerIdentifier: nil)
-        let stale = makeDecoded(id: rowID, note: "stale-at-T1500", hlcTime: 1500)
-        try await restarted.applyInbound(stale, syncedTable: syncedTable, storage: storage)
-
-        let finalRows = try await storage.rowStore.query(
-            table: "items",
-            where: .eq(Column(table: "items", name: "id"), .uuid(rowID))
-        )
-        #expect(finalRows.count == 1)
-        #expect(finalRows[0]["note"] == .text("local-at-T2000"),
-                "persisted HLC must guard against stale inbound after restart")
+        // Values must not leak ConvergenceKit wire metadata keys.
+        #expect(decoded.values[SyncMetadataField.hlc] == nil)
+        #expect(decoded.values[SyncMetadataField.schemaVersion] == nil)
+        #expect(decoded.values[SyncMetadataField.kitID] == nil)
     }
 }

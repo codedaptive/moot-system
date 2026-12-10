@@ -1,8 +1,11 @@
 // ConformanceTests.swift
 //
-// Full conformance per QUEUEKIT_SPEC §12. Six areas. Area 4
-// (concurrent claim) is the acceptance gate. Any duplicate claim is
-// a blocking failure.
+// Conformance per QUEUEKIT_SPEC § 7: C-1, C-2, C-4 and C-5, plus part of C-3
+// (the signal file exists after reply; the crash between signal and move is
+// not simulated) and, of C-6, only the Filesystem stale-tmp deletion on
+// reinit (no job-loss check; the PersistenceKit stranded-row half is not
+// covered here).
+// C-4 (concurrent claim): any duplicate claim is a blocking failure.
 
 import Testing
 import Foundation
@@ -10,18 +13,13 @@ import SubstrateTypes
 // ─────────────────────────────────────────────────────────────────
 // DO NOT REIMPLEMENT SUBSTRATE MATH.
 //
-// The substrate publishes conformance-gated, byte-identical
-// Swift+Rust implementations of every primitive listed in
-// docs/engineering/HARNESS_REFERENCE.md. If you
-// need SimHash, Hamming, OR-reduce, Fingerprint256 ops, HammingNN
-// top-K, HLC, AuditGate, MatrixDecay, AuditLogFold, Bradley-Terry,
-// NMF, FFT, eigenvalue centrality, or any other substrate primitive,
-// it's already in SubstrateTypes / SubstrateKernel / SubstrateML.
-// CI catches drift four ways. See packages/libs/Substrate{Types,
+// Substrate primitives (SimHash, Hamming, HLC, and the rest) live in
+// SubstrateTypes, SubstrateKernel, and SubstrateML. The inventory is in
+// docs/engineering/HARNESS_REFERENCE.md.
 // ─────────────────────────────────────────────────────────────────
 @testable import QueueKit
 
-@Suite("Conformance (QUEUEKIT_SPEC §12)", .serialized)
+@Suite("Conformance (QUEUEKIT_SPEC § 7)")
 final class ConformanceTests {
 
     let root: URL
@@ -38,7 +36,7 @@ final class ConformanceTests {
         try? FileManager.default.removeItem(at: root)
     }
 
-    // MARK: - Area 1: Schema round-trip
+    // MARK: - C-1: Schema round-trip
 
     @Test func area1Schema() async throws {
         let kit = try QueueKit(
@@ -56,7 +54,7 @@ final class ConformanceTests {
                 "nest": .object(["a": .array([.int(1), .int(2)])]),
             ])
         try await kit.send(job)
-        let claimed = try await kit.drain()
+        let claimed = try await kit.drain(limit: 100_000)
         #expect(claimed.count == 1)
         #expect(claimed[0].job.id == job.id)
         #expect(claimed[0].job.streamID == job.streamID)
@@ -66,7 +64,7 @@ final class ConformanceTests {
         #expect(claimed[0].job.extensions == job.extensions)
     }
 
-    // MARK: - Area 2: Transition correctness
+    // MARK: - C-2: Transition correctness
 
     @Test func area2Transitions() async throws {
         let kit = try QueueKit(
@@ -81,7 +79,7 @@ final class ConformanceTests {
         #expect(countIn("new") == 1)
         #expect(countIn("cur") == 0)
         #expect(countIn("done") == 0)
-        _ = try await kit.drain()
+        _ = try await kit.drain(limit: 100_000)
         #expect(countIn("new") == 0)
         #expect(countIn("cur") == 1)
         #expect(countIn("done") == 0)
@@ -92,7 +90,7 @@ final class ConformanceTests {
         #expect(countIn("done") == 2)
     }
 
-    // MARK: - Area 3: Signal file written after reply
+    // MARK: - C-3 (part): signal file present after reply; no crash simulated
 
     @Test func area3SignalCorrectness() async throws {
         let kit = try QueueKit(
@@ -104,7 +102,7 @@ final class ConformanceTests {
             submittedAt: HLC(physicalTime: 1, logicalCount: 0, nodeID: 1),
             priority: 50, payload: Data(), extensions: [:])
         try await kit.send(job)
-        _ = try await kit.drain()
+        _ = try await kit.drain(limit: 100_000)
         try await kit.reply(
             to: job.id, status: .doneWithConcerns, artifacts: [])
         let signalPath = root.appendingPathComponent(
@@ -118,7 +116,7 @@ final class ConformanceTests {
         #expect(sig.jobID == job.id)
     }
 
-    // MARK: - Area 4 (ACCEPTANCE GATE): Concurrent claim
+    // MARK: - C-4 (blocking): Concurrent claim
 
     @Test func area4ConcurrentClaimFilesystem() async throws {
         let kit = try QueueKit(
@@ -146,7 +144,7 @@ final class ConformanceTests {
             for _ in 0..<drainerCount {
                 group.addTask {
                     do {
-                        let claimed = try await kit.drain()
+                        let claimed = try await kit.drain(limit: 100_000)
                         for c in claimed {
                             await collected.append(c.job.id)
                         }
@@ -161,10 +159,56 @@ final class ConformanceTests {
         #expect(all.count == 100,
             "expected 100 claimed, got \(all.count)")
         #expect(Set(all).count == all.count,
-            "Area 4 BLOCKING: duplicate claim detected")
+            "C-4 BLOCKING: duplicate claim detected")
     }
 
-    // MARK: - Area 5: Extension preservation
+    // MARK: - Claim-slot crash recovery (QUEUEKIT_SPEC I-3)
+
+    /// A process that dies between the two claim renames strands the job file
+    /// in claim/ under its prefixed name. The next mount's reclaimInFlight
+    /// must sweep it back to new/ under its original name so it is re-driven
+    /// exactly once.
+    @Test func claimOrphanReclaimedOnMount() async throws {
+        let backend = try FilesystemBackend(
+            root: root, hlcGenerator: HLCGenerator(nodeID: 7))
+        let job = Job(
+            id: JobID.generate(),
+            streamID: StreamID(rawValue: "orphan"),
+            submittedAt: HLC(physicalTime: 9, logicalCount: 0, nodeID: 7),
+            priority: 50, payload: Data(), extensions: [:])
+        try await backend.write(job)
+
+        // Simulate a crash after claim step 1: the job file sits in claim/
+        // under its per-claim unique name, and new/ is empty.
+        let filename = WireFormat.filename(for: job)
+        let token = UUID().uuidString
+            .replacingOccurrences(of: "-", with: "").lowercased()
+        try FileManager.default.moveItem(
+            at: root.appendingPathComponent("new/\(filename)"),
+            to: root.appendingPathComponent("claim/\(token)-\(filename)"))
+
+        // A name too short to carry the 33-char prefix is not a claim file
+        // and must be left in place, not mangled into new/.
+        FileManager.default.createFile(
+            atPath: root.appendingPathComponent("claim/stray").path,
+            contents: Data("not-a-claim".utf8))
+
+        // Fresh mount: reclaim must recover exactly the one stranded job.
+        let remounted = try FilesystemBackend(
+            root: root, hlcGenerator: HLCGenerator(nodeID: 7))
+        let reclaimed = try await remounted.reclaimInFlight()
+        #expect(reclaimed == 1,
+            "expected exactly the stranded claim reclaimed, got \(reclaimed)")
+
+        let drained = try await remounted.drainAvailable(limit: 100_000)
+        #expect(drained.count == 1, "reclaimed job must be re-driven once")
+        #expect(drained.first?.job.id == job.id)
+        #expect(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent("claim/stray").path),
+            "non-claim file must be left in claim/ untouched")
+    }
+
+    // MARK: - C-5: Extension preservation
 
     @Test func area5Extensions() async throws {
         let kit = try QueueKit(
@@ -184,7 +228,7 @@ final class ConformanceTests {
             priority: 50, payload: Data("p".utf8),
             extensions: extensions)
         try await kit.send(job)
-        let claimed = try await kit.drain()
+        let claimed = try await kit.drain(limit: 100_000)
         #expect(claimed[0].job.extensions == extensions)
         try await kit.reply(
             to: job.id, status: .done, artifacts: [])
@@ -193,7 +237,7 @@ final class ConformanceTests {
         #expect(done[0].extensions == extensions)
     }
 
-    // MARK: - Area 6: Stale tmp recovery
+    // MARK: - C-6 (Filesystem, part): stale tmp file deleted on reinit
 
     @Test func area6StaleTmpRecovery() async throws {
         _ = try QueueKit(
@@ -205,7 +249,7 @@ final class ConformanceTests {
         try FileManager.default.setAttributes(
             [.modificationDate: Date(timeIntervalSinceNow: -600)],
             ofItemAtPath: stale)
-        // Re-init — Area 6: stale tmp entries are removed on reinit.
+        // Re-init: C-6 Filesystem stale-tmp check, the stale entry is deleted.
         _ = try QueueKit(
             root: root,
             hlcGenerator: HLCGenerator(nodeID: 2))
@@ -222,7 +266,7 @@ final class ConformanceTests {
 }
 
 /// Actor providing thread-safe accumulation for the concurrent
-/// claim test (Area 4).
+/// claim test (C-4).
 actor AtomicArray<Element> {
     private var items: [Element] = []
     func append(_ e: Element) { items.append(e) }

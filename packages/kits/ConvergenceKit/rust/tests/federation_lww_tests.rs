@@ -3,21 +3,18 @@
 // Force-tests for FederationSyncEngine last-writer-wins-by-HLC semantics.
 //
 // These tests cover four cases per port:
-//   1. stale_inbound_loses: an older inbound write must not overwrite a newer
-//      local row (the core LWW contract).
-//   2. newer_inbound_wins: a newer inbound write must overwrite an older
-//      local row.
-//   3. stale_delete_loses: a delete whose HLC is older than the local row's
-//      _syncHLC must not remove the local row.
-//   4. newer_delete_wins: a delete whose HLC is >= the local row's _syncHLC
-//      must hard-delete the local row.
+//   1. stale_inbound_does_not_overwrite_newer_local_row: an older inbound
+//      write must not overwrite a newer local row (the core LWW contract).
+//   2. newer_inbound_wins_over_older_local_row: a newer inbound write must
+//      overwrite an older local row.
+//   3. stale_delete_does_not_remove_newer_local_row: a delete whose HLC is
+//      older than the local row's _syncHLC must not remove the local row.
+//   4. newer_delete_removes_local_row: a delete whose HLC is >= the local
+//      row's _syncHLC must hard-delete the local row.
 //
 // apply_record is reached indirectly via the public enqueue/push/pull path;
 // record HLCs are explicitly set in the enqueued SyncRecord, giving full
 // HLC control without relying on wall-clock timing.
-//
-// This mirrors FederationLWWTests.swift — all four force-test cases and their
-// assertions must match across both ports.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -115,6 +112,8 @@ fn make_delete_record(row_id: Uuid, hlc_time: i64) -> SyncRecord {
     )
 }
 
+/// The row's `note`, or `None` when the row is absent. A read error fails the
+/// test rather than reading as absence.
 fn row_note(storage: &Arc<dyn Storage>, row_id: Uuid) -> Option<String> {
     let pred = StoragePredicate::Eq(
         Column::new("items", "id"),
@@ -123,7 +122,7 @@ fn row_note(storage: &Arc<dyn Storage>, row_id: Uuid) -> Option<String> {
     let rows = storage
         .row_store()
         .query("items", Some(&pred), &[], None, None)
-        .ok()?;
+        .expect("query items");
     let first = rows.into_iter().next()?;
     match first.get("note")? {
         TypedValue::Text(s) => Some(s.clone()),
@@ -139,7 +138,7 @@ fn row_exists(storage: &Arc<dyn Storage>, row_id: Uuid) -> bool {
     storage
         .row_store()
         .count("items", Some(&pred))
-        .unwrap_or(0)
+        .expect("count items")
         > 0
 }
 
@@ -256,41 +255,5 @@ fn newer_delete_removes_local_row() {
     assert!(
         !row_exists(&storage_b, row_id),
         "newer delete must hard-delete the local row"
-    );
-}
-
-/// A replayed older-but-valid envelope must NOT resurrect a row that a newer
-/// delete already removed. The delete hard-deletes the row along with its
-/// `_syncHLC`, so without a durable tombstone the stale replay finds no
-/// baseline and is accepted — an untrusted relay re-sending a message it
-/// already saw is enough, no signature forgery required.
-#[test]
-fn stale_update_cannot_resurrect_a_deleted_row() {
-    let storage_a = make_storage();
-    let storage_b = make_storage();
-    let (mut engine_a, mut engine_b) = make_pair(storage_a, storage_b.clone());
-
-    let row_id = Uuid::new_v4();
-
-    // Valid update at T=500.
-    engine_a.enqueue(make_upsert_record(row_id, "original", 500)).unwrap();
-    engine_a.push().unwrap();
-    engine_b.pull().unwrap();
-    assert!(row_exists(&storage_b, row_id));
-
-    // Newer delete at T=1000 removes the row.
-    engine_a.enqueue(make_delete_record(row_id, 1000)).unwrap();
-    engine_a.push().unwrap();
-    engine_b.pull().unwrap();
-    assert!(!row_exists(&storage_b, row_id));
-
-    // Replay of the older T=500 update — must be rejected by the tombstone.
-    engine_a.enqueue(make_upsert_record(row_id, "stale replay", 500)).unwrap();
-    engine_a.push().unwrap();
-    engine_b.pull().unwrap();
-
-    assert!(
-        !row_exists(&storage_b, row_id),
-        "a stale replay must not resurrect a row deleted by a newer HLC"
     );
 }

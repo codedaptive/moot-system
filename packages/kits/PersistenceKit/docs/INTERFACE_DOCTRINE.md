@@ -1,6 +1,6 @@
 # PersistenceKit Interface Doctrine
 
-For coding agents implementing kits that consume PersistenceKit (LocusKit, VectorKit, CorpusKit, GeniusLocusKit, anything else). This document is the contract.
+For coding agents implementing kits that consume PersistenceKit (LocusKit, SynapseKit, CorpusKit, GeniusLocusKit, anything else). This document is the contract.
 
 If you violate the doctrine, the abstraction breaks and the kit graph rots. Read it before writing code.
 
@@ -138,7 +138,7 @@ HLC comes from SubstrateLib's HLCGenerator. One generator per estate. Generators
 
 ## 7. Never reach inside another kit's tables
 
-Each kit owns its tables. LocusKit owns `drawers`, `tunnels`, `kg_facts`, etc. VectorKit owns `rag_vectors`. CorpusKit owns `chunks`. Do not write SQL or queries that read another kit's tables from your kit. If you need cross-kit data, ask via that kit's API.
+Each kit owns its tables. LocusKit owns `drawers`, `tunnels`, `kg_facts`, etc. SynapseKit owns `rag_vectors`. CorpusKit owns `chunks`. Do not write SQL or queries that read another kit's tables from your kit. If you need cross-kit data, ask via that kit's API.
 
 The two tables PersistenceKit owns are internal and start with `_storagekit_`: `_storagekit_meta`, `_storagekit_blobs`, `_storagekit_audit`, `_storagekit_vectors`, `_storagekit_vector_meta`. Never touch them from downstream code.
 
@@ -239,12 +239,12 @@ Use cases at v1.0:
 Backend semantics:
 
 - **InMemory**: notifications are reliably delivered to all matching subscribers
-- **SQLite**: per-row notifications for `insert` and per-row notifications for `upsert`; `update` and `delete` fire coarse "something changed" notifications (rowKey may be nil) because bulk operations don't compose into per-row events without query rewriting
-- **PostgreSQL**: NoOpObserver in v1.0; LISTEN/NOTIFY integration is v1.x
+- **SQLite**: per-row notifications for `insert`, `upsert`, `update` and `delete` when the row key decodes. Update uses the delete key rule on the post-update key cell, including TEXT primary keys (PERSISTENCEKIT_SPEC B-11).
+- **PostgreSQL**: rows and blobs are delivered through the backend's own observer registry, subscribe-first. Changes written in a transaction are delivered in order after COMMIT and dropped on rollback. `update` and `delete` emit one change per affected row, with a row key from `RETURNING` (never nil). LISTEN/NOTIFY integration is v1.x
 
 Delivery is at-least-once. Subscribers must tolerate seeing a change after the row has already been deleted (race).
 
-Writes do not block on subscribers. AsyncStream uses `bufferingOldest(1024)`; slow subscribers may miss events under load.
+Writes do not block on subscribers, and no subscriber misses a change: every observer stream is unbounded in both ports (Swift `AsyncStream` with an unbounded buffer, Rust unbounded channels), so a slow subscriber's buffer grows until it reads (PERSISTENCEKIT_SPEC B-11, R-256 item 1).
 
 ## 15. Error handling
 

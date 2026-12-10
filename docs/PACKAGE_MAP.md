@@ -6,11 +6,15 @@ source tree.
 
 | Package | Responsibility | Swift product | Rust crate | Documentation |
 |---|---|---|---|---|
+| `SQLCipher` | The vendored SQLCipher engine (CommonCrypto) every SQLite consumer links | `SQLCipher` | `Swift only` | [overview](../packages/libs/SQLCipher/docs/OVERVIEW.md) · [details](../packages/libs/SQLCipher/docs/DETAILS.md) · [agent map](../packages/libs/SQLCipher/docs/AGENT_MAP.md) |
 | `PersistenceKit` | SQLite, PostgreSQL, and in-memory row, blob, audit, and dataset storage | `PersistenceKit plus a backend product` | `persistence-kit` | [overview](../packages/kits/PersistenceKit/docs/OVERVIEW.md) · [details](../packages/kits/PersistenceKit/docs/DETAILS.md) · [agent map](../packages/kits/PersistenceKit/docs/AGENT_MAP.md) |
 | `QueueKit` | Durable fill-and-drain background work queue | `QueueKit` | `queuekit` | [overview](../packages/kits/QueueKit/docs/OVERVIEW.md) · [details](../packages/kits/QueueKit/docs/DETAILS.md) · [agent map](../packages/kits/QueueKit/docs/AGENT_MAP.md) |
 | `ConvergenceKit` | CloudKit, federation, and no-sync convergence engines | `ConvergenceKit plus a transport product` | `convergence-kit` | [overview](../packages/kits/ConvergenceKit/docs/OVERVIEW.md) · [details](../packages/kits/ConvergenceKit/docs/DETAILS.md) · [agent map](../packages/kits/ConvergenceKit/docs/AGENT_MAP.md) |
 | `ObserverSink` | Bounded telemetry sink and queryable stats store | `ObserverSink` | `observer-sink` | [overview](../packages/libs/ObserverSink/docs/OVERVIEW.md) · [details](../packages/libs/ObserverSink/docs/DETAILS.md) · [agent map](../packages/libs/ObserverSink/docs/AGENT_MAP.md) |
+| `EstateEncryption` | Plaintext-to-encrypted estate conversion over the storage layer | `EstateEncryption` | `estate-encryption` | [overview](../packages/libs/EstateEncryption/docs/OVERVIEW.md) · [details](../packages/libs/EstateEncryption/docs/DETAILS.md) · [agent map](../packages/libs/EstateEncryption/docs/AGENT_MAP.md) |
 | `LoopbackHTTP` | Minimal loopback-only HTTP transport | `LoopbackHTTP` | `Swift only` | [overview](../packages/libs/LoopbackHTTP/docs/OVERVIEW.md) · [details](../packages/libs/LoopbackHTTP/docs/DETAILS.md) · [agent map](../packages/libs/LoopbackHTTP/docs/AGENT_MAP.md) |
+| `ModelRuntimeKit` | Process-owned model runtime that validates, admits and hosts model packages | `ModelRuntimeKit and ModelRuntimeKitProviders` | `model-runtime-kit and model-runtime-kit-providers` | [overview](../packages/kits/ModelRuntimeKit/docs/OVERVIEW.md) · [details](../packages/kits/ModelRuntimeKit/docs/DETAILS.md) · [agent map](../packages/kits/ModelRuntimeKit/docs/AGENT_MAP.md) |
+| `OnnxRuntimeLib` | ONNX Runtime bindings the model runtime and corpus providers load models through | `Rust only` | `onnx-runtime-lib` | [overview](../packages/libs/OnnxRuntimeLib/docs/OVERVIEW.md) · [details](../packages/libs/OnnxRuntimeLib/docs/DETAILS.md) · [agent map](../packages/libs/OnnxRuntimeLib/docs/AGENT_MAP.md) |
 
 ## Reading a package
 
@@ -21,8 +25,12 @@ source tree.
 
 ## Loaded paths
 
+- `packages/libs/SQLCipher`
 - `packages/kits/PersistenceKit`
 - `packages/kits/QueueKit`
 - `packages/kits/ConvergenceKit`
+- `packages/libs/EstateEncryption`
 - `packages/libs/ObserverSink`
 - `packages/libs/LoopbackHTTP`
+- `packages/kits/ModelRuntimeKit`
+- `packages/libs/OnnxRuntimeLib`

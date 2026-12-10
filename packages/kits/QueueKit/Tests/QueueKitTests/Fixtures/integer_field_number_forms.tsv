@@ -1,0 +1,45 @@
+# How a job file's integer field (priority here) reads a JSON number, in the
+# Swift, Rust and Python ports. Columns, tab-separated: name, number as
+# written, Swift value, Rust value, Python value; a value is the integer read
+# or REFUSED. Swift is measured from its JSONDecoder (Job.init(from:)); above
+# 2^53 and for fractions a Double cannot see it reads irregularly, so it is
+# pinned here as measured, not described by a rule. Rust and Python share one
+# rule: a number written as an integer reads exactly, and one written with a
+# fraction or exponent reads only when it is exactly integral and its
+# magnitude is below 2^53, where every port's Double is exact; every other is
+# refused. So neither reads a different value than Swift: each Rust and Python
+# value is the Swift value or REFUSED.
+plain	50	50	50	50
+int64_max_plain	9223372036854775807	9223372036854775807	9223372036854775807	9223372036854775807
+point_zero	1.0	1	1	1
+exponent	1e2	100	100	100
+negative_exponent	100E-2	1	1	1
+minus_zero	-0.0	0	0	0
+fraction_exponent	1.5e1	15	15	15
+just_below_2_53	9007199254740991.0	9007199254740991	9007199254740991	9007199254740991
+just_above_minus_2_53	-9007199254740991.0	-9007199254740991	-9007199254740991	-9007199254740991
+at_2_53	9007199254740992.0	9007199254740992	REFUSED	REFUSED
+at_minus_2_53	-9007199254740992.0	-9007199254740992	REFUSED	REFUSED
+exact_above_2_53	9007199254740993.0	9007199254740993	REFUSED	REFUSED
+exact_above_2_53_odd	9007199254740995.0	9007199254740995	REFUSED	REFUSED
+seventeen_digits	12345678901234567.0	12345678901234567	REFUSED	REFUSED
+mantissa_exponent	123456789012345678e1	1234567890123456780	REFUSED	REFUSED
+large_exponent	1e18	1000000000000000000	REFUSED	REFUSED
+fraction_below_double	1.0000000000000000000001	1	REFUSED	REFUSED
+fraction_below_double_short	1.00000000000000001	1	REFUSED	REFUSED
+just_below_one	0.99999999999999999999	1	REFUSED	REFUSED
+just_below_three	2.9999999999999999999	3	REFUSED	REFUSED
+just_above_minus_three	-2.9999999999999999999	-3	REFUSED	REFUSED
+below_2_52_near	4503599627370495.9999999999	4503599627370496	REFUSED	REFUSED
+half_above_2_53	9007199254740993.5	9007199254740993	REFUSED	REFUSED
+tiny_exponent	1e-1000000	0	REFUSED	REFUSED
+above_2_53_near	9007199254740992.9999999	REFUSED	REFUSED	REFUSED
+above_2_53_tail	9007199254740993.99999	REFUSED	REFUSED	REFUSED
+int64_max_float	9223372036854775807.0	REFUSED	REFUSED	REFUSED
+int64_below_max_half	9223372036854775806.5	REFUSED	REFUSED	REFUSED
+int64_min_float	-9223372036854775808.0	REFUSED	REFUSED	REFUSED
+fraction	1.5	REFUSED	REFUSED	REFUSED
+small_fraction	1.0000000001	REFUSED	REFUSED	REFUSED
+fraction_exponent_half	2.5e0	REFUSED	REFUSED	REFUSED
+out_of_range	1e19	REFUSED	REFUSED	REFUSED
+huge_exponent	1e1000000	REFUSED	REFUSED	REFUSED

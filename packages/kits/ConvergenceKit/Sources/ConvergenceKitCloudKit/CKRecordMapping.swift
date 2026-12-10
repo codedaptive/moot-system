@@ -8,7 +8,6 @@
 import Foundation
 import CloudKit
 import ConvergenceKit
-import PersistenceKit
 // ─────────────────────────────────────────────────────────────────
 // DO NOT REIMPLEMENT SUBSTRATE MATH.
 //
@@ -37,134 +36,68 @@ public enum CKRecordMapping {
         CKRecord.ID(recordName: rowKey.uuidString, zoneID: zone)
     }
 
-    /// Convert a row to a CKRecord. Reserved field names
-    /// (_syncHLC, _syncSchemaVersion, _syncKitID) carry sync metadata
-    /// so the receiver can apply conflict policy and schema check.
-    public static func record(
-        from values: [String: TypedValue],
-        table: String,
+    /// Table identity is part of the new-zone record name, not the domain UUID.
+    public static func scopedRecordID(rowKey: UUID, table: String, kitID: String,
+                                      zone: CKRecordZone.ID) -> CKRecord.ID {
+        CKRecord.ID(recordName: recordType(kitID: kitID, table: table) + "/" + rowKey.uuidString, zoneID: zone)
+    }
+
+    public static func rowKey(recordName: String, table: String, kitID: String) -> UUID? {
+        if let legacy = UUID(uuidString: recordName) { return legacy }
+        let prefix = recordType(kitID: kitID, table: table) + "/"
+        guard recordName.hasPrefix(prefix) else { return nil }
+        return UUID(uuidString: String(recordName.dropFirst(prefix.count)))
+    }
+
+    /// Build a tombstone CKRecord for a delete event.
+    ///
+    /// WHY a tombstone CKRecord instead of CKRecord.ID deletion:
+    /// CKRecord.ID deletions carry no record type, so the pull path cannot
+    /// route them to the manifest table; they would fan out to every
+    /// non-pushOnly table. A typed tombstone CKRecord encodes the table name
+    /// in its `recordType` (`kitID_tableName`), which gives the pull path the
+    /// routing it needs. The delete HLC is stored in `moot_sync_hlc`, so the
+    /// receiver applies the same LWW gate as for upserts. The receiver also
+    /// persists the HLC in `_ck_sync_meta` after hard-deleting the row, which
+    /// is the stale-resurrect guard.
+    ///
+    /// The `representation` parameter controls how `moot_sync_hlc` is
+    /// encoded: `.legacyPacked` uses the packed `Int64` NSNumber (existing
+    /// behavior, default); `.fullWidthV2` uses `Data(HLC.wireBytes)` —
+    /// 16 bytes, fully lossless. Must match the zone's manifest declaration.
+    public static func tombstoneRecord(
         rowKey: UUID,
-        hlc: HLC,
-        schemaVersion: Int,
+        table: String,
         kitID: String,
-        zone: CKRecordZone.ID
-    ) throws -> CKRecord {
-        let recordID = recordID(rowKey: rowKey, zone: zone)
-        let record = CKRecord(recordType: recordType(kitID: kitID, table: table), recordID: recordID)
-        for (key, value) in values {
-            try assign(value: value, to: record, forKey: key)
+        deleteHLC: HLC,
+        schemaVersion: Int,
+        zone: CKRecordZone.ID,
+        representation: HLCWireRepresentation = .legacyPacked,
+        tableScopedRecordIDs: Bool = false
+    ) -> CKRecord {
+        let id = tableScopedRecordIDs ? scopedRecordID(rowKey: rowKey, table: table, kitID: kitID, zone: zone)
+            : recordID(rowKey: rowKey, zone: zone)
+        let record = CKRecord(recordType: recordType(kitID: kitID, table: table), recordID: id)
+        // Tombstone marker: receiver detects moot_sync_deleted == 1 and routes through
+        // the tombstone apply path rather than a normal upsert.
+        record[SyncTombstone.deletedFieldKey] = NSNumber(value: 1)
+        // Delete HLC: lets the receiver gate against stale resurrections via the
+        // standard LWW comparison and persist the HLC in _ck_sync_meta after delete.
+        // Representation-aware encoding — must match the zone's manifest declaration
+        // so the receiving decode() path can read the correct type.
+        switch representation {
+        case .legacyPacked:
+            // Legacy 48/12/4 packed Int64. Byte-identical to all existing zones.
+            // logicalCount above 4095 silently truncates under this representation.
+            record[SyncMetadataField.hlc] = packed(deleteHLC) as NSNumber
+        case .fullWidthV2:
+            // Lossless 16-byte wire format: 8 bytes physicalTime LE, 4 bytes
+            // logicalCount LE, 4 bytes nodeID LE. No component is truncated.
+            record[SyncMetadataField.hlc] = Data(deleteHLC.wireBytes) as NSData
         }
-        // Sync metadata fields (reserved names start with _sync).
-        record["_syncHLC"] = packed(hlc) as NSNumber
-        record["_syncSchemaVersion"] = NSNumber(value: schemaVersion)
-        record["_syncKitID"] = kitID as NSString
+        record[SyncMetadataField.schemaVersion] = NSNumber(value: schemaVersion)
+        record[SyncMetadataField.kitID] = kitID as NSString
         return record
-    }
-
-    /// Decode sync metadata + values from a CKRecord.
-    public static func decode(_ record: CKRecord) throws -> DecodedRecord {
-        guard let hlcPacked = (record["_syncHLC"] as? NSNumber)?.int64Value else {
-            throw SyncError.decodingFailure(detail: "missing _syncHLC on \(record.recordID.recordName)")
-        }
-        guard let schemaVersion = (record["_syncSchemaVersion"] as? NSNumber)?.intValue else {
-            throw SyncError.decodingFailure(detail: "missing _syncSchemaVersion")
-        }
-        let kitID = (record["_syncKitID"] as? String) ?? ""
-        let hlc = unpacked(hlcPacked)
-        let parts = record.recordType.split(separator: "_", maxSplits: 1)
-        let tableName = parts.count > 1 ? String(parts[1]) : record.recordType
-        // Reject fabrication: a corrupt recordName must never become a fresh
-        // random UUID. A fabricated identity would create a phantom local row
-        // that desynchronises on every subsequent sync round — each pull would
-        // upsert the same corrupt remote record under a different UUID, growing
-        // the local database unboundedly. The caller (pull loop) quarantines the
-        // record as a conflict and continues to the next one.
-        guard let rowKey = UUID(uuidString: record.recordID.recordName) else {
-            throw SyncError.corruptRemoteIdentity(recordName: record.recordID.recordName)
-        }
-
-        var values: [String: TypedValue] = [:]
-        for key in record.allKeys() {
-            if key.hasPrefix("_sync") { continue }
-            if let any = record[key] {
-                values[key] = try typedValue(from: any)
-            } else {
-                values[key] = .null
-            }
-        }
-        return DecodedRecord(
-            table: tableName,
-            rowKey: rowKey,
-            values: values,
-            syncMeta: SyncMeta(hlc: hlc, schemaVersion: schemaVersion, kitID: kitID)
-        )
-    }
-
-    private static func assign(value: TypedValue, to record: CKRecord, forKey key: String) throws {
-        switch value {
-        case .null:
-            record[key] = nil
-        case .bool(let b):
-            record[key] = NSNumber(value: b)
-        case .int(let i):
-            record[key] = NSNumber(value: i)
-        case .bitmap(let i):
-            record[key] = NSNumber(value: i)
-        case .float(let f):
-            record[key] = NSNumber(value: f)
-        case .text(let s):
-            record[key] = s as NSString
-        case .blob(let d):
-            record[key] = d as NSData
-        case .uuid(let u):
-            record[key] = u.uuidString as NSString
-        case .timestamp(let d):
-            record[key] = d as NSDate
-        case .json(let d):
-            // Store as text for queryability; decoder maps the CloudKit string
-            // back to .text, not .json — the .json discriminator is not carried.
-            if let s = String(data: d, encoding: .utf8) {
-                record[key] = s as NSString
-            } else {
-                record[key] = d as NSData
-            }
-        case .hlc(let h):
-            record[key] = packed(h) as NSNumber
-        case .fingerprint(let fp):
-            // 32 bytes (4 x UInt64 little-endian).
-            var data = Data(capacity: 32)
-            withUnsafeBytes(of: fp.block0.littleEndian) { data.append(contentsOf: $0) }
-            withUnsafeBytes(of: fp.block1.littleEndian) { data.append(contentsOf: $0) }
-            withUnsafeBytes(of: fp.block2.littleEndian) { data.append(contentsOf: $0) }
-            withUnsafeBytes(of: fp.block3.littleEndian) { data.append(contentsOf: $0) }
-            record[key] = data as NSData
-        case .array:
-            // Arrays are not supported in CKRecord encoding.
-            throw SyncError.encodingFailure(detail: "array TypedValue not supported in CKRecord yet")
-        }
-    }
-
-    private static func typedValue(from any: __CKRecordObjCValue) throws -> TypedValue {
-        // CKRecord values are NS-bridged Objective-C objects.
-        if let n = any as? NSNumber {
-            // Distinguish bool / int / float by ObjC type encoding.
-            let t = String(cString: n.objCType)
-            switch t {
-            case "c", "B": return .bool(n.boolValue)
-            case "f", "d": return .float(n.doubleValue)
-            default: return .int(n.int64Value)
-            }
-        }
-        if let s = any as? String {
-            return .text(s)
-        }
-        if let d = any as? Date {
-            return .timestamp(d)
-        }
-        if let data = any as? Data {
-            return .blob(data)
-        }
-        return .null
     }
 
     /// Pack an HLC into Int64 (sortable, fits in CKRecord NSNumber).
@@ -183,30 +116,4 @@ public enum CKRecordMapping {
         let node = Int32(truncatingIfNeeded: packed & 0xF)
         return HLC(physicalTime: physical, logicalCount: logical, nodeID: node)
     }
-}
-
-/// Sync metadata extracted from the `_sync*` fields of a CKRecord.
-/// Carried separately from `values` so `values` remains clean
-/// (no `_sync*` keys) while the engine retains the metadata needed
-/// for conflict resolution and durable HLC persistence.
-public struct SyncMeta: Sendable {
-    public let hlc: HLC
-    public let schemaVersion: Int
-    public let kitID: String
-}
-
-public struct DecodedRecord: Sendable {
-    public let table: String
-    public let rowKey: UUID
-    /// App-data values. Contains no `_sync*` keys.
-    public let values: [String: TypedValue]
-    /// Sync metadata extracted during decode.
-    public let syncMeta: SyncMeta
-
-    /// HLC of the record — convenience accessor backed by `syncMeta`.
-    public var hlc: HLC { syncMeta.hlc }
-    /// Schema version — convenience accessor backed by `syncMeta`.
-    public var schemaVersion: Int { syncMeta.schemaVersion }
-    /// Kit identifier — convenience accessor backed by `syncMeta`.
-    public var kitID: String { syncMeta.kitID }
 }

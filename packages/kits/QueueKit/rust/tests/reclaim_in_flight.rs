@@ -1,4 +1,4 @@
-//
+// reclaim_in_flight.rs — integration tests for
 //
 // Success criteria:
 //      cur rows reset for the named stream.
@@ -61,7 +61,7 @@ mod pk {
         backend.write(&make_job(1, "encode")).unwrap();
         backend.write(&make_job(2, "encode")).unwrap();
         backend.write(&make_job(3, "dreaming")).unwrap();
-        let claimed = backend.drain_available().unwrap();
+        let claimed = backend.drain_available(100_000).unwrap();
         assert_eq!(claimed.len(), 3, "all three jobs should be claimed");
 
         // Reclaim only the encode stream.
@@ -83,7 +83,7 @@ mod pk {
         let j = make_job(1, "encode");
         let j_id = j.id.clone();
         backend.write(&j).unwrap();
-        backend.drain_available().unwrap();   // → cur
+        backend.drain_available(100_000).unwrap();   // → cur
 
         // No pending rows before reclaim.
         assert_eq!(backend.pending_count_for_stream(&encode).unwrap(), 0);
@@ -93,7 +93,7 @@ mod pk {
         // After reclaim: the row is back in "new".
         assert_eq!(backend.pending_count_for_stream(&encode).unwrap(), 1);
 
-        let reclaimed = backend.drain_available_for_stream(&encode).unwrap();
+        let reclaimed = backend.drain_available_for_stream(&encode, 100_000).unwrap();
         assert_eq!(reclaimed.len(), 1);
         assert_eq!(reclaimed[0].0.id, j_id);
     }
@@ -107,7 +107,7 @@ mod pk {
 
         backend.write(&make_job(1, "encode")).unwrap();
         backend.write(&make_job(2, "dreaming")).unwrap();
-        backend.drain_available().unwrap();   // both → cur
+        backend.drain_available(100_000).unwrap();   // both → cur
 
         // Reclaim only encode.
         let n = backend.reclaim_in_flight_for_stream(&encode).unwrap();
@@ -142,7 +142,7 @@ mod pk {
         let j = make_job(1, "encode");
         let j_id = j.id.clone();
         backend.write(&j).unwrap();
-        let claimed = backend.drain_available().unwrap();
+        let claimed = backend.drain_available(100_000).unwrap();
         let (claimed_job, _) = &claimed[0];
         // Complete via the QueueBackend trait's complete().
         backend
@@ -180,8 +180,8 @@ mod facade_tests {
         QueueKit::new(backend)
     }
 
-    // Wall-clock epoch seconds for drain telemetry (infrastructure, not the
-    // deterministic engine — drain telemetry uses wall clock by spec exception).
+    // Wall-clock epoch seconds for the drain telemetry timestamp (infrastructure,
+    // not the deterministic engine).
     fn now_secs() -> f64 {
         use std::time::{SystemTime, UNIX_EPOCH};
         SystemTime::now()
@@ -199,9 +199,35 @@ mod facade_tests {
         // Write two encode jobs; drain them to cur via the facade.
         kit.send(&make_job(1, "encode")).unwrap();
         kit.send(&make_job(2, "encode")).unwrap();
-        kit.drain_for_stream(&encode, now_secs()).unwrap();
+        kit.drain_for_stream(&encode, 100_000, now_secs()).unwrap();
 
         let n = kit.reclaim_in_flight_for_stream(&encode).unwrap();
         assert_eq!(n, 2);
+    }
+
+    // ── 7. live_jobs: the stream's claimed and pending jobs ──────────────────
+
+    /// live_jobs returns the stream's cur and new rows and nothing from other
+    /// streams; the facade routes to the same backend.
+    #[test]
+    fn live_jobs_are_cur_and_new_of_the_stream() {
+        let kit = make_kit();
+        let backend = kit.backend();
+        let encode = StreamId("encode".to_string());
+        let dreaming = StreamId("dreaming".to_string());
+
+        backend.write(&make_job(1, "encode")).unwrap();
+        backend.write(&make_job(2, "encode")).unwrap();
+        backend.write(&make_job(3, "dreaming")).unwrap();
+        backend.drain_available(100_000).unwrap(); // all three → cur
+        backend.write(&make_job(4, "encode")).unwrap(); // pending
+
+        let mut ids: Vec<String> =
+            backend.live_jobs(&encode).unwrap().into_iter().map(|j| j.id.0).collect();
+        ids.sort();
+        assert_eq!(ids, vec!["job-0001-encode", "job-0002-encode", "job-0004-encode"]);
+
+        assert_eq!(kit.live_jobs(&encode).unwrap().len(), 3);
+        assert_eq!(kit.live_jobs(&dreaming).unwrap().len(), 1);
     }
 }

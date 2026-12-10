@@ -165,7 +165,7 @@ struct GCPinTests {
         let after = try await GCPin.minimumRetainableHlc(rowStore: storage.rowStore)
         #expect(after == HLC(physicalTime: 8_000, logicalCount: 1, nodeID: 0))
 
-        // Row at 5000 is now NOT pinned.
+        // Row at 5000 is not pinned once the pin moves to 8000.
         let pinnedAfter = try await GCPin.isPinned(
             rowStore: storage.rowStore,
             rowHlc: HLC(physicalTime: 5_000, logicalCount: 1, nodeID: 0)

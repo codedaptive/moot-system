@@ -5,30 +5,6 @@
 import Foundation
 import SubstrateTypes
 
-public typealias RowKey = UUID
-
-public struct StorageRow: Sendable {
-    public let values: [String: TypedValue]
-
-    public init(values: [String: TypedValue]) {
-        self.values = values
-    }
-
-    public subscript(column: String) -> TypedValue? {
-        values[column]
-    }
-}
-
-public struct RowHandle: Sendable, Hashable {
-    public let table: String
-    public let key: RowKey
-
-    public init(table: String, key: RowKey) {
-        self.table = table
-        self.key = key
-    }
-}
-
 public protocol RowStore: Sendable {
     func insert(table: String, values: [String: TypedValue]) async throws -> RowHandle
     @discardableResult
@@ -67,8 +43,12 @@ public protocol RowStore: Sendable {
     /// ## Default implementation
     ///
     /// Calls `query(...)` and promotes a top-level `corruptStoredValue` error to
-    /// `([], 1)`. Backends that iterate at the cursor level (SQLiteStorage)
-    /// override this to skip individual corrupt rows without aborting the scan.
+    /// `([], 1)`. The SQLite and PostgreSQL row stores override this to skip
+    /// individual corrupt rows without aborting the scan, and every wrapping
+    /// row store (`CachingRowStore`, `HashingRowStore`, and the LocusKit and
+    /// GeniusLocusKit decorators) forwards it to the store it wraps, so the
+    /// default runs only on a store that cannot hold an unreadable value
+    /// (InMemory) or a test double.
     func querySkipCorrupt(
         table: String,
         where predicate: StoragePredicate?,
@@ -80,7 +60,8 @@ public protocol RowStore: Sendable {
 
     /// Column-projecting query: like `query(...)` but reads ONLY the named
     /// `columns` from the row, leaving every unnamed column absent from the
-    /// returned `StorageRow`. A `nil` projection is a full read (every column).
+    /// returned `StorageRow`. A `nil` projection and an empty list are both a
+    /// full read (every column; S-171), on every backend.
     ///
     /// This is the no-blob read path: passing the structured/bitmap columns
     /// without the content column means the content blob is never transferred
@@ -88,11 +69,19 @@ public protocol RowStore: Sendable {
     /// carry only the projected keys, so a consumer that decodes an absent
     /// column reads the type's empty/default value.
     ///
-    /// The protocol-extension default below ignores `columns` and performs the
-    /// existing full `query(...)`. Backends on the recall hot path (SQLite,
-    /// InMemory) override it to genuinely project; other backends inherit the
-    /// full-read default, which is always correct (a superset of the requested
-    /// columns) and simply does not realize the no-blob saving.
+    /// A non-empty `columns` that names a column the table's declaration does
+    /// not carry fails the whole read with `StorageError.undeclaredColumn`
+    /// (S-190), in strict and skip-corrupt reads alike; a malformed name fails
+    /// as `invalidIdentifier`. Both are decided before any row is read.
+    ///
+    /// InMemory, SQLite and PostgreSQL override this to genuinely project and
+    /// to make that check, and the wrapping stores (`CachingRowStore`,
+    /// `HashingRowStore`) forward the projection to their backing store
+    /// unchanged, so the backing store's check applies. The protocol-extension
+    /// default (RowStore+QueryDefaults.swift) ignores `columns`, makes no declaration check and
+    /// performs the full `query(...)`; it serves only a conformer outside this
+    /// package that does not override it, and returns a superset of the
+    /// requested columns, with no no-blob saving.
     func query(
         table: String,
         where predicate: StoragePredicate?,
@@ -102,166 +91,36 @@ public protocol RowStore: Sendable {
         columns: [String]?
     ) async throws -> [StorageRow]
 
-    // MARK: - Transaction boundary (GLK_BATCH1)
+    // MARK: - Sync-tagged write paths (CVK-ICLOUD P1-M1, I-10)
 
-    /// Open a write transaction on the backing store.
+    /// Insert a row and stamp the resulting `TableChange` with `origin: .syncApply`.
     ///
-    /// Declared as a protocol requirement (not just a protocol-extension
-    /// default) so that dynamic dispatch through `any RowStore` existentials
-    /// reaches the concrete type's override. SQLiteRowStore overrides with
-    /// `BEGIN IMMEDIATE`. CachingRowStore overrides with explicit delegation
-    /// to its backing store. All other conformers inherit the no-op default
-    /// provided in the protocol extension.
-    func beginTransaction() async throws
-
-    /// Commit the current transaction.
+    /// Used exclusively by ConvergenceKit's `applyInbound` paths. The `.syncApply`
+    /// origin causes ConvergenceKit's outbound observer (`recordOutbound`) to discard
+    /// the resulting change notification, preventing the inbound→outbox→push echo loop
+    /// that would otherwise cause two live devices to ping-pong forever.
     ///
-    /// Protocol requirement for the same dynamic-dispatch reason as
-    /// `beginTransaction`.
-    func commitTransaction() async throws
+    /// Default implementation: calls `insert(table:values:)`. Concrete implementations
+    /// (`InMemoryRowStore`, `SQLiteRowStore`) override to thread `origin: .syncApply`
+    /// through to the backend's `TableChange` construction. `CachingRowStore` overrides
+    /// to delegate to `backing.insertSync(...)` so the origin propagates through the chain.
+    func insertSync(table: String, values: [String: TypedValue]) async throws -> RowHandle
 
-    /// Roll back the current transaction, discarding all changes since
-    /// the last `beginTransaction` call.
+    /// Upsert a row and stamp the resulting `TableChange` with `origin: .syncApply`.
     ///
-    /// Protocol requirement for the same dynamic-dispatch reason as
-    /// `beginTransaction`.
-    func rollbackTransaction() async throws
-}
-
-public extension RowStore {
-    func query(table: String, where predicate: StoragePredicate? = nil) async throws -> [StorageRow] {
-        try await query(table: table, where: predicate, orderBy: [], limit: nil, offset: nil)
-    }
-
-    /// Default projection: ignore `columns` and perform a full read. Correct
-    /// for every backend (the full row is a superset of any projection); only
-    /// the overriding backends realize the no-blob transfer saving.
-    func query(
+    /// See `insertSync` for the rationale. Used by `applyInbound` for all conflict
+    /// policies that write via upsert (`.appendOnly`, `.lastWriterWinsByHLC`, `.remoteWins`).
+    func upsertSync(
         table: String,
-        where predicate: StoragePredicate?,
-        orderBy: [OrderClause],
-        limit: Int?,
-        offset: Int?,
-        columns: [String]?
-    ) async throws -> [StorageRow] {
-        try await query(
-            table: table, where: predicate,
-            orderBy: orderBy, limit: limit, offset: offset)
-    }
+        values: [String: TypedValue],
+        conflictColumns: [String]
+    ) async throws -> RowHandle
 
-    /// Default skip-corrupt implementation: calls `query(...)` with the given
-    /// projection and promotes a top-level `StorageError.corruptStoredValue`
-    /// error to `([], 1)`. Backends that iterate at cursor level override this
-    /// for correct per-row skip-and-log behaviour.
-    func querySkipCorrupt(
-        table: String,
-        where predicate: StoragePredicate?,
-        orderBy: [OrderClause],
-        limit: Int?,
-        offset: Int?,
-        columns: [String]?
-    ) async throws -> (rows: [StorageRow], skipped: Int) {
-        do {
-            let rows = try await query(
-                table: table, where: predicate,
-                orderBy: orderBy, limit: limit, offset: offset, columns: columns)
-            return (rows, 0)
-        } catch StorageError.corruptStoredValue {
-            // Promote: the whole-query abort becomes a skip-and-empty-result.
-            // Backends that iterate at cursor level override this for per-row
-            // skip-and-log behaviour (SQLiteRowStore overrides this).
-            return ([], 1)
-        }
-    }
-
-    // MARK: - As-of temporal query
-
-    /// Temporal query: returns rows visible at the given `AsOfCoordinate`.
+    /// Delete rows and stamp the resulting `TableChange` notifications with `origin: .syncApply`.
     ///
-    /// - `.present` or `nil`: delegates to the standard `query(...)` — the
-    ///   current live state.
-    /// - `.asOf(hlc)`: returns rows whose HLC validity range includes the
-    ///   given HLC. **Currently gated off** — returns
-    ///   `StorageError.featureGated` until NT-L4 (lineage-wide expunge)
-    ///   and NT-P3 (erasure overlay) have both merged.
-    ///
-    /// The filter logic (when ungated): a row with `created_hlc` and optional
-    /// `tombstoned_hlc` is visible at HLC T when
-    /// `created_hlc <= T AND (tombstoned_hlc IS NULL OR tombstoned_hlc > T)`.
-    ///
-    /// Default implementation handles the gate. Backends override once the
-    /// gate is lifted to push the temporal filter into the engine.
-    func query(
-        table: String,
-        where predicate: StoragePredicate?,
-        orderBy: [OrderClause],
-        limit: Int?,
-        offset: Int?,
-        asOf: AsOfCoordinate?
-    ) async throws -> [StorageRow] {
-        switch asOf {
-        case nil, .present:
-            return try await query(
-                table: table, where: predicate,
-                orderBy: orderBy, limit: limit, offset: offset)
-        case .asOf:
-            throw StorageError.featureGated(feature: "asOfQuery")
-        }
-    }
-
-    /// Temporal projected query: as-of variant of the column-projecting
-    /// query. Same gating behavior as `query(..., asOf:)`.
-    func query(
-        table: String,
-        where predicate: StoragePredicate?,
-        orderBy: [OrderClause],
-        limit: Int?,
-        offset: Int?,
-        columns: [String]?,
-        asOf: AsOfCoordinate?
-    ) async throws -> [StorageRow] {
-        switch asOf {
-        case nil, .present:
-            return try await query(
-                table: table, where: predicate,
-                orderBy: orderBy, limit: limit, offset: offset,
-                columns: columns)
-        case .asOf:
-            throw StorageError.featureGated(feature: "asOfQuery")
-        }
-    }
-
-    /// Temporal skip-corrupt query: as-of variant of `querySkipCorrupt`.
-    /// Same gating behavior as `query(..., asOf:)`.
-    func querySkipCorrupt(
-        table: String,
-        where predicate: StoragePredicate?,
-        orderBy: [OrderClause],
-        limit: Int?,
-        offset: Int?,
-        columns: [String]?,
-        asOf: AsOfCoordinate?
-    ) async throws -> (rows: [StorageRow], skipped: Int) {
-        switch asOf {
-        case nil, .present:
-            return try await querySkipCorrupt(
-                table: table, where: predicate,
-                orderBy: orderBy, limit: limit, offset: offset,
-                columns: columns)
-        case .asOf:
-            throw StorageError.featureGated(feature: "asOfQuery")
-        }
-    }
-
-    // MARK: - Transaction boundary defaults (GLK_BATCH1)
-
-    /// No-op default for `beginTransaction`. Correct for any backend that has
-    /// no serializable multi-statement transaction concept (in-memory, hashing).
-    func beginTransaction() async throws {}
-
-    /// No-op default for `commitTransaction`.
-    func commitTransaction() async throws {}
-
-    /// No-op default for `rollbackTransaction`.
-    func rollbackTransaction() async throws {}
+    /// See `insertSync` for the rationale. Used by `applyInbound` for delete events
+    /// under `.lastWriterWinsByHLC` and `.remoteWins` conflict policies, and by
+    /// `PullCycle` for CloudKit deletion records.
+    @discardableResult
+    func deleteSync(table: String, where predicate: StoragePredicate) async throws -> Int
 }

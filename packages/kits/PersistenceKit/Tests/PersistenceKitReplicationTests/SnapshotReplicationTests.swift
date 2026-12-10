@@ -13,6 +13,7 @@ import PersistenceKit
 import PersistenceKitInMemory
 import PersistenceKitSQLite
 @testable import PersistenceKitReplication
+import PersistenceKitTestSupport
 
 // MARK: - Schema
 
@@ -36,26 +37,19 @@ private func makeInMemory() async throws -> InMemoryStorage {
     return storage
 }
 
-private func makeSQLite() async throws -> (SQLiteStorage, URL) {
-    let dir = FileManager.default.temporaryDirectory
-    let url = dir.appendingPathComponent("snap-repl-\(UUID().uuidString).sqlite")
+private func makeSQLite() async throws -> SQLiteStorage {
+    let url = PersistenceScratchDirectory.url("snap-repl.sqlite")
     let storage = try SQLiteStorage(configuration: EstateConfiguration(
         estateID: UUID(),
         backend: .sqlite(url: url)
     ))
     try await storage.open(schema: snapshotReplicationSchema)
-    return (storage, url)
-}
-
-private func removeSQLite(at url: URL) {
-    try? FileManager.default.removeItem(at: url)
-    try? FileManager.default.removeItem(at: URL(fileURLWithPath: url.path + "-wal"))
-    try? FileManager.default.removeItem(at: URL(fileURLWithPath: url.path + "-shm"))
+    return storage
 }
 
 // MARK: - Tests
 
-@Suite("SnapshotReplicationTests")
+@Suite("SnapshotReplicationTests", .persistenceScratchDirectory)
 struct SnapshotReplicationTests {
 
     /// Helper: create a snapshot with attestations on source, replicate to
@@ -72,9 +66,6 @@ struct SnapshotReplicationTests {
             source: source,
             schema: snapshotReplicationSchema
         )
-
-        // Small delay to let observer subscriptions activate.
-        try await Task.sleep(nanoseconds: 50_000_000)
 
         // Create snapshot with two attestations on source.
         let snap = try await SnapshotRegistryOps.createSnapshot(
@@ -100,8 +91,8 @@ struct SnapshotReplicationTests {
             ]
         )
 
-        // Small delay for observer to accumulate dirty set.
-        try await Task.sleep(nanoseconds: 50_000_000)
+        // One registry row and two attestations emit three row changes.
+        #expect(await session.waitForConsumedChanges(rows: 3), "the snapshot changes must be consumed")
 
         // Replicate.
         let cursor = ReplicationCursor(hlcWatermark: nil, rowsWritten: 0, auditEventsWritten: 0)
@@ -145,19 +136,14 @@ struct SnapshotReplicationTests {
     }
 
     @Test func sqliteToSQLite() async throws {
-        let (source, srcUrl) = try await makeSQLite()
-        let (destination, dstUrl) = try await makeSQLite()
-        defer {
-            removeSQLite(at: srcUrl)
-            removeSQLite(at: dstUrl)
-        }
+        let source = try await makeSQLite()
+        let destination = try await makeSQLite()
         try await verifyAtomicReplication(source: source, destination: destination)
     }
 
     @Test func inMemoryToSQLite() async throws {
         let source = try await makeInMemory()
-        let (destination, dstUrl) = try await makeSQLite()
-        defer { removeSQLite(at: dstUrl) }
+        let destination = try await makeSQLite()
         try await verifyAtomicReplication(source: source, destination: destination)
     }
 }

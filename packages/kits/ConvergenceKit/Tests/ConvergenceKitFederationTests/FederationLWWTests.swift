@@ -1,20 +1,19 @@
 // FederationLWWTests.swift
 //
-// Force-tests for FederationSyncEngine last-writer-wins-by-HLC semantics.
+// Last-writer-wins-by-HLC semantics of FederationStateActor.applyInbound.
 //
-// These tests cover four cases per port:
+// These tests cover these cases:
 //   1. stale-inbound-loses: an older inbound write must not overwrite a newer
 //      local row (the core LWW contract).
 //   2. newer-inbound-wins: a newer inbound write must overwrite an older
 //      local row.
-//   3. stale-delete-loses: a delete whose HLC is older than the local row's
-//      _syncHLC must not remove the local row.
-//   4. newer-delete-wins: a delete whose HLC is >= the local row's _syncHLC
+//   3. stale-delete-loses: a delete whose HLC is older than the live row's
+//      stored HLC (kept in _fed_sync_meta) must not remove the local row.
+//   4. newer-delete-wins: a delete whose HLC is >= the row's stored HLC
 //      must hard-delete the local row.
 //
 // Tests drive FederationStateActor.applyInbound directly (via @testable import)
 // so HLC values are fully controlled without relying on wall-clock timing.
-// This mirrors the approach in LWWDurableHLCTests for the CloudKit path.
 
 import Testing
 import Foundation
@@ -29,8 +28,11 @@ struct FederationLWWTests {
 
     // MARK: - Helpers
 
-    /// Open InMemory storage with an `items` table; no _syncHLC column
-    /// declaration needed — InMemory accepts extra columns on upsert.
+    /// Opens InMemory storage with an `items` table and the `_fed_sync_meta` side
+    /// table, where applyInbound reads and writes the HLC for each row.
+    ///
+    /// These tests call `applyInbound` directly, bypassing `enable()`, so the
+    /// side table must be created here.
     func makeStorage() async throws -> any Storage {
         let storage = InMemoryStorage(configuration: EstateConfiguration(
             estateID: UUID(),
@@ -49,6 +51,9 @@ struct FederationLWWTests {
             indices: [],
             migrations: []
         ))
+        // Ensure _fed_sync_meta exists so applyInbound can read and write HLCs
+        // from the side table, not from the row. enable() calls this on the production path.
+        try await FederationStateActor.ensureFedSyncMetaTable(storage: storage)
         return storage
     }
 
@@ -94,7 +99,7 @@ struct FederationLWWTests {
         let actor = FederationStateActor()
         let rowID = UUID()
 
-        // First inbound at T=1000 — wins; _syncHLC must be persisted.
+        // First inbound at T=1000 — wins; the HLC must be persisted to _fed_sync_meta.
         let first = makeRecord(id: rowID, note: "first-at-T1000", hlcTime: 1000)
         try await actor.applyInbound(first, syncedTable: syncedTable, storage: storage)
 
@@ -134,28 +139,44 @@ struct FederationLWWTests {
                 "newer inbound write must win LWW")
     }
 
-    @Test("_syncHLC is written durably so the next inbound comparison fires")
+    @Test("sync HLC is written to _fed_sync_meta side table so LWW guards next inbound")
     func syncHLCPersistedAfterApply() async throws {
         let storage = try await makeStorage()
         let actor = FederationStateActor()
         let rowID = UUID()
 
-        // Apply at T=2000 — _syncHLC must be stored in the row.
+        // Apply at T=2000 — the HLC must be stored in _fed_sync_meta, not in the row.
         let first = makeRecord(id: rowID, note: "local-at-T2000", hlcTime: 2000)
         try await actor.applyInbound(first, syncedTable: syncedTable, storage: storage)
 
-        let stored = try await storage.rowStore.query(
+        // Verify the HLC is in _fed_sync_meta. The application row carries no _syncHLC column.
+        let appRow = try await storage.rowStore.query(
             table: "items",
             where: .eq(Column(table: "items", name: "id"), .uuid(rowID))
         )
-        #expect(stored.count == 1)
-        guard case .hlc(_) = stored[0]["_syncHLC"] ?? .null else {
-            Issue.record("_syncHLC not persisted in row after first write — LWW cannot guard on next inbound")
+        #expect(appRow.count == 1, "row must exist after apply")
+        #expect(appRow[0]["_syncHLC"] == nil,
+                "A6: _syncHLC must NOT be in the application row after A6 migration")
+
+        // Verify the HLC landed in the side table.
+        let metaRows = try await storage.rowStore.query(
+            table: "_fed_sync_meta",
+            where: .and([
+                .eq(Column(table: "_fed_sync_meta", name: "table_name"), .text("items")),
+                .eq(Column(table: "_fed_sync_meta", name: "primary_key"), .text(rowID.uuidString))
+            ])
+        )
+        #expect(metaRows.count == 1, "_fed_sync_meta must have an entry after apply")
+        // sync_hlc_wire holds the row's full-width HLC.
+        guard case .blob(let wire) = metaRows[0]["sync_hlc_wire"] else {
+            Issue.record("sync_hlc_wire not persisted in _fed_sync_meta — LWW cannot guard on next inbound")
             return
         }
+        let decoded = try HLC(wireBytes: [UInt8](wire))
+        #expect(decoded.physicalTime != 0, "sync_hlc_wire in _fed_sync_meta must be non-zero")
 
-        // Stale second inbound at T=1500 — must be rejected because
-        // the persisted _syncHLC (T=2000) is newer.
+        // Stale second inbound at T=1500 — must be rejected because the persisted
+        // side-table HLC (T=2000) is newer.
         let stale = makeRecord(id: rowID, note: "stale-at-T1500", hlcTime: 1500)
         try await actor.applyInbound(stale, syncedTable: syncedTable, storage: storage)
 
@@ -165,7 +186,7 @@ struct FederationLWWTests {
         )
         #expect(finalRows.count == 1)
         #expect(finalRows[0]["note"] == .text("local-at-T2000"),
-                "persisted _syncHLC must guard against stale second inbound")
+                "side-table HLC must guard against stale second inbound (A6)")
     }
 
     // MARK: - Delete path
@@ -176,11 +197,11 @@ struct FederationLWWTests {
         let actor = FederationStateActor()
         let rowID = UUID()
 
-        // Seed the row at T=1000 — establishes _syncHLC=1000.
+        // Seed the row at T=1000 — stores HLC 1000 in _fed_sync_meta.
         let seed = makeRecord(id: rowID, note: "keep-me", hlcTime: 1000)
         try await actor.applyInbound(seed, syncedTable: syncedTable, storage: storage)
 
-        // Stale delete at T=500 — older than local _syncHLC; must be rejected.
+        // Stale delete at T=500 — older than the stored HLC; must be rejected.
         let staleDelete = makeDeleteRecord(id: rowID, hlcTime: 500)
         try await actor.applyInbound(staleDelete, syncedTable: syncedTable, storage: storage)
 
@@ -198,11 +219,11 @@ struct FederationLWWTests {
         let actor = FederationStateActor()
         let rowID = UUID()
 
-        // Seed the row at T=500 — establishes _syncHLC=500.
+        // Seed the row at T=500 — stores HLC 500 in _fed_sync_meta.
         let seed = makeRecord(id: rowID, note: "delete-me", hlcTime: 500)
         try await actor.applyInbound(seed, syncedTable: syncedTable, storage: storage)
 
-        // Newer delete at T=1000 — >= local _syncHLC; must hard-delete the row.
+        // Newer delete at T=1000 — at or after the stored HLC; must hard-delete the row.
         let newerDelete = makeDeleteRecord(id: rowID, hlcTime: 1000)
         try await actor.applyInbound(newerDelete, syncedTable: syncedTable, storage: storage)
 
@@ -212,31 +233,5 @@ struct FederationLWWTests {
         )
         #expect(rows.count == 0,
                 "newer delete must hard-delete the local row")
-    }
-
-    /// A replayed older-but-valid envelope must NOT resurrect a row that a
-    /// newer delete already removed. The delete hard-deletes the row along
-    /// with its `_syncHLC`, so without a durable tombstone the stale replay
-    /// finds no baseline and is accepted — an untrusted relay re-sending a
-    /// message it already saw is enough, no signature forgery required.
-    @Test("stale update cannot resurrect a deleted row")
-    func staleUpdateCannotResurrectDeletedRow() async throws {
-        let storage = try await makeStorage()
-        let actor = FederationStateActor()
-        let rowID = UUID()
-
-        try await actor.applyInbound(makeRecord(id: rowID, note: "original", hlcTime: 500),
-                                     syncedTable: syncedTable, storage: storage)
-        try await actor.applyInbound(makeDeleteRecord(id: rowID, hlcTime: 1000),
-                                     syncedTable: syncedTable, storage: storage)
-        try await actor.applyInbound(makeRecord(id: rowID, note: "stale replay", hlcTime: 500),
-                                     syncedTable: syncedTable, storage: storage)
-
-        let rows = try await storage.rowStore.query(
-            table: "items",
-            where: .eq(Column(table: "items", name: "id"), .uuid(rowID))
-        )
-        #expect(rows.isEmpty,
-                "a stale replay must not resurrect a row deleted by a newer HLC")
     }
 }

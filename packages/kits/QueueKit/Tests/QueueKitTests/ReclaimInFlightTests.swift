@@ -3,6 +3,7 @@
 // Tests for crash-recovery GC: PersistenceKitBackend.reclaimInFlight(stream:)
 // and the QueueKit facade passthrough.
 //
+// Success criteria:
 //   1. reclaim count: reclaimInFlight returns the exact count of cur rows reset.
 //   2. state after reclaim: reclaimed rows become "new" and are claimable again.
 //   4. empty queue: returns 0 when no cur rows exist for the stream.
@@ -16,14 +17,9 @@ import SubstrateTypes
 // ─────────────────────────────────────────────────────────────────
 // DO NOT REIMPLEMENT SUBSTRATE MATH.
 //
-// The substrate publishes conformance-gated, byte-identical
-// Swift+Rust implementations of every primitive listed in
-// docs/engineering/HARNESS_REFERENCE.md. If you
-// need SimHash, Hamming, OR-reduce, Fingerprint256 ops, HammingNN
-// top-K, HLC, AuditGate, MatrixDecay, AuditLogFold, Bradley-Terry,
-// NMF, FFT, eigenvalue centrality, or any other substrate primitive,
-// it's already in SubstrateTypes / SubstrateKernel / SubstrateML.
-// CI catches drift four ways. See packages/libs/Substrate{Types,
+// Substrate primitives (SimHash, Hamming, HLC, and the rest) live in
+// SubstrateTypes, SubstrateKernel, and SubstrateML. The inventory is in
+// docs/engineering/HARNESS_REFERENCE.md.
 // ─────────────────────────────────────────────────────────────────
 import PersistenceKit
 import PersistenceKitInMemory
@@ -57,7 +53,7 @@ private func job(stream: StreamID, seq: Int = 0) -> Job {
 
 // MARK: - PersistenceKitBackend.reclaimInFlight(stream:)
 
-@Suite("PersistenceKitBackend.reclaimInFlight (Mission #54 Part A)")
+@Suite("PersistenceKitBackend.reclaimInFlight (QUEUEKIT_SPEC B-7)")
 struct ReclaimInFlightTests {
 
     // MARK: 1. Reclaim count
@@ -73,7 +69,7 @@ struct ReclaimInFlightTests {
         try await backend.write(j1)
         try await backend.write(j2)
         try await backend.write(j3)
-        _ = try await backend.drainAvailable()  // claims all three → cur
+        _ = try await backend.drainAvailable(limit: 100_000)  // claims all three → cur
 
         // Reclaim only the encode stream.
         let reclaimed = try await backend.reclaimInFlight(stream: streamEncode)
@@ -88,7 +84,7 @@ struct ReclaimInFlightTests {
 
         let j = job(stream: streamEncode, seq: 1)
         try await backend.write(j)
-        _ = try await backend.drainAvailable()     // → cur
+        _ = try await backend.drainAvailable(limit: 100_000)     // → cur
 
         // Nothing pending before reclaim.
         let pendingBefore = try await backend.pendingCount(stream: streamEncode)
@@ -101,7 +97,7 @@ struct ReclaimInFlightTests {
         #expect(pendingAfter == 1)
 
         // drainAvailable picks it up again.
-        let claimed = try await backend.drainAvailable(stream: streamEncode)
+        let claimed = try await backend.drainAvailable(stream: streamEncode, limit: 100_000)
         #expect(claimed.count == 1)
         #expect(claimed[0].0.id == j.id)
     }
@@ -115,7 +111,7 @@ struct ReclaimInFlightTests {
         let dreamJob  = job(stream: streamDreaming, seq: 2)
         try await backend.write(encodeJob)
         try await backend.write(dreamJob)
-        _ = try await backend.drainAvailable()   // both → cur
+        _ = try await backend.drainAvailable(limit: 100_000)   // both → cur
 
         // Reclaim only encode.
         let count = try await backend.reclaimInFlight(stream: streamEncode)
@@ -148,7 +144,7 @@ struct ReclaimInFlightTests {
 
         let j = job(stream: streamEncode, seq: 1)
         try await backend.write(j)
-        let claimed = try await backend.drainAvailable()
+        let claimed = try await backend.drainAvailable(limit: 100_000)
         let (claimedJob, _) = claimed[0]
         try await backend.complete(claimedJob.id, status: .done, artifacts: [])
 
@@ -164,7 +160,7 @@ struct ReclaimInFlightTests {
 
 // MARK: - QueueKit facade passthrough
 
-@Suite("QueueKit.reclaimInFlight facade (Mission #54 Part A)")
+@Suite("QueueKit.reclaimInFlight facade (QUEUEKIT_SPEC B-7)")
 struct QueueKitReclaimFacadeTests {
 
     private func makeKit() async throws -> QueueKit {
@@ -186,7 +182,7 @@ struct QueueKitReclaimFacadeTests {
             let j = job(stream: streamEncode, seq: i)
             try await kit.send(j)
         }
-        _ = try await kit.drain(stream: streamEncode)
+        _ = try await kit.drain(stream: streamEncode, limit: 100_000)
 
         let reclaimed = try await kit.reclaimInFlight(stream: streamEncode)
         #expect(reclaimed == 2)
@@ -203,5 +199,36 @@ struct QueueKitReclaimFacadeTests {
 
         let count = try await kit.reclaimInFlight(stream: streamEncode)
         #expect(count == 0)
+    }
+}
+
+// MARK: - PersistenceKitBackend.liveJobs(stream:)
+
+@Suite("PersistenceKitBackend.liveJobs")
+struct LiveJobsTests {
+
+    @Test("returns the stream's claimed and pending jobs and no other stream's")
+    func liveJobsAreCurAndNewOfTheStream() async throws {
+        let backend = try await makeBackend()
+
+        // Two encode jobs and one dreaming job claimed (cur), then one more
+        // encode job pending (new).
+        let j1 = job(stream: streamEncode, seq: 1)
+        let j2 = job(stream: streamEncode, seq: 2)
+        let j3 = job(stream: streamDreaming, seq: 3)
+        try await backend.write(j1)
+        try await backend.write(j2)
+        try await backend.write(j3)
+        _ = try await backend.drainAvailable(limit: 100_000)
+        let j4 = job(stream: streamEncode, seq: 4)
+        try await backend.write(j4)
+
+        let live = try await backend.liveJobs(stream: streamEncode)
+        #expect(Set(live.map(\.id)) == Set([j1.id, j2.id, j4.id]))
+
+        // The facade routes to the same backend and sees the same jobs.
+        let facade = QueueKit(backend: backend)
+        #expect(try await facade.liveJobs(stream: streamEncode).count == 3)
+        #expect(try await facade.liveJobs(stream: streamDreaming).count == 1)
     }
 }

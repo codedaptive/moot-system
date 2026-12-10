@@ -1,5 +1,5 @@
-// Byte-identical conformance — Rust must produce the same bytes as
-// Swift for every fixture in Tests/QueueKitTests/Fixtures/.
+// Byte-identical conformance: every fixture in Tests/QueueKitTests/Fixtures/
+// must encode to the same bytes.
 
 use std::fs;
 use std::path::PathBuf;
@@ -48,7 +48,7 @@ fn load_job_input(name: &str) -> Job {
         id: JobId(obj["id"].as_str().unwrap().to_string()),
         stream_id: StreamId(obj["stream_id"].as_str().unwrap().to_string()),
         submitted_at: hlc,
-        priority: obj["priority"].as_i64().unwrap() as i32,
+        priority: obj["priority"].as_i64().unwrap(),
         payload,
         extensions,
     }
@@ -126,9 +126,13 @@ fn signal_byte_identical() {
 }
 
 // -------------------------------------------------------------
-// Area 4: concurrent-claim conformance per QUEUEKIT_SPEC §9.
+// Concurrent-claim conformance per QUEUEKIT_SPEC I-3.
 // Ten drainer threads, 100 jobs, zero duplicates. Confirms the
-// Rust FilesystemBackend honours POSIX rename atomicity.
+// two-step claim (new/ → claim/<unique> → cur/) yields exactly
+// one winner per job. A direct new/→cur/ rename is NOT a safe
+// claim: POSIX's same-file rule lets a losing racer's rename
+// return success as a no-op, which this test catches when the
+// maildir sits on a volume that exposes the window.
 // -------------------------------------------------------------
 
 fn make_test_job(i: u32) -> Job {
@@ -164,7 +168,7 @@ fn area4_concurrent_claim_filesystem() {
     let handles: Vec<_> = (0..10).map(|_| {
         let b = Arc::clone(&backend);
         std::thread::spawn(move || {
-            b.drain_available().unwrap()
+            b.drain_available(100_000).unwrap()
         })
     }).collect();
 
@@ -180,9 +184,53 @@ fn area4_concurrent_claim_filesystem() {
     let before_dedup = all_ids.len();
     all_ids.dedup();
     assert_eq!(all_ids.len(), before_dedup,
-        "Duplicate claims detected — POSIX rename atomicity violated");
+        "Duplicate claims detected — two-step claim exclusivity violated (I-3)");
     assert_eq!(all_ids.len(), 100,
         "Expected 100 unique ids after dedup, got {}", all_ids.len());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// -------------------------------------------------------------
+// Claim-slot crash recovery per QUEUEKIT_SPEC I-3: a process that
+// dies between the two claim renames strands the job file in
+// claim/ under its prefixed name. The next mount's
+// reclaim_in_flight must sweep it back to new/ under its original
+// name so it is re-driven — exactly once, alongside cur/ orphans.
+// -------------------------------------------------------------
+
+#[test]
+fn claim_orphan_reclaimed_on_mount() {
+    let dir = std::env::temp_dir()
+        .join(format!("queuekit-claimorphan-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+
+    let backend = FilesystemBackend::new(&dir, 7).unwrap();
+    let job = make_test_job(0);
+    backend.write(&job).unwrap();
+
+    // Simulate a crash after claim step 1: the job file sits in claim/
+    // under its per-claim unique name, and new/ is empty.
+    let filename = filename_for_job(&job);
+    let stranded = format!("{}-{}", uuid::Uuid::new_v4().simple(), filename);
+    fs::rename(dir.join("new").join(&filename), dir.join("claim").join(&stranded))
+        .unwrap();
+
+    // A name too short to carry the 33-char prefix is not a claim file and
+    // must be left in place, not mangled into new/.
+    fs::write(dir.join("claim").join("stray"), b"not-a-claim").unwrap();
+
+    // Fresh mount: reclaim must recover exactly the one stranded job.
+    let remounted = FilesystemBackend::new(&dir, 7).unwrap();
+    let reclaimed = remounted.reclaim_in_flight().unwrap();
+    assert_eq!(reclaimed, 1, "expected exactly the stranded claim reclaimed");
+
+    let drained = remounted.drain_available(100_000).unwrap();
+    assert_eq!(drained.len(), 1, "reclaimed job must be re-driven once");
+    assert_eq!(drained[0].0.id.0, job.id.0);
+
+    assert!(dir.join("claim").join("stray").exists(),
+        "non-claim file must be left in claim/ untouched");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -195,6 +243,7 @@ fn area4_concurrent_claim_filesystem() {
 // defense-in-depth failure. This test writes one job and verifies
 // that the file in the `new/` maildir slot has exactly mode 0o600.
 // Compiled only on Unix targets; Windows has no equivalent octal
+// permission model.
 // -------------------------------------------------------------
 
 #[cfg(unix)]
@@ -225,6 +274,7 @@ fn queue_files_created_with_mode_0600() {
     let entry = entries.into_iter().next().unwrap().unwrap();
     let meta = fs::metadata(entry.path()).unwrap();
     // Mode 0o100600: regular file (0o100000) + owner r/w (0o600).
+    // Mask off the file-type bits — keep only the 12 permission bits.
     let mode = meta.permissions().mode() & 0o7777;
     assert_eq!(
         mode, 0o600,

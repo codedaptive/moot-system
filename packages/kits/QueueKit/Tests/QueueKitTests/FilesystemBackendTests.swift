@@ -1,7 +1,7 @@
 // FilesystemBackendTests.swift
 //
-// Covers QUEUEKIT_SPEC §5, §6, §8, §9 — the FilesystemBackend
-// reference implementation in Swift.
+// Covers the FilesystemBackend's side of QUEUEKIT_SPEC I-2, I-3, B-1 to B-7
+// — the Swift port of the Filesystem backend.
 
 import Testing
 import Foundation
@@ -9,18 +9,13 @@ import SubstrateTypes
 // ─────────────────────────────────────────────────────────────────
 // DO NOT REIMPLEMENT SUBSTRATE MATH.
 //
-// The substrate publishes conformance-gated, byte-identical
-// Swift+Rust implementations of every primitive listed in
-// docs/engineering/HARNESS_REFERENCE.md. If you
-// need SimHash, Hamming, OR-reduce, Fingerprint256 ops, HammingNN
-// top-K, HLC, AuditGate, MatrixDecay, AuditLogFold, Bradley-Terry,
-// NMF, FFT, eigenvalue centrality, or any other substrate primitive,
-// it's already in SubstrateTypes / SubstrateKernel / SubstrateML.
-// CI catches drift four ways. See packages/libs/Substrate{Types,
+// Substrate primitives (SimHash, Hamming, HLC, and the rest) live in
+// SubstrateTypes, SubstrateKernel, and SubstrateML. The inventory is in
+// docs/engineering/HARNESS_REFERENCE.md.
 // ─────────────────────────────────────────────────────────────────
 @testable import QueueKit
 
-@Suite("FilesystemBackend (QUEUEKIT_SPEC §5/§6/§8/§9)", .serialized)
+@Suite("FilesystemBackend (QUEUEKIT_SPEC I-2, I-3, B-1 to B-7)")
 final class FilesystemBackendTests {
 
     let root: URL
@@ -64,7 +59,7 @@ final class FilesystemBackendTests {
             payload: Data("hello".utf8),
             extensions: ["k": .string("v")])
         try await kit.send(job)
-        let claimed = try await kit.drain()
+        let claimed = try await kit.drain(limit: 100_000)
         #expect(claimed.count == 1)
         #expect(claimed[0].job.id == job.id)
         #expect(claimed[0].job.extensions == job.extensions)
@@ -82,7 +77,7 @@ final class FilesystemBackendTests {
             priority: 50, payload: Data("recover-me".utf8), extensions: [:])
         try await fs.write(job)
         // Claim it — simulates an in-flight job at crash time.
-        let claimed = try await fs.drainAvailable()
+        let claimed = try await fs.drainAvailable(limit: 100_000)
         #expect(claimed.count == 1)
         #expect(filesIn("cur").count == 1)
         #expect(filesIn("new").count == 0)
@@ -92,10 +87,10 @@ final class FilesystemBackendTests {
         #expect(filesIn("new").count == 1)
         #expect(filesIn("cur").count == 0)
         // The reclaimed job is re-drivable.
-        let again = try await fs.drainAvailable()
+        let again = try await fs.drainAvailable(limit: 100_000)
         #expect(again.count == 1)
         #expect(again[0].job.id == job.id)
-        // Nothing left to reclaim once it is back in cur and there are no orphans.
+        // The re-drained job is in cur again; reclaim returns it.
         let none = try await fs.reclaimInFlight()
         #expect(none == 1)  // it is back in cur after the re-drain; reclaim returns it again
     }
@@ -111,7 +106,7 @@ final class FilesystemBackendTests {
         try await kit.send(job)
         #expect(filesIn("new").count == 1)
         #expect(filesIn("cur").count == 0)
-        let claimed = try await kit.drain()
+        let claimed = try await kit.drain(limit: 100_000)
         #expect(claimed.count == 1)
         #expect(filesIn("new").count == 0)
         #expect(filesIn("cur").count == 1)
@@ -132,7 +127,7 @@ final class FilesystemBackendTests {
             priority: 50, payload: Data(),
             extensions: [:])
         try await kit.send(job)
-        _ = try await kit.drain()
+        _ = try await kit.drain(limit: 100_000)
         try await kit.reply(
             to: job.id, status: .done, artifacts: [])
         let signalPath = root.appendingPathComponent(
@@ -148,7 +143,7 @@ final class FilesystemBackendTests {
             submittedAt: HLC(physicalTime: 4, logicalCount: 0, nodeID: 1),
             priority: 50, payload: Data(), extensions: [:])
         try await kit.send(job)
-        _ = try await kit.drain()
+        _ = try await kit.drain(limit: 100_000)
         do {
             try await kit.reply(
                 to: job.id, status: .running, artifacts: [])
@@ -187,7 +182,7 @@ final class FilesystemBackendTests {
 
     @Test func drainOnEmpty() async throws {
         let kit = try makeKit()
-        let claimed = try await kit.drain()
+        let claimed = try await kit.drain(limit: 100_000)
         #expect(claimed.isEmpty)
     }
 
@@ -206,13 +201,13 @@ final class FilesystemBackendTests {
             priority: 50, payload: Data(), extensions: [:])
         try await kit.send(later)
         try await kit.send(earlier)
-        let claimed = try await kit.drain()
+        let claimed = try await kit.drain(limit: 100_000)
         #expect(claimed.count == 2)
         #expect(claimed[0].job.submittedAt.physicalTime == 100)
         #expect(claimed[1].job.submittedAt.physicalTime == 200)
     }
 
-    // MARK: - pendingCount() (TELEMETRY_QT)
+    // MARK: - pendingCount()
 
     @Test func pendingCountOnEmptyQueue() async throws {
         let kit = try makeKit()
@@ -239,7 +234,7 @@ final class FilesystemBackendTests {
                       priority: 50, payload: Data(), extensions: [:])
         try await kit.send(job)
         #expect(try await kit.backend.pendingCount() == 1)
-        _ = try await kit.drain()
+        _ = try await kit.drain(limit: 100_000)
         #expect(try await kit.backend.pendingCount() == 0)
     }
 
@@ -254,6 +249,7 @@ final class FilesystemBackendTests {
     /// the resulting file in the `new/` maildir slot has exactly mode 0600.
     ///
     /// Note: this test is Unix-only; Windows has no equivalent octal
+    /// permission model. The `#if canImport(Darwin)` guard ensures
     /// it is only compiled and run on Apple platforms.
     #if canImport(Darwin)
     @Test func queueFilesCreatedWithMode0600() async throws {
@@ -274,9 +270,11 @@ final class FilesystemBackendTests {
         guard let name = names.first else { return }
 
         let filePath = (newDir as NSString).appendingPathComponent(name)
+        // stat(2) the file to read POSIX permission bits.
         var st = stat()
         let rc = stat(filePath, &st)
         #expect(rc == 0, "stat(\(filePath)) failed: \(errno)")
+        // Mask off the file-type bits — keep only the 12 permission bits.
         let mode = st.st_mode & 0o7777
         #expect(
             mode == 0o600,
@@ -285,7 +283,7 @@ final class FilesystemBackendTests {
     }
     #endif
 
-    // MARK: - Identifier validation (CAND-023 planned security hardening)
+    // MARK: - Identifier validation
 
     /// Helper: build a minimal Job using the given rawStreamID and rawJobID.
     private func makeJob(streamID: String, jobID: String) -> Job {
@@ -373,7 +371,7 @@ final class FilesystemBackendTests {
             jobID: JobID.generate().rawValue)
         // Must not throw — legitimate identifiers pass through cleanly.
         try await fs.write(job)
-        let claimed = try await fs.drainAvailable()
+        let claimed = try await fs.drainAvailable(limit: 100_000)
         #expect(claimed.count == 1)
     }
 
