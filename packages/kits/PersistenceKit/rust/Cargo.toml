@@ -65,7 +65,7 @@ uuid = { version = "1", features = ["v4"] }
 # SqlInputError variant that EstateEncryption matches on. `bundled` implies it;
 # `sqlcipher` does not, so it is listed explicitly. It also selects libsqlite3-sys's
 # prebuilt bindings file, so no bindgen or libclang runs at build time.
-rusqlite = { version = "0.31", features = ["sqlcipher", "limits", "modern_sqlite"] }
+rusqlite = { version = "0.43", features = ["sqlcipher", "limits", "modern_sqlite"] }
 # Compiles packages/libs/SQLCipher's amalgamation unedited and links the archive whole;
 # keeps the link search path for libsqlite3-sys's -lsqlcipher.
 sqlcipher = { path = "../../../libs/SQLCipher/rust" }
@@ -118,4 +118,4 @@ persistence-kit = { path = ".", features = ["pg-test-support"] }
 # Made available here so keyless_conformance.rs can open rusqlite::Connection
 # directly to test attach_with_install_key's no-key-file branch.
 # Version and features must match the production entry exactly.
-rusqlite = { version = "0.31", features = ["sqlcipher", "limits", "modern_sqlite"] }
+rusqlite = { version = "0.43", features = ["sqlcipher", "limits", "modern_sqlite"] }
