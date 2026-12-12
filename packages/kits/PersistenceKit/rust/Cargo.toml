@@ -48,7 +48,7 @@ test-support = ["pg-test-support", "estate-encryption/test-init-seam"]
 test-features = ["test-support"]
 
 [dependencies]
-substrate-types = { package = "substrate-types", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.9" }
+substrate-types = { package = "substrate-types", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.0" }
 uuid = { version = "1", features = ["v4"] }
 # SQLite backend: SQLCipher 4.21.0 on SQLite 3.54.1, the same engine the Swift
 # port links. rusqlite's `sqlcipher` feature links the vendored amalgamation that
