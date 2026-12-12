@@ -70,7 +70,7 @@ chrono = "0.4"
 # compile its own older engine (SQLCipher 4.5.3 on SQLite 3.39.4) and link that for
 # all of them, so no such feature may be named here. "limits" is not called from this
 # crate; it is listed only so the feature set is identical to persistence-kit's.
-rusqlite = { version = "0.31", features = ["sqlcipher", "limits", "modern_sqlite"] }
+rusqlite = { version = "0.43", features = ["sqlcipher", "limits", "modern_sqlite"] }
 # sqlcipher: the vendored engine's path crate, named here by the convention that every
 # The integration test binary also names it with `extern crate sqlcipher;` so the engine is linked
 # into it regardless of what persistence-kit's dependency edge does.
