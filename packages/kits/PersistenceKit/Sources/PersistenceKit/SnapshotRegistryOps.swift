@@ -41,6 +41,9 @@ public enum SnapshotRegistryOps {
             values: [
                 "snapshot_id": .text(id.rawValue),
                 "hlc": .hlc(hlc),
+                "physical_time": .int(hlc.physicalTime),
+                "logical_count": .int(Int64(hlc.logicalCount)),
+                "node_id": .int(Int64(hlc.nodeID)),
                 "label": label.map { .text($0) } ?? .null,
                 "created_at": .timestamp(createdAt),
             ]
@@ -58,19 +61,24 @@ public enum SnapshotRegistryOps {
         return SnapshotRecord(snapshotId: id, hlc: hlc, label: label, createdAt: createdAt)
     }
 
-    /// List all snapshots, ordered by HLC ascending.
+    /// List all snapshots, ordered ascending by full HLC (physical,
+    /// logical, node), then by snapshot_id.
+    ///
+    /// Every row is returned; none is dropped.
+    ///
+    /// - Throws: `StorageError.corruptStoredValue` naming
+    ///   `snapshot_registry` and the column, when any row does not decode:
+    ///   an HLC column, `snapshot_id` or `created_at`
+    ///   (`decodeSnapshotRecord`).
     public static func listSnapshots(rowStore: any RowStore) async throws -> [SnapshotRecord] {
         let rows = try await rowStore.query(
             table: SnapshotTables.registry,
             where: nil,
-            orderBy: [OrderClause(
-                column: Column(table: SnapshotTables.registry, name: "hlc"),
-                direction: .ascending
-            )],
+            orderBy: registryOrder,
             limit: nil,
             offset: nil
         )
-        return rows.compactMap { decodeSnapshotRecord($0) }
+        return try rows.map { try decodeSnapshotRecord($0) }
     }
 
     /// Delete a snapshot and its attestations. Returns true if the

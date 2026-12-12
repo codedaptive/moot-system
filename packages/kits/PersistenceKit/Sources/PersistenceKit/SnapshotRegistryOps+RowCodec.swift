@@ -23,11 +23,19 @@ extension SnapshotRegistryOps {
         )
     }
 
-    static func decodeSnapshotRecord(_ row: StorageRow) -> SnapshotRecord? {
-        guard case .text(let id) = row["snapshot_id"],
-              case .hlc(let hlc) = row["hlc"],
-              case .timestamp(let createdAt) = row["created_at"]
-        else { return nil }
+    /// Decodes one registry row, in the order HLC (`decodeRegistryHlc`),
+    /// `snapshot_id` (must be `.text`), `created_at` (must be `.timestamp`).
+    /// The first column that does not decode throws
+    /// `StorageError.corruptStoredValue` naming it (`corruptRegistryValue`).
+    /// `label` is lenient: any value other than `.text` reads nil.
+    static func decodeSnapshotRecord(_ row: StorageRow) throws -> SnapshotRecord {
+        let hlc = try decodeRegistryHlc(row)
+        guard case .text(let id) = row["snapshot_id"] else {
+            throw corruptRegistryValue("snapshot_id", row["snapshot_id"])
+        }
+        guard case .timestamp(let createdAt) = row["created_at"] else {
+            throw corruptRegistryValue("created_at", row["created_at"])
+        }
 
         let label: String?
         if case .text(let l) = row["label"] {

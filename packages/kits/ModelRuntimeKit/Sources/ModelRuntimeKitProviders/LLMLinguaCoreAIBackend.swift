@@ -126,8 +126,11 @@ private actor LLMLinguaCoreAIBackend: ModelRuntimeBackend {
             for index in 0..<values.count { copied.append(values[index]) }
             scores = try llmlinguaKeepScores(logits: copied, count: window.active.count)
         case .split(let embed, let encode):
+            // The engine refuses Int32 inputs, so the ids go in as Float16 hi/lo digit planes.
+            let planes = try TokenIDSplit.hiLo.float16Planes(window.paddedIDs.map(Int.init))
             var embedded = try await embed.run(inputs: [
-                "input_ids": NDArray(scalars: window.paddedIDs, shape: shape)])
+                "input_hi": NDArray(scalars: planes[0], shape: shape),
+                "input_lo": NDArray(scalars: planes[1], shape: shape)])
             guard let embeddings = embedded.remove("embeddings")?.ndArray else {
                 throw RuntimeFailure.inferenceFailed
             }

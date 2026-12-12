@@ -24,16 +24,7 @@ pub(super) const PLAINTEXT_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 /// and are kept small; a larger one is refused rather than committed silently.
 pub(super) const MAX_FIXTURE_BYTES: u64 = 65_536;
 
-/// The byte G7 flips. It lies in page 2 (pages are 4096 bytes, the SQLite default, so page 2
-/// starts at byte 4096), past the page 1 header.
 pub(super) const TAMPER_OFFSET: usize = 6_144;
-
-/// The detail `assert_integrity` reports for the one-byte tamper at `TAMPER_OFFSET`, which is
-/// the query-error path, not a findings list. The flipped byte fails SQLCipher's per-page HMAC
-/// check on page 2. SQLCipher 4.16.0 returns SQLITE_ERROR for that, and
-/// `SQL logic error` is SQLite's text for SQLITE_ERROR. Both ports pin it over all four
-/// fixtures (swift and rust producers, estate and export).
-pub(super) const G7_DETAIL: &str = "SQL logic error";
 
 /// The wrong key G6 uses: 32 bytes of `0xff`. It differs from the fixture key in every byte.
 pub(super) const WRONG_KEY: [u8; 32] = [0xff; 32];

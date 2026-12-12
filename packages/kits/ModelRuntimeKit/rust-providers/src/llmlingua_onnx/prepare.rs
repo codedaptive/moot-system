@@ -1,8 +1,11 @@
 use super::*;
 
-pub(super) fn prepare(input: ScoreInput, special:(u32,u32,u32)) -> Result<(Vec<i64>,Vec<i64>,usize),RuntimeFailure> {
+/// The padded 512-position ids and mask of `input` and its length. Refused
+/// (`InferenceFailed`) unless the window is 3..=512 ids framed by `special`
+/// (BOS, EOS, PAD) under a one-prefix mask, and every id is below `vocabulary`.
+pub(super) fn prepare(input: ScoreInput, special:(u32,u32,u32), vocabulary:u32) -> Result<(Vec<i64>,Vec<i64>,usize),RuntimeFailure> {
     let n=input.ids.len();
-    if !(3..=512).contains(&n) {return Err(RuntimeFailure::InferenceFailed);}
+    if !(3..=512).contains(&n) || input.ids.iter().any(|&x|x>=vocabulary) {return Err(RuntimeFailure::InferenceFailed);}
     let mask=input.attention_mask.unwrap_or_else(||vec![1;n]);
     if mask.len()!=n || mask.iter().any(|&x|x>1) {return Err(RuntimeFailure::InferenceFailed);}
     let valid=mask.iter().take_while(|&&x|x==1).count();

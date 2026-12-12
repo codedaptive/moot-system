@@ -54,14 +54,13 @@ public struct LLMLinguaXLMTokenizer: Sendable {
               let mapData = Data(base64Encoded: asset.normalizer.precompiled_charsmap) else {
             throw TokenizerError.invalidAsset("Expected the XLM-R 250002 Unigram/precompiled asset")
         }
-        // Reject another tokenizer pipeline rather than silently applying ours.
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let pre = json["pre_tokenizer"] as? [String: Any], pre["type"] as? String == "Sequence",
               let steps = pre["pretokenizers"] as? [[String: Any]], steps.count == 2,
               steps[0]["type"] as? String == "WhitespaceSplit",
               steps[1]["type"] as? String == "Metaspace", steps[1]["replacement"] as? String == "▁",
-              steps[1]["add_prefix_space"] as? Bool == true,
               steps[1]["prepend_scheme"] as? String == "always",
+              steps[1]["add_prefix_space"] == nil || steps[1]["add_prefix_space"] as? Bool == true,
               json["truncation"] is NSNull, json["padding"] is NSNull else {
             throw TokenizerError.invalidAsset("Unsupported pre-tokenization, truncation or padding")
         }

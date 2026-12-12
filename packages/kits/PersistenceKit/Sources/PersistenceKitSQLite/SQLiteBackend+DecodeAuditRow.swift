@@ -27,7 +27,7 @@ extension SQLiteBackend {
         // column at index 1: HLC.packed truncates physicalTime to 40 bits, which
         // silently drops bit 40 for any post-2004 ms and makes a cold-rebuild
         // lastHLC disagree with the snapshot path (skipping newer tail events on
-        // incremental hydration). The packed column remains the ordering key.
+        // incremental hydration). The packed column is the PK dedup component only.
         let hlc = HLC(
             physicalTime: stmt.columnInt64(17),
             logicalCount: Int32(truncatingIfNeeded: stmt.columnInt64(18)),

@@ -36,7 +36,7 @@ let package = Package(
         .trait(name: "HarnessKeyfile", description: "Defines MOOTX01_HARNESS_KEYFILE for Swift harness key-file custody (R-211, SPEC K-8/H-1); off by default, twin of Rust harness-keyfile, and enabled by no shipping target.")
     ],
     dependencies: [
-        .package(url: "https://github.com/codedaptive/moot-core.git", exact: "1.1.8"),
+        .package(url: "https://github.com/codedaptive/moot-core.git", exact: "1.1.9"),
         .package(url: "https://github.com/vapor/postgres-nio.git", from: "1.21.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
         .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.25.0")
@@ -295,7 +295,7 @@ let package = Package(
             exclude: ["LICENSE.md"],
             resources: [.copy("PrivacyInfo.xcprivacy")],
             publicHeadersPath: "include",
-            cSettings: [.define("SQLITE_HAS_CODEC"), .define("SQLCIPHER_CRYPTO_CC"), .define("SQLITE_TEMP_STORE=2"), .define("SQLITE_MAX_LENGTH=2147483645"), .define("SQLITE_EXTRA_INIT=sqlcipher_extra_init"), .define("SQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown"), .define("NDEBUG"), .disableWarning("shorten-64-to-32"), .disableWarning("ambiguous-macro")],
+            cSettings: [.define("SQLITE_HAS_CODEC"), .define("SQLCIPHER_CRYPTO_CC"), .define("SQLITE_TEMP_STORE=2"), .define("SQLITE_MAX_LENGTH=2147483645"), .define("SQLITE_EXTRA_INIT=sqlcipher_extra_init"), .define("SQLITE_EXTRA_INIT_MUTEXED=sqlcipher_extra_init"), .define("SQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown"), .define("NDEBUG"), .disableWarning("shorten-64-to-32"), .disableWarning("ambiguous-macro")],
             linkerSettings: [.linkedFramework("Security")]
         ),
         .testTarget(

@@ -5,10 +5,14 @@ use crate::error::StorageResult;
 use crate::row_store::RowStore;
 use crate::types::TypedValue;
 use std::collections::BTreeMap;
+use substrate_types::epoch_millis::epoch_millis_from_secs;
 use substrate_types::hlc::HLC;
 
 /// Create a new snapshot: mint a SnapshotId, record the current HLC,
 /// and write attestation rows for each supplied root.
+///
+/// `created_at` is epoch seconds. The registry row stores it as epoch
+/// milliseconds; the returned record carries the caller's seconds.
 pub fn create_snapshot(
     row_store: &dyn RowStore,
     hlc: HLC,
@@ -21,11 +25,20 @@ pub fn create_snapshot(
     let mut values: BTreeMap<String, TypedValue> = BTreeMap::new();
     values.insert("snapshot_id".to_string(), TypedValue::Text(id.raw_value.clone()));
     values.insert("hlc".to_string(), TypedValue::Hlc(hlc));
+    values.insert("physical_time".to_string(), TypedValue::Int(hlc.physical_time));
+    values.insert("logical_count".to_string(), TypedValue::Int(i64::from(hlc.logical_count)));
+    values.insert("node_id".to_string(), TypedValue::Int(i64::from(hlc.node_id)));
     values.insert(
         "label".to_string(),
         label.map(|l| TypedValue::Text(l.to_string())).unwrap_or(TypedValue::Null),
     );
-    values.insert("created_at".to_string(), TypedValue::Timestamp(created_at));
+    // A TypedValue::Timestamp is epoch milliseconds (PersistenceKit SPEC), so
+    // the backends render the real instant: SQLite text for 1_700_000_000 s
+    // is 2023-11-14T22:13:20.000Z, the same text Swift writes.
+    values.insert(
+        "created_at".to_string(),
+        TypedValue::Timestamp(epoch_millis_from_secs(created_at as f64)),
+    );
 
     row_store.insert(SNAPSHOT_REGISTRY_TABLE, values)?;
 

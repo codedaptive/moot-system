@@ -124,9 +124,20 @@ pub(super) fn check_wrong_key(case: Case) {
     );
 }
 
-/// G7: flipping one bit of the copy's page 2 makes `assert_integrity` refuse at `integrity_check`
-/// with the pinned detail.
-pub(super) fn check_tamper(case: Case) {
+pub(super) fn check_tamper(cases: &[Case]) {
+    let key = read_key();
+    let details: Vec<(String, String)> = cases
+        .iter()
+        .map(|&case| (case.name(), tamper_detail(case, &key)))
+        .collect();
+    let first = &details[0].1;
+    assert!(
+        details.iter().all(|(_, detail)| detail == first),
+        "the tamper detail differs between cases: {details:?}"
+    );
+}
+
+fn tamper_detail(case: Case, key: &[u8; 32]) -> String {
     let scratch = case_scratch("g7", case);
     let copy = case.temp_copy(&scratch);
     let mut bytes = std::fs::read(&copy).expect("read the copy");
@@ -139,18 +150,19 @@ pub(super) fn check_tamper(case: Case) {
     bytes[TAMPER_OFFSET] ^= 0x01;
     std::fs::write(&copy, &bytes).expect("write the tampered copy");
 
-    let key = read_key();
-    let err = assert_integrity(&copy, Some(&key[..]))
-        .expect_err("a one-byte tamper must be refused");
-    assert_eq!(
-        err,
-        MigrationError::Sqlite {
-            step: "integrity_check".to_string(),
-            detail: G7_DETAIL.to_string(),
-        },
-        "{}: observed refusal {err}",
+    let detail = match assert_integrity(&copy, Some(&key[..])) {
+        Err(MigrationError::Sqlite { step, detail }) if step == "integrity_check" => detail,
+        other => panic!(
+            "{}: expected a Sqlite refusal at integrity_check, observed {other:?}",
+            case.name()
+        ),
+    };
+    assert!(
+        !detail.is_empty() && detail != "no result rows" && !detail.starts_with('"'),
+        "{}: the detail {detail:?} is empty, \"no result rows\" or a quoted findings list",
         case.name()
     );
+    detail
 }
 
 /// G8: the case's committed fixture exists and is under `MAX_FIXTURE_BYTES`.

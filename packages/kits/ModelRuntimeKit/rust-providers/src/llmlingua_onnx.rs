@@ -4,12 +4,14 @@
 //! - `dynamic-int8-w8a8`: int64 ids and mask, `logits` [1, 512, 2]; W8/A8
 //!   matrix multiplication, deliberately not advertised as Apple's W8/A16
 //!   recipe. Installed packages keep this form.
-//! - `fp16`: the Neural Engine export (`export-onnx.py --kind
-//!   token-classifier`): int32 `input_ids` [1, 512], float16
-//!   `attention_mask`, one `keep_logit` [1, 512] fp16 output, the keep logit
-//!   minus the drop logit; keep probability = 1 / (1 + exp(-keep_logit)) in
-//!   f64. On macOS it loads on
-//!   the compute ladder:
+//! - `fp16`: the Neural Engine export (the model lab's onnx-form export
+//!   `token-classifier-hilo`): float16 `input_high`, `input_mid` and
+//!   `input_low` [1, 512], the base-64 digits of each id
+//!   (`model_runtime_kit::TokenIdSplit::Base64`, since the engine refuses
+//!   int32 inputs), a float16 `attention_mask` [1, 512], and one
+//!   `keep_logit` [1, 512] fp16 output, the keep logit minus the drop logit;
+//!   keep probability = 1 / (1 + exp(-keep_logit)) in f64. On macOS it loads
+//!   on the compute ladder:
 //!   Core ML with the Neural Engine, then Core ML with the GPU, then the CPU
 //!   provider, each rung a fresh session, the placement recorded
 //!   (`LLMLinguaPlacement`) and logged once. A refused engine plan (Core ML
@@ -20,7 +22,7 @@
 //! factory's library path (or `ORT_DYLIB_PATH`) is handed to it.
 use model_runtime_kit::{now_millis, ClassificationRequest, ModelPackageDescriptor,
     ModelRuntimeBackend, ModelRuntimeBackendFactory, RuntimeClassification, RuntimeFailure,
-    RuntimeGeneration, RuntimeMemorySample, StructuredGenerationRequest};
+    RuntimeGeneration, RuntimeMemorySample, StructuredGenerationRequest, TokenIdSplit};
 use ort::{session::Session, tensor::TensorElementType, value::{Tensor, ValueType}};
 use serde::Deserialize;
 use std::{path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Instant};
@@ -28,6 +30,9 @@ use std::{path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}}, ti
 const PRECISION_INT8: &str = "dynamic-int8-w8a8";
 const PRECISION_FP16: &str = "fp16";
 const WINDOW: usize = 512;
+/// The fp16 form's inputs: the `TokenIdSplit::Base64` digit planes, most
+/// significant first, then the mask.
+const FP16_INPUTS: [&str; 4] = ["input_high", "input_mid", "input_low", "attention_mask"];
 
 mod coreml_cache;
 mod display_for_llmlingua_placement;
@@ -56,6 +61,8 @@ mod walk_rungs;
 mod walk_under_rule;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod col_small_live_tests;
 
 pub use engine_check::EngineCheck;
 pub use llmlingua_host_registration::llmlingua_host_registration;

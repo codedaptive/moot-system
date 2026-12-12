@@ -20,7 +20,7 @@
 // ## Usage
 //
 //     let storage = InMemoryStorage(configuration: config)
-//     _ = try await LocusKit.Estate.create(storage: storage, owner: owner)
+//     _ = try await LocusKit.Estate.create(storage: storage, owner: owner, now: Date())
 //     let cell = FaultCell(table: "drawers")
 //     let faulting = FaultingStorage(wrapping: storage, cell: cell)
 //     let handle = try await kit.open(storage: faulting, owner: owner)

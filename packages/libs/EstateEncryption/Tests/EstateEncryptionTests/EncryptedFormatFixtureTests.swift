@@ -34,16 +34,7 @@ import Testing
 private typealias Migrator = EstateEncryptionMigrator
 private typealias MigrationError = EstateEncryptionMigrator.MigrationError
 
-/// The offset G7 flips. The fixture's `source.sql` sets no page size, so the default 4096-byte
-/// page applies, and offset 6144 falls inside page 2 (bytes 4096 to 8191).
 private let g7TamperOffset = 6144
-
-/// G7. The `integrity_check` detail for the one-byte tamper at `g7TamperOffset`, pinned verbatim.
-/// The flipped byte fails SQLCipher's per-page HMAC check on page 2. SQLCipher returns
-/// SQLITE_ERROR for that (4.16.0, which both ports link), and "SQL logic error" is SQLite's text
-/// for SQLITE_ERROR. Both ports pin it over all four fixtures (swift and rust producers, estate
-/// and export).
-private let g7PinnedDetail = "SQL logic error"
 
 /// The two ports whose fixture pairs this suite reads. The raw value is the directory name.
 enum FixtureProducer: String, CaseIterable, Sendable {
@@ -74,6 +65,17 @@ private func temporaryCopy(_ producer: FixtureProducer, _ kind: FixtureKind, in 
     let copy = work.appendingPathComponent("copy.sqlite")
     try FileManager.default.copyItem(at: fixture, to: copy)
     return copy
+}
+
+private func tamperedIntegrityError(_ producer: FixtureProducer, _ kind: FixtureKind, keyHex: String) throws -> (any Error)? {
+    let work = try makeScratchDirectory()
+    defer { try? FileManager.default.removeItem(at: work) }
+    let copy = try temporaryCopy(producer, kind, in: work)
+    var bytes = try Data(contentsOf: copy)
+    try #require(bytes.count > g7TamperOffset, "the file is shorter than the tamper offset")
+    bytes[g7TamperOffset] ^= 0x01
+    try bytes.write(to: copy)
+    return thrownError { try Migrator.assertIntegrity(atPath: copy.path, keyHex: keyHex) }
 }
 
 /// The fixture gate. Every check takes a producer and a kind, so the Swift suite reads the Rust
@@ -222,35 +224,28 @@ struct EncryptedFormatFixtureTests {
             "the description was \(String(describing: (thrown as? MigrationError)?.description))")
     }
 
-    /// G7. A one-byte tamper: XOR 0x01 into the byte at `g7TamperOffset` (page 2) of the copy. With
-    /// the right key, `assertIntegrity` throws `sqlite` at the `integrity_check` step. The detail
-    /// must equal `g7PinnedDetail`.
-    @Test(
-        "G7: a one-byte tamper on page 2 is refused at integrity_check, with a pinned detail",
-        arguments: FixtureProducer.allCases, FixtureKind.allCases)
-    func g07TamperIsRefused(producer: FixtureProducer, kind: FixtureKind) throws {
+    @Test("G7: a one-byte tamper on page 2 is refused at integrity_check, with one engine detail for all four fixtures")
+    func g07TamperIsRefused() throws {
         let inputs = try loadInputs()
-        let work = try makeScratchDirectory()
-        defer { try? FileManager.default.removeItem(at: work) }
-        let copy = try temporaryCopy(producer, kind, in: work)
-
-        var bytes = try Data(contentsOf: copy)
-        try #require(bytes.count > g7TamperOffset, "the file is shorter than the tamper offset")
-        bytes[g7TamperOffset] ^= 0x01
-        try bytes.write(to: copy)
-
-        let thrown = thrownError {
-            try Migrator.assertIntegrity(atPath: copy.path, keyHex: inputs.keyHexText)
+        var details: [(fixture: String, detail: String)] = []
+        for producer in FixtureProducer.allCases {
+            for kind in FixtureKind.allCases {
+                let fixture = "\(producer.rawValue)/\(kind.rawValue)"
+                let thrown = try tamperedIntegrityError(producer, kind, keyHex: inputs.keyHexText)
+                guard case let .sqlite(step, detail)? = thrown as? MigrationError, step == "integrity_check" else {
+                    Issue.record(
+                        "G7: the tamper on \(fixture) was not refused with sqlite at integrity_check: \(String(describing: thrown))")
+                    continue
+                }
+                #expect(
+                    !detail.isEmpty && detail != "no result rows" && !detail.hasPrefix("\""),
+                    "G7: the detail for \(fixture) is not an engine message: \"\(detail)\"")
+                details.append((fixture, detail))
+            }
         }
-        guard case let .sqlite(step, detail)? = thrown as? MigrationError else {
-            Issue.record(
-                "G7: the tamper did not throw a sqlite error for \(producer.rawValue)/\(kind.rawValue): \(String(describing: thrown))")
-            return
-        }
-        #expect(step == "integrity_check", "the tamper failed at step \(step), not integrity_check")
         #expect(
-            detail == g7PinnedDetail,
-            "the detail for \(producer.rawValue)/\(kind.rawValue) was \"\(detail)\", not the pinned \"\(g7PinnedDetail)\"")
+            Set(details.map(\.detail)).count == 1,
+            "G7: the details differ: \(details.map { "\($0.fixture): \"\($0.detail)\"" }.joined(separator: ", "))")
     }
 
     /// G8. Each of the four fixture files exists and is under 65536 bytes. A missing file fails

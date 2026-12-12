@@ -19,10 +19,10 @@ ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "
 onnx-runtime-lib = { path = "../../../libs/OnnxRuntimeLib/rust" }
 half = "2"
 model-runtime-kit = { path = "../rust" }
-context-distill-lib = { package = "context-distill-lib", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.8" }
-candle-core = "=0.9.2"
-candle-nn = "=0.9.2"
-candle-transformers = "=0.9.2"
+context-distill-lib = { package = "context-distill-lib", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.9" }
+candle-core = "=0.11.1"
+candle-nn = "=0.11.1"
+candle-transformers = "=0.11.1"
 tokenizers = { version = "=0.21.4", default-features = false, features = ["onig"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
@@ -32,5 +32,5 @@ uuid = { version = "1", features = ["v4"] }
 # The Core ML execution provider for the fp16 LLMLingua package exists on
 # macOS only.
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic", "half", "coreml"] }
-candle-core = { version = "=0.9.2", features = ["metal"] }
-candle-transformers = { version = "=0.9.2", features = ["metal"] }
+candle-core = { version = "=0.11.1", features = ["metal"] }
+candle-transformers = { version = "=0.11.1", features = ["metal"] }

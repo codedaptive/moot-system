@@ -10,9 +10,6 @@ use crate::*;
 /// the Swift port, not the version either port links.
 const F3_LINKED: i32 = 3_039_004;
 
-/// The F3 floor: 3.53.1, the floor both ports state. The message vector pins the text for these
-/// two numbers, whatever floor either port states, so the function is exercised with a linked
-/// version below the floor.
 const F3_FLOOR: i32 = 3_053_001;
 
 /// The F3 message, verbatim. Both ports write this text for this input.
@@ -48,32 +45,13 @@ fn f03_below_floor_message_is_pinned_verbatim() {
     assert_eq!(err.to_string(), F3_MESSAGE);
 }
 
-/// F4: the floor constant is the measured literal. A change to it must be made together with
-/// the SPEC floor section, so this test names the value it is pinned to.
 #[test]
-fn f04_floor_constant_is_the_measured_literal() {
-    assert_eq!(SQLITE_VERSION_FLOOR, 3_053_001);
-}
-
-/// F4: the linked SQLite is at or above the floor.
-#[test]
-fn f04_linked_version_is_at_or_above_the_floor() {
-    assert!(
-        rusqlite::version_number() >= SQLITE_VERSION_FLOOR,
-        "the linked SQLite {} is below the floor {}",
-        rusqlite::version_number(),
-        SQLITE_VERSION_FLOOR
-    );
-}
-
-/// F4: the linked SQLite equals the floor exactly. A SQLCipher bump changes the linked version,
-/// so this test fails until the SPEC floor section and `SQLITE_VERSION_FLOOR` are updated.
-#[test]
-fn f04_linked_version_equals_the_floor_exactly() {
+fn f04_floor_is_3_54_1_and_the_linked_version_equals_it() {
+    assert_eq!(SQLITE_VERSION_FLOOR, 3_054_001);
     assert_eq!(
         rusqlite::version_number(),
         SQLITE_VERSION_FLOOR,
-        "the linked SQLite changed: update the SPEC floor section and SQLITE_VERSION_FLOOR together"
+        "the linked SQLite must equal the floor"
     );
 }
 

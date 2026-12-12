@@ -26,7 +26,7 @@ impl ChipLanes {
     pub fn submit<T: 'static>(&self, unit: ModelComputeUnit, work: impl FnOnce() -> T + Send + 'static,
                               deliver: impl FnOnce(T) + Send + 'static) -> bool {
         let lane = self.lane(unit);
-        let admitted = lane.held.fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| (held < SLOTS_PER_CHIP).then_some(held + 1));
+        let admitted = lane.held.try_update(Ordering::AcqRel, Ordering::Acquire, |held| (held < SLOTS_PER_CHIP).then_some(held + 1));
         if admitted.is_err() { return false; }
         let held = Arc::clone(&lane.held);
         let job: Job = Box::new(move || {

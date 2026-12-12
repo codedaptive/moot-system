@@ -1,10 +1,12 @@
 // Support.swift
 //
-// Setup shared by the withIndicesDropped suites of this folder. They
+// Setup shared by the suites of this folder. The withIndicesDropped suites
 // conform to `WithIndicesDroppedFixture` and reach its schemas and raw-SQLite
-// readers as `Self.<name>`.
+// readers as `Self.<name>`; SQLiteSnapshotHLCOrderIntegrationTests reaches its
+// HLC pairs and estate builder through the extension at the end.
 
 import Foundation
+import SubstrateTypes
 import PersistenceKit
 import PersistenceKitTestSupport
 @testable import PersistenceKitSQLite
@@ -117,6 +119,39 @@ extension WithIndicesDroppedFixture {
         defer { sqlite3_close(db) }
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
             throw StorageError.backendError(underlying: String(cString: sqlite3_errmsg(db)))
+        }
+    }
+}
+
+extension SQLiteSnapshotHLCOrderIntegrationTests {
+    /// Two stamps per pair, the first ordered before the second.
+    static let pairs: [(HLC, HLC)] = [
+        (HLC(physicalTime: 1_700_000_000_000, logicalCount: 1, nodeID: 2),
+         HLC(physicalTime: 1_700_000_000_000, logicalCount: 2, nodeID: 1)),
+        // 2^41 ms (about 2039) is the next point where present-day milliseconds wrap the packed form's 40 physical bits, so the packed values order the two stamps backwards.
+        (HLC(physicalTime: 2_199_023_255_551, logicalCount: 0, nodeID: 1),
+         HLC(physicalTime: 2_199_023_255_552, logicalCount: 0, nodeID: 1)),
+    ]
+
+    /// An open SQLite estate in the scratch directory holding the pair's snapshots,
+    /// the second stamp ("B") created first, then the first ("A").
+    func storage(with pair: (HLC, HLC)) async throws -> SQLiteStorage {
+        let url = PersistenceScratchDirectory.url("estate.sqlite")
+        let storage = try SQLiteStorage(configuration: EstateConfiguration(
+            estateID: UUID(), backend: .sqlite(url: url, busyTimeout: 5.0)))
+        do {
+            try await storage.open(schema: SchemaDeclaration(
+                kitID: "SnapshotHLCOrderSQLite", version: 1,
+                tables: [SnapshotSchema.registryTable, SnapshotSchema.attestationsTable]))
+            for (hlc, label) in [(pair.1, "B"), (pair.0, "A")] {
+                _ = try await SnapshotRegistryOps.createSnapshot(
+                    rowStore: storage.rowStore, hlc: hlc, label: label,
+                    createdAt: Date(timeIntervalSince1970: 1_700_000_000), attestations: [])
+            }
+            return storage
+        } catch {
+            await storage.close()
+            throw error
         }
     }
 }

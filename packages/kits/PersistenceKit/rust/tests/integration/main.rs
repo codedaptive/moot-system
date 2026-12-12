@@ -22,6 +22,8 @@ mod index_collation_live_pg_tests;
 mod journal_size_limit_tests;
 mod sqlcipher_engine_version_file_tests;
 mod sqlite_reopen_same_version_tests;
+mod sqlite_snapshot_hlc_order_support;
+mod sqlite_snapshot_hlc_order_tests;
 mod sqlite_audit_qid_open_tests;
 mod sqlite_long_name_audit_tests;
 mod sqlite_audit_reason_migrate_tests;

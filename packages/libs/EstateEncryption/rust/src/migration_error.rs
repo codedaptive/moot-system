@@ -96,9 +96,7 @@ pub enum MigrationError {
     /// The linked SQLite is older than `SQLITE_VERSION_FLOOR`, so the engine is one
     /// the gate did not run against. `linked` is `rusqlite::version_number()` and
     /// `floor` is `SQLITE_VERSION_FLOOR`, both in `SQLITE_VERSION_NUMBER` form; the
-    /// Display text prints each one dotted as well. The linked SQLite is
-    /// 3.53.1 (3053001), and the floor is that same version; `sqlite_floor_tests` pins the
-    /// two equal. Nothing is read or written.
+    /// Display text prints each one dotted as well. Nothing is read or written.
     SqliteVersionBelowFloor { linked: i32, floor: i32 },
     /// The linked SQLite has no cipher: `PRAGMA cipher_version` returned no row, a
     /// NULL, or an empty value. Without a cipher `PRAGMA key` is accepted and

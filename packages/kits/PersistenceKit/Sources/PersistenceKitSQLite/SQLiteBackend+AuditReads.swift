@@ -28,11 +28,11 @@ extension SQLiteBackend {
             // Cursor and ORDER BY key on the full-precision HLC columns, NOT
             // the packed `hlc` column: HLC order is (physicalTime, logical,
             // node) but the packed integer's field order is (node, logical,
-            // physical), so packed-integer comparison mis-orders any
-            // same-millisecond burst (logical > 0) against a later write
-            //. The packed column stays as
-            // the PK dedup component only. Row-value comparison keeps the
-            // cursor exclusive across ties.
+            // physical), so packed-integer comparison can put an event after a
+            // later write from a lower node, or from the same node with a
+            // lower logical count.
+            // The packed column stays as the PK dedup component only.
+            // Row-value comparison keeps the cursor exclusive across ties.
             conditions.append(
                 "(\"physical_time\", \"logical_count\", \"node_id\") > (?, ?, ?)")
             bindings.append(.int(after.physicalTime))

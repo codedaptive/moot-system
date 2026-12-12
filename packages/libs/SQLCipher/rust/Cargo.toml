@@ -3,7 +3,7 @@ name = "sqlcipher"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
-description = "SQLCipher 4.16.0 on SQLite 3.53.1, compiled from the vendored amalgamation in packages/libs/SQLCipher. Linked by rusqlite's sqlcipher feature so the Rust ports run the same engine as the Swift port."
+description = "SQLCipher 4.21.0 on SQLite 3.54.1, compiled from the vendored amalgamation in packages/libs/SQLCipher. Linked by rusqlite's sqlcipher feature so the Rust ports run the same engine as the Swift port."
 publish = false
 
 [lib]

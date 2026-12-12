@@ -14,3 +14,4 @@ mod p15_memory_preference_tests;
 mod runtime_contract_tests;
 mod runtime_failure_display_tests;
 mod runtime_failure_for_host_error_tests;
+mod token_id_split_tests;

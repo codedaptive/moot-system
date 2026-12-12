@@ -3,10 +3,10 @@
 
 This venue contains package source loaded by the public-library publisher.
 
-- Venue release: `v1.1.8`
+- Venue release: `v1.1.9`
 - Canonical source repository: `mootx01-ee`
-- Canonical source commit: `6dac17f03e3e033884300a31343af7db37e3df74`
-- Source snapshot date: `2026-12-09T18:35:35-06:00`
+- Canonical source commit: `8c2f79240631437d40050dd0a45a9443931aba5c`
+- Source snapshot date: `2026-12-12T07:58:13-06:00`
 - Publisher: `scripts/lib_publish/publish-libraries.py`
 - Venue license: Apache-2.0, subject to any exception recorded in
   [`LICENSES_THIRD_PARTY.md`](LICENSES_THIRD_PARTY.md)

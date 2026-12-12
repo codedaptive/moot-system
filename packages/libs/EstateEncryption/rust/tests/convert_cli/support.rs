@@ -16,20 +16,23 @@ const EXPORT_FAILURE_EXIT: i32 = 1;
 pub(super) const SAME_FILE_LINE: &str =
     "estate encryption attach failed: the destination is the source database\n";
 
-/// Locates the real `convert` binary. The test binary is
-/// `<target>/debug/deps/main-<hash>`, so the example sits two directories
-/// up, in `<target>/debug/examples/`. A missing binary is a failure, with the
-/// message from `missing_binary_message`. A skip would leave the refusal contract
-/// unchecked.
 pub(super) fn convert_binary() -> PathBuf {
     let exe = std::env::current_exe().expect("the test binary has a path");
-    let deps = exe.parent().expect("the test binary sits in deps/");
-    let debug = deps.parent().expect("deps/ sits in debug/");
-    let bin = debug
+    let dir = exe.parent().expect("the test binary sits in a folder");
+    let name = format!("convert{}", std::env::consts::EXE_SUFFIX);
+    dir.ancestors()
+        .map(|ancestor| ancestor.join("examples").join(&name))
+        .find(|bin| bin.is_file())
+        .unwrap_or_else(|| panic!("{}", missing_binary_message(&conventional_binary(dir, &name))))
+}
+
+fn conventional_binary(dir: &Path, name: &str) -> PathBuf {
+    dir.ancestors()
+        .find(|ancestor| ancestor.file_name() == Some(OsStr::new("debug")))
+        .or_else(|| dir.parent())
+        .unwrap_or(dir)
         .join("examples")
-        .join(format!("convert{}", std::env::consts::EXE_SUFFIX));
-    assert!(bin.is_file(), "{}", missing_binary_message(&bin));
-    bin
+        .join(name)
 }
 
 /// The failure text for a `convert` binary that is not built. It names the make

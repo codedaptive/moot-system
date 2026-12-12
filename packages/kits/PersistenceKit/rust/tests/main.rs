@@ -82,6 +82,8 @@ mod row_key_public_api_agreement_tests;
 mod schema_kit_rename_tests;
 mod schema_ledger_version_tests;
 mod security_hardening_tests;
+mod snapshot_hlc_order_support;
+mod snapshot_hlc_order_tests;
 mod snapshot_registry_tests;
 mod sql_identifier_vector_tests;
 mod sqlcipher_engine_version_tests;

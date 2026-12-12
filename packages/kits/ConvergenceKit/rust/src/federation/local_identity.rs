@@ -6,9 +6,8 @@ pub struct LocalIdentity {
 }
 
 impl LocalIdentity {
-    /// Generate a fresh keypair.
     pub fn generate() -> Self {
-        let signing_key = SigningKey::generate(&mut OsRng);
+        let signing_key = SigningKey::generate(&mut UnwrapErr(SysRng));
         LocalIdentity { signing_key }
     }
 

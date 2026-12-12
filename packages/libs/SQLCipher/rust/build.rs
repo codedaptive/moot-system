@@ -7,7 +7,7 @@
 //!
 //! rusqlite's `bundled-sqlcipher-vendored-openssl` feature makes libsqlite3-sys
 //! compile the copy of SQLCipher 4.5.3 on SQLite 3.39.4 that it ships. Swift
-//! links SQLCipher 4.16.0 on SQLite 3.53.1 from
+//! links SQLCipher 4.21.0 on SQLite 3.54.1 from
 //! `packages/libs/SQLCipher/Sources/SQLCipher/sqlite3.c`. Both ports must report
 //! the same engine, so the Rust ports compile that same file.
 //!
@@ -90,9 +90,8 @@ fn main() {
         // Temporary tables and indices live in memory, as on the Swift build.
         .define("SQLITE_TEMP_STORE", "2")
         .define("SQLITE_MAX_LENGTH", SQLITE_MAX_LENGTH)
-        // Mandatory for SQLCipher. The amalgamation defines these two hooks, and
-        // they wire the codec's init and shutdown into SQLite's extension points.
         .define("SQLITE_EXTRA_INIT", "sqlcipher_extra_init")
+        .define("SQLITE_EXTRA_INIT_MUTEXED", "sqlcipher_extra_init")
         .define("SQLITE_EXTRA_SHUTDOWN", "sqlcipher_extra_shutdown")
         // Production build with asserts off, as Package.swift does. A debug build
         // that leaves asserts on mismatches the debug-only internals the

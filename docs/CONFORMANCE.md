@@ -2,7 +2,7 @@
 # Conformance
 
 This document records the executable conformance surface shipped in
-`moot-system` `v1.1.8`, generated from canonical source commit `6dac17f03e3e033884300a31343af7db37e3df74`.
+`moot-system` `v1.1.9`, generated from canonical source commit `8c2f79240631437d40050dd0a45a9443931aba5c`.
 It replaces the venue-bootstrap placeholder; package source is loaded.
 
 ## Release gates
@@ -22,14 +22,14 @@ its loaded packages pass; this inventory does not stand in for their output.
 
 | Package | Swift test sources | Rust test sources | Named conformance/vector evidence |
 |---|---:|---:|---:|
-| `SQLCipher` | 1 | 1 | 0 |
-| `PersistenceKit` | 520 | 437 | 45 |
+| `SQLCipher` | 2 | 1 | 0 |
+| `PersistenceKit` | 524 | 442 | 45 |
 | `QueueKit` | 49 | 27 | 31 |
 | `ConvergenceKit` | 482 | 70 | 14 |
 | `EstateEncryption` | 170 | 64 | 10 |
-| `ObserverSink` | 12 | 11 | 4 |
+| `ObserverSink` | 12 | 12 | 4 |
 | `LoopbackHTTP` | 29 | 0 | 0 |
-| `ModelRuntimeKit` | 52 | 22 | 1 |
+| `ModelRuntimeKit` | 55 | 23 | 1 |
 | `OnnxRuntimeLib` | 0 | 4 | 0 |
 
 ## Named agreement evidence

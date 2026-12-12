@@ -1,35 +1,3 @@
-// SQLiteFloorTests.swift
-//
-// The SQLite floor, the cipher check and their wiring into the three entry points, contract
-// vectors F1 to F9. The Rust port uses the same vector ids; its floor literal is 3_053_001, equal
-// to this port's, and the two stay separate constants, one named place per port.
-//
-// Three behaviours are under test here.
-//
-// The floor. `checkSQLiteVersion(linked:floor:)` refuses a linked SQLite below the floor with
-// `sqliteVersionBelowFloor(linked:floor:)`, and passes at the floor. The floor is the version this
-// port links today (SQLite 3.53.1 inside the vendored SQLCipher 4.16.0 amalgamation), not a minimum
-// the port was tested against. F4 pins the live library to the floor exactly, so a SQLCipher bump
-// fails F4 until the SPEC and `sqliteVersionFloor` change together.
-//
-// The cipher. `checkCipherLinked(cipherVersion:)` refuses nil and "" with `cipherNotLinked`. A
-// build with no SQLCipher answers `PRAGMA cipher_version` with no row, and a migrate on it would
-// write a plaintext estate, so the check refuses before anything is read or written.
-//
-// The cipher step. `cipherVersion(stepCode:columnText:errorMessage:)` is the decision the live check
-// makes from the step result of `PRAGMA cipher_version`: a row gives the version, no row gives nil,
-// and any other step code throws `sqlite(step: "cipher check")`. The four tests on it guard those
-// branches. They are not contract vectors, so they carry no F id.
-//
-//
-// The wiring into the entry points, F7 to F9, is in SQLiteFloorTests+Wiring.swift.
-//
-// Default lane, run through make:
-//
-//   make zone-test-one DIR=packages/libs/EstateEncryption SWIFT_TEST_ARGS="--filter SQLiteFloorTests"
-//
-// Every test works in a fresh temporary directory and removes it on exit, pass or fail.
-
 import Foundation
 import SQLCipher
 import EstateEncryption
@@ -102,22 +70,16 @@ struct SQLiteFloorTests {
             "the message was \(String(describing: (thrown as? MigrationError)?.description))")
     }
 
-    /// F4. The live engine. The floor constant is the measured literal, and the linked library is
-    /// exactly that version, not merely at least it. A SQLCipher bump therefore fails this vector
-    /// until the SPEC and the constant are changed together. With no override set, the live check
-    /// passes.
-    @Test("F4: the linked SQLite is exactly the floor, and the live check passes")
-    func f04LiveEngineIsTheFloor() {
+    @Test("F4: the floor is 3.54.1, the linked SQLite is the vendored version and equals the floor, and the live check passes")
+    func f04LiveEngineIsTheVendoredVersionAndEqualsTheFloor() {
         let linked = sqlite3_libversion_number()
+        #expect(Migrator.sqliteVersionFloor == 3_054_001)
         #expect(
-            Migrator.sqliteVersionFloor == 3_053_001,
-            "the floor constant is \(Migrator.sqliteVersionFloor), not the measured 3053001")
-        #expect(
-            linked >= Migrator.sqliteVersionFloor,
-            "the linked SQLite \(linked) is below the floor \(Migrator.sqliteVersionFloor)")
+            linked == SQLITE_VERSION_NUMBER,
+            "the linked SQLite is \(linked), not the vendored header's \(SQLITE_VERSION_NUMBER)")
         #expect(
             linked == Migrator.sqliteVersionFloor,
-            "the linked SQLite is \(linked), not the floor \(Migrator.sqliteVersionFloor): a SQLCipher bump must update the SPEC and the floor together")
+            "the linked SQLite \(linked) is not the floor \(Migrator.sqliteVersionFloor)")
         let thrown = thrownError { try Migrator.checkLinkedEngine() }
         #expect(thrown == nil, "the live check refused this build: \(String(describing: thrown))")
     }

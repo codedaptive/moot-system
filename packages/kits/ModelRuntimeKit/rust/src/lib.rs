@@ -10,6 +10,10 @@ pub use memory_preference::*;
 mod installed_package;
 pub use installed_package::*;
 
+// Token ids split into float16-exact digits for engines that refuse int32 inputs.
+mod token_id_split;
+pub use token_id_split::TokenIdSplit;
+
 // Process-wide loading rules (engine refusal rule, GPU-first models, ONNX
 // Runtime threads) a model-hosting process sets before its first load.
 pub mod process_policy;

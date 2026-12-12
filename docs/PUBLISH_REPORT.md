@@ -2,7 +2,7 @@
 # Publish Report
 
 Venue: `moot-system`
-Source commit: `6dac17f03e3e033884300a31343af7db37e3df74`
+Source commit: `8c2f79240631437d40050dd0a45a9443931aba5c`
 
 ## Loaded Packages
 
@@ -35,6 +35,7 @@ Removed internal audit files:
 - `packages/libs/ObserverSink/AGENTS_CHANGELOG.md`
 - `packages/libs/OnnxRuntimeLib/AGENTS.md`
 - `packages/libs/SQLCipher/AGENTS.md`
+- `packages/libs/SQLCipher/AGENTS_CHANGELOG.md`
 - `packages/kits/ConvergenceKit/CLAUDE.md`
 
 Removed internal/process comment lines:

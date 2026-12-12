@@ -55,8 +55,8 @@ let package = Package(
                 // unbounded blob shares the ceiling: chunked basis rows, matrix
                 // snapshots and migration progress records alike.
                 .define("SQLITE_MAX_LENGTH", to: "2147483645"),
-                // Mandatory for SQLCipher: wires the codec init/shutdown hooks.
                 .define("SQLITE_EXTRA_INIT", to: "sqlcipher_extra_init"),
+                .define("SQLITE_EXTRA_INIT_MUTEXED", to: "sqlcipher_extra_init"),
                 .define("SQLITE_EXTRA_SHUTDOWN", to: "sqlcipher_extra_shutdown"),
                 // Production SQLite build: asserts off. A SwiftPM debug build does
                 // not define NDEBUG, which would leave C asserts active while

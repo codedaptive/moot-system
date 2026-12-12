@@ -31,9 +31,8 @@ impl FederationSyncEngine {
     }
 }
 
-/// Draw a random node id for the HLC generator. The caller masks it to `[1, 15]`.
 fn rand_node_id() -> i32 {
     let mut key = [0u8; 4];
-    rand_core::RngCore::fill_bytes(&mut OsRng, &mut key);
+    rand_core::Rng::fill_bytes(&mut UnwrapErr(SysRng), &mut key);
     i32::from_le_bytes(key).unsigned_abs() as i32
 }

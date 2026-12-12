@@ -1,4 +1,4 @@
-//! SQLCipher 4.16.0 on SQLite 3.53.1, compiled from the vendored amalgamation.
+//! SQLCipher 4.21.0 on SQLite 3.54.1, compiled from the vendored amalgamation.
 //!
 //! This crate exposes no SQLite API. The SQLite functions are reached through
 //! rusqlite's `sqlcipher` feature. This crate builds the archive and links it

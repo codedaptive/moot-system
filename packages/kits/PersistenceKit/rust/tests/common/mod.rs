@@ -16,6 +16,7 @@
 #![allow(dead_code)] // shared suites and feature selections use subsets of these helpers
 
 pub mod in_list;
+pub mod vendored_engine_version;
 
 // Each suite, and the lib unit test that includes this file by path, uses a
 // different subset of these re-exports.
@@ -67,6 +68,11 @@ impl<T> Scratched<T> {
     /// Tie `value` to `dir`.
     pub fn new(value: T, dir: ScratchDir) -> Scratched<T> {
         Scratched { value, _dir: dir }
+    }
+
+    /// The scratch directory, for a test that opens the value's files itself.
+    pub fn scratch(&self) -> &ScratchDir {
+        &self._dir
     }
 }
 

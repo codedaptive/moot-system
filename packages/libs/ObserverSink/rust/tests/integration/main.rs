@@ -21,3 +21,4 @@ mod open_migration_race_tests;
 mod seed_race_tests;
 mod sink_tests;
 mod timestamp_millisecond_tests;
+mod vendored_define;

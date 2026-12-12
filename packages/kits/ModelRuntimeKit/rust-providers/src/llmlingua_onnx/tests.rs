@@ -1,19 +1,27 @@
 use super::*;
 #[test]
 fn family_padding_masks_and_boundaries() {
-    for special in [(101,102,0),(3,3,3)] {
-        let (ids,mask,length)=prepare(ScoreInput{ids:vec![special.0,42,special.1],attention_mask:None},special).unwrap();
+    // Each family's bound (exclusive): base vocabulary plus 100 alias ids (Swift twin: `windowRejectsABIViolations`).
+    for (special,vocabulary) in [((101,102,0),119_647),((3,3,3),250_102)] {
+        let (ids,mask,length)=prepare(ScoreInput{ids:vec![special.0,42,special.1],attention_mask:None},special,vocabulary).unwrap();
         assert_eq!(length,3);assert_eq!(ids[3],special.2 as i64);assert_eq!(&mask[..3],&[1,1,1]);
         assert_eq!(mask.iter().sum::<i64>(),3);
-        assert!(prepare(ScoreInput{ids:vec![special.0,special.1],attention_mask:None},special).is_err());
-        assert!(prepare(ScoreInput{ids:vec![special.0;513],attention_mask:None},special).is_err());
-        assert!(prepare(ScoreInput{ids:vec![7,42,special.1],attention_mask:None},special).is_err());
-        assert!(prepare(ScoreInput{ids:vec![special.0,42,8],attention_mask:None},special).is_err());
-        assert!(prepare(ScoreInput{ids:vec![special.0,42,special.1,9],attention_mask:Some(vec![1,1,1,0])},special).is_err());
-        assert!(prepare(ScoreInput{ids:vec![special.0,42,special.1],attention_mask:Some(vec![1,0,1])},special).is_err());
+        assert!(prepare(ScoreInput{ids:vec![special.0,special.1],attention_mask:None},special,vocabulary).is_err());
+        assert!(prepare(ScoreInput{ids:vec![special.0;513],attention_mask:None},special,vocabulary).is_err());
+        assert!(prepare(ScoreInput{ids:vec![7,42,special.1],attention_mask:None},special,vocabulary).is_err());
+        assert!(prepare(ScoreInput{ids:vec![special.0,42,8],attention_mask:None},special,vocabulary).is_err());
+        assert!(prepare(ScoreInput{ids:vec![special.0,42,special.1,9],attention_mask:Some(vec![1,1,1,0])},special,vocabulary).is_err());
+        assert!(prepare(ScoreInput{ids:vec![special.0,42,special.1],attention_mask:Some(vec![1,0,1])},special,vocabulary).is_err());
         let mut full=vec![42;512];full[0]=special.0;
-        assert!(prepare(ScoreInput{ids:full.clone(),attention_mask:None},special).is_ok());
-        full.pop();assert!(prepare(ScoreInput{ids:full,attention_mask:None},special).is_err());
+        assert!(prepare(ScoreInput{ids:full.clone(),attention_mask:None},special,vocabulary).is_ok());
+        full.pop();assert!(prepare(ScoreInput{ids:full,attention_mask:None},special,vocabulary).is_err());
+    }
+    for (special,last_accepted,first_refused) in [((101,102,0),119_646,119_647),((3,3,3),250_101,250_102)] {
+        let vocabulary=first_refused;
+        assert!(prepare(ScoreInput{ids:vec![special.0,last_accepted,special.1],attention_mask:None},special,vocabulary).is_ok(),
+            "{last_accepted} accepted");
+        assert_eq!(prepare(ScoreInput{ids:vec![special.0,first_refused,special.1],attention_mask:None},special,vocabulary).err(),
+            Some(RuntimeFailure::InferenceFailed),"{first_refused} refused");
     }
 }
 #[test]

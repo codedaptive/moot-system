@@ -5,7 +5,7 @@ name = "convergence-kit"
 autotests = false
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.85"
 description = "Sync abstraction layer for the GeniusLocus substrate kits. SyncManifest, SyncRecord wire format, SyncEngine trait. None backend (passthrough) and Federation backend (Ed25519 via ed25519-dalek); CloudKit is Apple-only and omitted from the Rust port."
 license = "MIT OR Apache-2.0"
 publish = false
@@ -26,13 +26,14 @@ path = "tests/integration/main.rs"
 test = false
 
 [dependencies]
-substrate-types = { package = "substrate-types", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.8" }
+substrate-types = { package = "substrate-types", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.9" }
 persistence-kit = { path = "../../PersistenceKit/rust" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-ed25519-dalek = { version = "2", features = ["rand_core"] }
-rand_core = { version = "0.6", features = ["std"] }
+ed25519-dalek = { version = "3", features = ["rand_core"] }
+rand_core = "0.10"
+getrandom = { version = "0.4", features = ["sys_rng"] }
 
 # test-support: compiles `convergence_kit::test_support` (the Federation
 # observer-drain wait) for this crate's integration tests and other crates'

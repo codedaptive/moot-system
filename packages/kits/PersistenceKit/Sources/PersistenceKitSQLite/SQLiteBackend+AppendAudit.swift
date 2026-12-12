@@ -62,12 +62,12 @@ extension SQLiteBackend {
         } else {
             try stmt.bind(.null, at: 17)
         }
-        // Full-precision HLC columns. The packed `hlc` column (bound at 2) stays
-        // the ordering key and PK component, but it truncates physicalTime to 40
+        // Full-precision HLC columns. The packed `hlc` column (bound at 2) is
+        // the PK dedup component only, and it truncates physicalTime to 40
         // bits (HLC.packed masks & 0xFF_FFFF_FFFF) — lossy for any post-2004 ms.
-        // These three columns store the HLC losslessly.
-        // so decodeAuditRow reconstructs the exact HLC instead of the truncated
-        // packed form (the packed form is lossy and drops bit 40 on incremental hydration).
+        // These three columns store the HLC losslessly, so decodeAuditRow
+        // reconstructs the exact HLC instead of the truncated packed form (the
+        // packed form drops bit 40 on incremental hydration).
         try stmt.bind(.int(event.hlc.physicalTime), at: 18)
         try stmt.bind(.int(Int64(event.hlc.logicalCount)), at: 19)
         try stmt.bind(.int(Int64(event.hlc.nodeID)), at: 20)

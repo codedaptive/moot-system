@@ -45,7 +45,7 @@ required-features = ["test-seams"]
 [dependencies]
 # IntellectusLib: StatsSink trait and StatSample datum.
 # Zero-dep floor crate; layering is correct (observer-sink is downstream).
-intellectus-lib = { package = "intellectus-lib", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.8" }
+intellectus-lib = { package = "intellectus-lib", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.9" }
 
 # PersistenceKit: Storage trait, SchemaDeclaration, RowStore.
 # The SQLite backend (SqliteStorage) is used for the stats store.

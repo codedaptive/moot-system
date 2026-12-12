@@ -30,7 +30,7 @@ impl FederationSyncEngine {
         use crate::pairing::{PairingProposal, proposal_signing_bytes};
 
         let mut nonce = [0u8; 16];
-        rand_core::RngCore::fill_bytes(&mut OsRng, &mut nonce);
+        rand_core::Rng::fill_bytes(&mut UnwrapErr(SysRng), &mut nonce);
 
         let proposer_pk = self.identity.public_key_bytes();
         let proposal = PairingProposal {

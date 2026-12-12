@@ -29,9 +29,12 @@ pub use registry_table_declaration::registry_table_declaration;
 
 // MARK: - CRUD operations
 
+mod corrupt_registry_value;
 mod create_snapshot;
+pub(crate) mod decode_registry_hlc;
 mod delete_snapshot;
 mod list_snapshots;
+pub(crate) mod registry_order;
 mod snapshot_attestations;
 pub use create_snapshot::create_snapshot;
 pub use delete_snapshot::delete_snapshot;

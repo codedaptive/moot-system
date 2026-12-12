@@ -1,9 +1,3 @@
-// SQLCipherLinkTests.swift
-//
-// The product links the codec build of the engine, not plain SQLite: a keyed
-// in-memory database reports a SQLCipher version, and a file written with a
-// key does not start with the plaintext SQLite header.
-
 import Foundation
 import SQLCipher
 import Testing
@@ -29,23 +23,23 @@ struct SQLCipherLinkTests {
         #expect(version?.isEmpty == false, "PRAGMA cipher_version answers only on a SQLCipher build")
     }
 
-    /// The engine version pins for the vendored amalgamation: the
-    /// codec is SQLCipher 4.16.0 community and the SQLite core is 3.53.1, as
-    /// compiled from packages/libs/SQLCipher/Sources/SQLCipher/sqlite3.c. The
-    /// Rust port asserts the same two strings in its engine-version tests, so a
-    /// bump of the vendored copy must move both ports' pins together.
-    @Test func theVendoredEngineIsSQLCipher4_16_0OnSQLite3_53_1() throws {
+    @Test func theLinkedEngineIsTheVendoredRelease() throws {
+        let vendored = try VendoredEngineVersion.load()
         var db: OpaquePointer?
         #expect(sqlite3_open(":memory:", &db) == SQLITE_OK)
         let handle = try #require(db)
         defer { sqlite3_close(handle) }
         #expect(
-            scalar(handle, "PRAGMA cipher_version") == "4.16.0 community",
-            "PRAGMA cipher_version must be \"4.16.0 community\" (the vendored copy at packages/libs/SQLCipher/Sources/SQLCipher/sqlite3.c)"
+            scalar(handle, "PRAGMA cipher_version") == vendored.cipherVersion,
+            "PRAGMA cipher_version must equal CIPHER_VERSION_NUMBER and CIPHER_VERSION_BUILD of the vendored sqlite3.c"
         )
         #expect(
-            scalar(handle, "select sqlite_version()") == "3.53.1",
-            "sqlite_version() must be \"3.53.1\" (SQLITE_VERSION of the vendored copy at packages/libs/SQLCipher/Sources/SQLCipher/sqlite3.c)"
+            scalar(handle, "select sqlite_version()") == vendored.sqliteVersion,
+            "sqlite_version() must equal SQLITE_VERSION of the vendored sqlite3.h"
+        )
+        #expect(
+            sqlite3_libversion_number() == vendored.sqliteVersionNumber,
+            "sqlite3_libversion_number() must equal SQLITE_VERSION_NUMBER of the vendored sqlite3.h"
         )
     }
 

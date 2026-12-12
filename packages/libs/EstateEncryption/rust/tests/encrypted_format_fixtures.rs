@@ -83,7 +83,15 @@ mod g6_wrong_key {
 
 mod g7_tamper {
     use super::*;
-    gate_cases!(check_tamper);
+    #[test]
+    fn all_fixtures() {
+        check_tamper(&[
+            Case { producer: "swift", kind: "estate" },
+            Case { producer: "swift", kind: "export" },
+            Case { producer: "rust", kind: "estate" },
+            Case { producer: "rust", kind: "export" },
+        ]);
+    }
 }
 
 mod g8_fixture_present {

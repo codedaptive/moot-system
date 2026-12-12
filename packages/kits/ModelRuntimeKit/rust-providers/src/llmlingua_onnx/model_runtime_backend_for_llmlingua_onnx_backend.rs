@@ -1,4 +1,5 @@
 use super::*;
+use crate::TokenIdSplitF16Planes;
 
 impl ModelRuntimeBackend for LLMLinguaOnnxBackend {
     fn classify(&mut self,_:&ClassificationRequest,_:&AtomicBool)->Result<RuntimeClassification,RuntimeFailure> {
@@ -9,7 +10,7 @@ impl ModelRuntimeBackend for LLMLinguaOnnxBackend {
         if request.deadline_millis<=now_millis() {return Err(RuntimeFailure::DeadlineExceeded);}
         let input:ScoreInput=serde_json::from_slice(&request.rendered_input).map_err(|_|RuntimeFailure::InferenceFailed)?;
         if request.maximum_output_tokens<input.ids.len() {return Err(RuntimeFailure::InferenceFailed);}
-        let (ids,mask,input_length)=prepare(input,self.special)?;
+        let (ids,mask,input_length)=prepare(input,self.special,self.vocabulary)?;
         let session=self.session.as_mut().ok_or(RuntimeFailure::UnavailableBackend)?;
         let scores = match self.form {
             Form::Int8 => {
@@ -26,17 +27,16 @@ impl ModelRuntimeBackend for LLMLinguaOnnxBackend {
                 probabilities(logits)?
             }
             Form::Fp16 => {
-                let mut inputs: Vec<(std::borrow::Cow<'static,str>, ort::session::SessionInputValue<'static>)>=Vec::new();
+                // The digit planes are exact f16 (f16_planes); every mask value is 0 or 1, so each mask f16 is exact too.
+                let planes=TokenIdSplit::Base64.f16_planes(&ids)?;
+                let mut inputs=Vec::new();
                 for name in &self.names {
-                    let name: String = name.clone();
-                    let value: ort::session::SessionInputValue<'static> = if name=="attention_mask" {
-                        let mask: Vec<half::f16> = mask.iter().map(|&m| half::f16::from_f32(m as f32)).collect();
-                        Tensor::from_array(([1usize,WINDOW],mask)).map_err(|_|RuntimeFailure::InferenceFailed)?.into()
-                    } else {
-                        let values: Vec<i32> = if name=="input_ids" { ids.iter().map(|&v| v as i32).collect() } else { vec![0i32;WINDOW] };
-                        Tensor::from_array(([1usize,WINDOW],values)).map_err(|_|RuntimeFailure::InferenceFailed)?.into()
+                    let values: Vec<half::f16> = match FP16_INPUTS[..3].iter().position(|&plane| plane==name) {
+                        Some(plane) => planes[plane].clone(),
+                        None => mask.iter().map(|&m| half::f16::from_f32(m as f32)).collect(),
                     };
-                    inputs.push((std::borrow::Cow::Owned(name), value));
+                    let tensor=Tensor::from_array(([1usize,WINDOW],values)).map_err(|_|RuntimeFailure::InferenceFailed)?;
+                    inputs.push((name.as_str(),tensor));
                 }
                 let outputs=session.run(inputs).map_err(|_|RuntimeFailure::InferenceFailed)?;
                 let (shape,keep)=outputs.get(&self.output).ok_or(RuntimeFailure::InferenceFailed)?

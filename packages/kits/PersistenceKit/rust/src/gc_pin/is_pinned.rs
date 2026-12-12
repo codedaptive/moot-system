@@ -6,12 +6,9 @@ use crate::error::StorageResult;
 use substrate_types::hlc::HLC;
 
 /// Check whether a row at the given HLC is pinned (must not be vacuumed).
-/// A row is pinned if its HLC >= the minimum retainable HLC.
+/// A row is pinned if its HLC >= the minimum retainable HLC, compared in
+/// full HLC order (physical, logical, node).
 /// When no snapshots exist, nothing is pinned (returns false).
 pub fn is_pinned(row_store: &dyn RowStore, row_hlc: HLC) -> StorageResult<bool> {
-    match minimum_retainable_hlc(row_store)? {
-        None => Ok(false),
-        // Pinned if the row's HLC is at or after the oldest snapshot's HLC.
-        Some(min_hlc) => Ok(row_hlc.packed() >= min_hlc.packed()),
-    }
+    Ok(minimum_retainable_hlc(row_store)?.is_some_and(|min_hlc| row_hlc >= min_hlc))
 }
