@@ -13,7 +13,7 @@ path = "src/lib.rs"
 sha2 = "0.10"
 onig = { version = "6", default-features = false }
 base64 = "0.22"
-ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic", "half"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "half"] }
 # onnx-runtime-lib: the one owner of ONNX Runtime initialization in the
 # process (RUST_ONNX_ENCODER_SPEC Part 1); half: the fp16 package's scalars.
 onnx-runtime-lib = { path = "../../../libs/OnnxRuntimeLib/rust" }
