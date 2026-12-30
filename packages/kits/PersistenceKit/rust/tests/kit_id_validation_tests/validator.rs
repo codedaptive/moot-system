@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Core: the validator through the public `validate_table_names` seam.
 
 use super::*;

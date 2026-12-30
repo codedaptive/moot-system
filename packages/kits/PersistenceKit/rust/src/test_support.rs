@@ -76,3 +76,6 @@ pub use faulting_storage::FaultingStorage;
 mod block_handle_only_storage;
 mod outer_handles;
 pub use block_handle_only_storage::BlockHandleOnlyStorage;
+
+pub use crate::sqlite::maintenance_volume_available_bytes::maintenance_volume_available_bytes;
+pub use crate::postgres::statement_recorder::record_postgres_statements;

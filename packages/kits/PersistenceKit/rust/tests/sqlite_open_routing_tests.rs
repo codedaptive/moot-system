@@ -1,3 +1,4 @@
+// codechi:test rit
 //! The PK `sqlite_open_v2` function through the kit's crate root (R-261, R-272).
 //!
 //! EstateEncryption owns the gate that reads the process's recorded

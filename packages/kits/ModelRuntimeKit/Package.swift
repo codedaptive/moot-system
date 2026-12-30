@@ -7,11 +7,17 @@ let package = Package(
     products: [
         .library(name: "ModelRuntimeKit", targets: ["ModelRuntimeKit"]),
         .library(name: "ModelRuntimeKitProviders", targets: ["ModelRuntimeKitProviders"]),
+        .library(name: "ModelRuntimeKitTestSupport", targets: ["ModelRuntimeKitTestSupport"]),
     ],
-    dependencies: [.package(path: "../../libs/ContextDistillLib")],
+    dependencies: [
+        .package(path: "../../libs/ContextDistillLib"),
+        .package(path: "../../libs/SubstrateTypes"),
+    ],
     targets: [
-        .target(name: "ModelRuntimeKit", path: "Sources/ModelRuntimeKit"),
+        .target(name: "ModelRuntimeKit", dependencies: [.product(name: "SubstrateTypes", package: "SubstrateTypes")], path: "Sources/ModelRuntimeKit"),
         .target(name: "ModelRuntimeKitProviders", dependencies: ["ModelRuntimeKit", .product(name: "ContextDistillLib", package: "ContextDistillLib")], path: "Sources/ModelRuntimeKitProviders"),
-        .testTarget(name: "ModelRuntimeKitTests", dependencies: ["ModelRuntimeKit", "ModelRuntimeKitProviders"], path: "Tests/ModelRuntimeKitTests"),
-        .testTarget(name: "ModelRuntimeKitIntegrationTests", dependencies: ["ModelRuntimeKit", "ModelRuntimeKitProviders"], path: "Tests/Integration/ModelRuntimeKitIntegrationTests"),
+        .target(name: "ModelRuntimeKitTestSupport", dependencies: ["ModelRuntimeKit"], path: "Sources/ModelRuntimeKitTestSupport"),
+        .testTarget(name: "ModelRuntimeKitTests", dependencies: ["ModelRuntimeKit", "ModelRuntimeKitProviders", "ModelRuntimeKitTestSupport"], path: "Tests/ModelRuntimeKitTests"),
+        .testTarget(name: "ModelRuntimeKitIntegrationTests", dependencies: ["ModelRuntimeKit", "ModelRuntimeKitProviders", "ModelRuntimeKitTestSupport"], path: "Tests/Integration/ModelRuntimeKitIntegrationTests"),
+        .testTarget(name: "ModelRuntimeKitValidationTests", dependencies: ["ModelRuntimeKit", "ModelRuntimeKitProviders", "ModelRuntimeKitTestSupport"], path: "Tests/Validation/ModelRuntimeKitValidationTests"),
     ])

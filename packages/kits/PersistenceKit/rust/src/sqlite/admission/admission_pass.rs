@@ -78,13 +78,16 @@ pub(super) fn admission_pass(config: &EstateConfiguration, path: &str, busy: f64
         return Err(zero_length_main_beside_wal_refusal(path));
     }
 
-    // The key decision, load-only. The configuration this storage reports is
-    // the one it opened with, as in `SqliteStorage::new`.
     let mut config = config.clone();
     let mut encryption_pending = false;
     if !config.encryption_config.uses_row_crypto() {
         let configured = config.encryption_config.full_database_key().map(<[u8]>::to_vec);
-        match crate::encryption::decide_admission_key(file, configured.as_deref(), decided_for)? {
+        let decision = if config.encryption_config.mode == crate::EncryptionMode::Off {
+            crate::encryption::decide_off_file_key(file, decided_for)?
+        } else {
+            crate::encryption::decide_admission_key(file, configured.as_deref(), decided_for)?
+        };
+        match decision {
             FileKeyDecision::Keyed(key) => {
                 if configured.is_none() {
                     config.encryption_config = EstateEncryptionConfig::full_database_with_key(key);
@@ -128,7 +131,7 @@ pub(super) fn admission_pass(config: &EstateConfiguration, path: &str, busy: f64
         encryption_pending,
         conn,
         OpenPhase::Admitted(found),
-    )))
+    )?))
 }
 
 /// Whether the class found under the lock is the class the key was decided for.

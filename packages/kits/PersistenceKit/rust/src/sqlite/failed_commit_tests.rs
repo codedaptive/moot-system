@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: a failed COMMIT closes the bracket.
 
 use super::*;

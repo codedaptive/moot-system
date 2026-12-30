@@ -1,4 +1,5 @@
 import Foundation
+import ModelRuntimeKitTestSupport
 import Testing
 @testable import ModelRuntimeKit
 
@@ -33,17 +34,6 @@ struct MootAIWireTests {
         #expect(states == ["arctic-embed-s-w60 off"])
     }
 
-    /// A package descriptor whose id is derived from its fields, so the host admits it.
-    private static func descriptor() throws -> ModelPackageDescriptor {
-        func build(_ id: String) -> ModelPackageDescriptor {
-            ModelPackageDescriptor(packageID: id, checkpointRevision: "r", assets: [], tokenizerHash: "",
-                architecture: "a", precision: "p", backendABI: "b", adapterVersion: "v",
-                supportedTaskKinds: ["classification"], languages: [], inputLimit: 1, outputLimit: 0,
-                installedBytes: 0, estimatedPeakBytes: 1)
-        }
-        return build(try build("").derivedPackageID())
-    }
-
     /// Rust twin: `mootai_wire::tests::backend_loader_returns_placement_on_reload`.
     /// The judge-template argument picks what the load records: nil lands on
     /// the GPU, "again" on the CPU. The second load catches a loader that
@@ -57,7 +47,7 @@ struct MootAIWireTests {
                 unit: judge == nil ? .gpu : .cpu, fallbackReason: "neuralEngine: refused" + (judge.map { " \($0)" } ?? "")))
             return WireTestBackend()
         }
-        let descriptor = try Self.descriptor()
+        let descriptor = try HostableDescriptor.make()
         let first = try await loader(descriptor, nil).placement
         let second = try await loader(descriptor, "again").placement
         let third = try await loader(descriptor, "again").placement
@@ -85,7 +75,7 @@ struct MootAIWireTests {
             await recorded.wait()
             return WireTestBackend()
         }
-        let descriptor = try Self.descriptor()
+        let descriptor = try HostableDescriptor.make()
         async let resultA = loadA(descriptor, nil)
         async let resultB = loadB(descriptor, nil)
         let (a, b) = try await (resultA, resultB)
@@ -93,10 +83,30 @@ struct MootAIWireTests {
         #expect(b.placement == HostedPlacement(unit: .cpu, fallbackReason: "neuralEngine: refused b"))
     }
 
+    @Test("a load that skipped a missing unit queues exactly that unit's compile on the given queue")
+    func backendLoaderQueuesTheSkippedUnit() async throws {
+        let queue = ModelCompileAheadQueue()
+        let gate = RefusalGate()
+        let loader = MootAIWire.backendLoader(queue: queue) { descriptor, _ in
+            try await ModelComputeLadder.load(model: descriptor.packageID, preferring: .neuralEngine,
+                                              recordingIn: ModelPlacements(), entry: { $0 == .neuralEngine ? .missing : .none }) { unit in
+                if unit == .neuralEngine { await gate.wait() }
+                return WireTestBackend()
+            }.value
+        }
+        let descriptor = try HostableDescriptor.make()
+        let placement = try await loader(descriptor, nil).placement
+        #expect(placement == HostedPlacement(unit: .gpu, fallbackReason: "neural-engine: compiled entry missing; compiling ahead"))
+        #expect(await queue.queued() == ["\(descriptor.packageID)@neural-engine"])
+        await gate.open()
+        await queue.whenIdle()
+        #expect(await gate.didEnter())
+    }
+
     @Test("an unload takes no slot, even for a package that runs on a unit")
     func anUnloadTakesNoSlot() async throws {
         let host = ModelHost(loaders: ModelHostLoaders(backends: { _, _ in (WireTestBackend(), HostedPlacement(unit: .gpu)) }))
-        let descriptor = try Self.descriptor()
+        let descriptor = try HostableDescriptor.make()
         _ = try await host.loadBackend(descriptor, judgeTemplateSHA256: nil)
         let classify = P.Request(protocolVersion: P.version, requestID: 1, classify: .init(packageID: descriptor.packageID,
             text: "t", labels: [], multiLabel: false, taskRecipe: "r", limit: 1, deadlineUnixMilliseconds: 0))
@@ -111,10 +121,27 @@ struct MootAIWireTests {
             throw ModelEngineRefusal(model: "m", reason: "no ANE resources")
         }))
         let load = P.Request(protocolVersion: P.version, requestID: 3,
-                             classifierLoad: .init(descriptor: try Self.descriptor(), judgeTemplateSHA256: nil))
+                             classifierLoad: .init(descriptor: try HostableDescriptor.make(), judgeTemplateSHA256: nil))
         let answer = await MootAIWire.answer(load, host: host)
         #expect(answer.runtimeFailure == "resourceDenied")
         #expect(answer.errorCode == "waiting")
+    }
+
+    @Test("a dead encoder or scorer marks its failure dead", arguments: [
+        (true, true), (true, false), (false, true), (false, false),
+    ])
+    func deadModelFailure(_ encode: Bool, _ dead: Bool) async {
+        let host = ModelHost(loaders: ModelHostLoaders(
+            spanEncoders: ["m": { _, _ in DeadWireEncoder(dead: dead) }],
+            pairScorers: ["m": { _, _ in DeadWireScorer(dead: dead) }]))
+        let request = encode
+            ? P.Request(protocolVersion: P.version, requestID: 1,
+                        encode: .init(model: "m", textKind: .span, texts: ["a"]))
+            : P.Request(protocolVersion: P.version, requestID: 1,
+                        score: .init(model: "m", query: "q", passages: ["a"]))
+        let answer = await MootAIWire.answer(request, host: host)
+        #expect(answer.error == "engine said no")
+        #expect((answer.errorCode == "dead") == dead)
     }
 
     enum RunOperation: String, Sendable { case classify, generate }
@@ -122,7 +149,7 @@ struct MootAIWireTests {
     @Test("an engine refusal on a run drops the package and leaves it waiting",
           arguments: [RunOperation.classify, .generate])
     func anEngineRefusalOnARunDropsThePackageAndLeavesItWaiting(_ operation: RunOperation) async throws {
-        let descriptor = try Self.descriptor()
+        let descriptor = try HostableDescriptor.make()
         let packageID = descriptor.packageID
         let backend = RefusingRunBackend(packageID: packageID)
         let host = ModelHost(loaders: ModelHostLoaders(backends: { _, _ in
@@ -151,7 +178,7 @@ struct MootAIWireTests {
         let host = ModelHost(loaders: ModelHostLoaders(backends: { _, _ in
             throw ModelEngineRefusal(model: "m", reason: "no ANE resources")
         }))
-        let descriptor = try Self.descriptor()
+        let descriptor = try HostableDescriptor.make()
         let load = P.Request(protocolVersion: P.version, requestID: 1,
             classifierLoad: .init(descriptor: descriptor, judgeTemplateSHA256: nil))
         _ = await MootAIWire.answer(load, host: host)
@@ -163,11 +190,57 @@ struct MootAIWireTests {
         #expect(answer.errorCode == nil)
     }
 
+    @Test("a classifier load refused on identity takes no slot", arguments: [
+        ("fresh refused", false), ("running refused", false), ("fresh valid", true),
+    ])
+    func aClassifierLoadRefusedOnIdentityTakesNoSlot(_ scenario: String, _ takesSlot: Bool) async throws {
+        let decoder = JSONDecoder()
+        let golden = ClassifierWireGolden.descriptor
+        let original = try decoder.decode(ModelPackageDescriptor.self, from: Data(golden.utf8))
+        let validJSON = golden.replacingOccurrences(of: "\"packageID\":\"p\"",
+                                                    with: "\"packageID\":\"\(try original.derivedPackageID())\"")
+        let valid = try decoder.decode(ModelPackageDescriptor.self, from: Data(validJSON.utf8))
+        let invalidJSON = validJSON.replacingOccurrences(of: "/m/member_manifest.json", with: "member_manifest.json")
+        let invalid = try decoder.decode(ModelPackageDescriptor.self, from: Data(invalidJSON.utf8))
+        let host = ModelHost(loaders: ModelHostLoaders(backends: { _, _ in (WireTestBackend(), HostedPlacement(unit: .gpu)) }))
+        if scenario == "running refused" {
+            let load = P.Request(protocolVersion: P.version, requestID: 1,
+                                 classifierLoad: .init(descriptor: valid, judgeTemplateSHA256: nil))
+            try #require(await MootAIWire.answer(load, host: host).acknowledgedPackageID == valid.packageID)
+        }
+        let request = P.Request(protocolVersion: P.version, requestID: 2,
+                                classifierLoad: .init(descriptor: scenario == "fresh valid" ? valid : invalid, judgeTemplateSHA256: nil))
+        #expect((await MootAIWire.unit(for: request, host: host) != nil) == takesSlot)
+        if !takesSlot {
+            let answer = await MootAIWire.answer(request, host: host)
+            #expect(answer.runtimeFailure == "unsupportedPackage")
+            #expect(answer.error == "unsupportedPackage")
+            #expect(answer.errorCode == nil)
+        }
+    }
+
+    @Test("a fresh classifier load refused on identity is recorded off")
+    func aFreshClassifierLoadRefusedOnIdentityIsRecordedOff() async throws {
+        let loads = WireLoadCounter()
+        let host = ModelHost(loaders: ModelHostLoaders(backends: { _, _ in
+            await loads.increment()
+            return (WireTestBackend(), HostedPlacement(unit: .gpu))
+        }))
+        let descriptor = try JSONDecoder().decode(ModelPackageDescriptor.self, from: Data(ClassifierWireGolden.descriptor.utf8))
+        let request = P.Request(protocolVersion: P.version, requestID: 42,
+            classifierLoad: .init(descriptor: descriptor, judgeTemplateSHA256: nil))
+        let answer = await MootAIWire.answer(request, host: host)
+        #expect(answer.runtimeFailure == "unsupportedPackage")
+        #expect(answer.errorCode == nil)
+        #expect(await loads.count == 0)
+        #expect(await host.loadStates().first { $0.model == descriptor.packageID }?.state == .off)
+    }
+
     @Test("a load of a package no loader serves is refused as unsupportedPackage, and the package is off")
     func aPackageNoLoaderServesIsUnsupported() async throws {
         let host = ModelHost(loaders: ModelHostLoaders())
         let load = P.Request(protocolVersion: P.version, requestID: 3,
-                             classifierLoad: .init(descriptor: try Self.descriptor(), judgeTemplateSHA256: nil))
+                             classifierLoad: .init(descriptor: try HostableDescriptor.make(), judgeTemplateSHA256: nil))
         let answer = await MootAIWire.answer(load, host: host)
         #expect(answer.runtimeFailure == "unsupportedPackage")
         #expect(answer.errorCode == "modelOff")

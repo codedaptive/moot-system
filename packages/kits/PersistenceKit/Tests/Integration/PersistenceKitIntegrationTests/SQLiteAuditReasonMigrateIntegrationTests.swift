@@ -1,3 +1,4 @@
+import PersistenceKitSchemaMigrations
 import Foundation
 import PersistenceKit
 import PersistenceKitSQLite
@@ -7,7 +8,7 @@ import Testing
 
 @Suite(.persistenceScratchDirectory)
 struct SQLiteAuditReasonMigrateIntegrationTests: WithIndicesDroppedFixture {
-    @Test func migrateAddsReasonWithoutOpen() async throws {
+    @Test func upgradeStorageLayoutAddsReasonWithoutOpen() async throws {
         let url = try PersistenceScratchDirectory.directory("audit-reason-migrate")
             .appendingPathComponent("estate.sqlite")
         do {
@@ -44,7 +45,7 @@ struct SQLiteAuditReasonMigrateIntegrationTests: WithIndicesDroppedFixture {
             estateID: UUID(), backend: .sqlite(url: url, busyTimeout: 5),
             encryptionConfig: .plaintext, cacheConfig: .disabled))
         do {
-            try await storage.migrate(to: Self.schema)
+            _ = try await upgradeStorageLayout(of: storage, admission: mintSchemaUpgradeAdmission())
         } catch {
             await storage.close()
             throw error

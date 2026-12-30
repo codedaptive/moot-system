@@ -14,7 +14,10 @@ use std::sync::Arc;
 
 mod estate_configuration_sqlite_cache;
 mod sqlite_temp_store;
+mod sqlite_synchronous;
+mod estate_configuration_sqlite_synchronous;
 mod backend_configuration;
+mod backend_configuration_debug;
 mod derive_queue_sibling_id;
 mod estate_configuration;
 mod estate_configuration_constructors;
@@ -26,6 +29,8 @@ mod residency_hint;
 mod resident_index_budget;
 mod schema_kit_rename_outcome;
 mod schema_ledger_version;
+pub(crate) mod schema_ladder_backend;
+pub(crate) mod schema_ladder_base;
 mod storage_transaction;
 mod validate_table_exists_name;
 mod with_transaction;
@@ -39,7 +44,9 @@ pub use residency_hint::ResidencyHint;
 pub use resident_index_budget::ResidentIndexBudget;
 pub use schema_kit_rename_outcome::SchemaKitRenameOutcome;
 pub use schema_ledger_version::SchemaLedgerVersion;
+pub use schema_ladder_base::SchemaLadderBase;
 pub use sqlite_temp_store::SqliteTempStore;
+pub use sqlite_synchronous::SqliteSynchronous;
 pub use storage_transaction::StorageTransaction;
 pub use with_transaction::with_transaction;
 // The backends' `table_exists` reach it as `crate::storage::validate_table_exists_name`.
@@ -267,77 +274,33 @@ pub trait Storage: Send + Sync {
         })
     }
 
-    /// Whether this database holds no tables, independent of declarations or
-    /// ledger presence. A table with no rows still counts, as does a table
-    /// created by another program without a PersistenceKit ledger.
-    ///
-    /// SQLite counts every `type = 'table'` row of `main.sqlite_master`,
-    /// including internal and generated tables, but not attached or temp
-    /// catalogs. PostgreSQL counts ordinary, partitioned and foreign tables
-    /// (`relkind` r/p/f) in every user schema of this database, including
-    /// `moot_archive` and historical `pk_` schemas; system, TOAST and temporary
-    /// namespaces do not count. Views, materialized views, sequences and
-    /// indexes do not count.
-    ///
-    /// InMemory counts its ledger, ordinary and dataset tables, and virtual
-    /// blob/audit tables once a successful blob put (zero bytes included) or
-    /// non-empty audit append materializes them. Their existence outlives the
-    /// last value and participates in the whole-state transaction snapshot.
-    /// Reads, absent blob deletes, empty batches and rejected mutations do not
-    /// materialize a table.
-    ///
-    /// Errors propagate, never read as empty. The fact issues no writes or DDL,
-    /// takes no write turn and changes no registry or cache. PostgreSQL's pool
-    /// still creates `moot` on its first connection for every operation (I-9a).
-    /// The default returns `FeatureGated { feature: "hasNoTables" }`; a storage
-    /// wrapper must forward this to its base rather than inherit that default.
     fn has_no_tables(&self) -> StorageResult<bool> {
         Err(StorageError::FeatureGated {
             feature: "hasNoTables".to_string(),
         })
     }
 
-    /// Validate and register an existing schema's table declarations without
-    /// DDL or any persistent write, so reads decode by the declared column
-    /// types.
-    ///
-    /// For an estate that already holds the tables, such as a legacy layout a
-    /// kit no longer migrates. In order, and a refusal at any step changes
-    /// nothing:
-    /// 1. `validate_table_names`: first all SQL identifiers (`InvalidIdentifier`
-    ///    on refusal), then the kit ID, which must be non-empty bytes
-    ///    0x21..=0x7e (`ConstraintViolation` on refusal).
-    /// 2. The kit's stored ledger version must equal `schema.version`, else
-    ///    `ConstraintViolation { detail: "frozen schema requires migration:
-    ///    <kit>" }`. A kit with no ledger row reads as version 0.
-    /// 3. Every declared table must be physically present, and every declared
-    ///    column present with the backend's native type for its `ColumnType`
-    ///    (a JSON column also accepts the TEXT form on SQLite), else
-    ///    `ConstraintViolation { detail: "frozen schema is incomplete:
-    ///    <table>" }`. Extra physical columns and undeclared tables are
-    ///    accepted; keys, constraints and indices are not checked.
-    /// 4. The declarations are registered under the backend's existing
-    ///    registration rule, exactly as `open` and `migrate` register on that
-    ///    backend. No DDL runs, no `_storagekit_*` table is created, no
-    ///    ledger, meta or audit row is written, and no undo entry is recorded:
-    ///    rolling back an enclosing transaction does not remove the
-    ///    registration.
-    ///
-    /// InMemory keeps its declarations in its table map, so there it is
-    /// validation only and nothing is re-typed.
-    ///
-    /// SQLite and PostgreSQL evict the storage's present-read cache on success
-    /// and on failure, as `open` does on that backend: a row cached before the
-    /// registration was decoded without a declaration, and reads now decode by
-    /// the registered types.
-    ///
-    /// Returns `Err(StorageError::FeatureGated { feature:
-    /// "readOnlySchemaRegistration" })` by default; a `Storage` that wraps
-    /// another must forward this to its base.
+    fn schema_ladder_base(&self) -> Option<SchemaLadderBase<'_>> {
+        None
+    }
+
+    fn database_has_user_tables(&self) -> StorageResult<bool> {
+        Err(StorageError::FeatureGated {
+            feature: "databaseHasUserTables".to_string(),
+        })
+    }
+
     fn open_existing(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         let _ = schema;
         Err(StorageError::FeatureGated {
             feature: "readOnlySchemaRegistration".to_string(),
+        })
+    }
+
+    fn open_existing_for_upgrade(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
+        let _ = schema;
+        Err(StorageError::FeatureGated {
+            feature: "openExistingForUpgrade".to_string(),
         })
     }
 

@@ -16,7 +16,7 @@ extension SQLiteConnection {
 
     private static let statementCacheCapacity = 128
 
-    func prepare(_ sql: String) throws -> SQLiteStatement {
+    package func prepare(_ sql: String) throws -> SQLiteStatement {
         guard let handle else { throw StorageError.backendError(underlying: "connection closed") }
         var stmt: OpaquePointer? = nil
         let rc = sqlite3_prepare_v2(handle, sql, -1, &stmt, nil)

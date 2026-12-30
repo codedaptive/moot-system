@@ -1,3 +1,4 @@
+// codechi:test rit
 //! V6 to V8 and V11: shard create, merge and attach with an absent shard or estate beside its aside.
 
 use crate::common;

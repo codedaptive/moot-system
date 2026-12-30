@@ -1,3 +1,4 @@
+import PersistenceKitSQLiteTestSupport
 // SchemaLedgerVersionTests.swift
 //
 // `Storage.schemaLedgerVersion(for:)` on SQLite, and `currentSchemaVersion(for:)`

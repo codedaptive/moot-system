@@ -1,3 +1,4 @@
+// codechi:test rit
 //! `raw_key_hex_literal`, the check every SQL site applies to the
 //! whole-file key, and the 32-byte refusal of `full_database_key_hex` and
 //! `raw_key_literal`.

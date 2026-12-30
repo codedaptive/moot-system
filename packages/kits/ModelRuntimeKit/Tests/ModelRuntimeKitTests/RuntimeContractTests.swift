@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Synchronization
+import ModelRuntimeKitTestSupport
 import Testing
 @testable import ModelRuntimeKit
 
@@ -519,42 +520,6 @@ private actor HeldInferenceBackend: ModelRuntimeBackend {
     }
     func didEnter() -> Bool { entered }
     func samplerCalls() -> Int { samples }
-}
-
-/// A backend that answers only the sampler, with the bytes it was given. A nil field is a value it
-/// does not measure. Inference through it fails with `inferenceFailed`: no test here reaches inference
-/// through it, so a call that does is a test error.
-private actor SampledBackend: ModelRuntimeBackend {
-    private let residentBytes: Int64?
-    private let workerBytes: Int64?
-    private var samples = 0
-
-    init(residentBytes: Int64?, workerBytes: Int64?) {
-        self.residentBytes = residentBytes; self.workerBytes = workerBytes
-    }
-    func classify(_ request: ClassificationRequest) async throws -> RuntimeClassification {
-        throw RuntimeFailure.inferenceFailed
-    }
-    func generate(_ request: StructuredGenerationRequest) async throws -> RuntimeGeneration {
-        throw RuntimeFailure.inferenceFailed
-    }
-    func cancel(requestID: UUID) async {}
-    func observedMemory(now: Date) async -> RuntimeMemorySample {
-        samples += 1
-        return RuntimeMemorySample(residentBytes: residentBytes, workerBytes: workerBytes, sampledAt: now)
-    }
-    func unload() async {}
-    func samplerCalls() -> Int { samples }
-}
-
-/// Hands each package the backend registered under its package ID, so one test can give two packages
-/// two different backends. A package with no registered backend fails to load as unsupported.
-private struct PerPackageFactory: ModelRuntimeBackendFactory {
-    let backends: [String: any ModelRuntimeBackend]
-    func load(descriptor: ModelPackageDescriptor) async throws -> any ModelRuntimeBackend {
-        guard let backend = backends[descriptor.packageID] else { throw RuntimeFailure.unsupportedPackage }
-        return backend
-    }
 }
 
 /// Typed load failures retain their reason; untyped failures remain unavailable.

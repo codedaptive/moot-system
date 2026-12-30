@@ -1,3 +1,4 @@
+// codechi:test zit
 //! StorageIntrospection on SQLite.
 
 use persistence_kit::StorageIntrospection;

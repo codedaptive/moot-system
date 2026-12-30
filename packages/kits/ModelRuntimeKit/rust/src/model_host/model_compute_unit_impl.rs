@@ -23,4 +23,8 @@ impl ModelComputeUnit {
     pub fn fallback_order(self) -> Vec<ModelComputeUnit> {
         Self::ALL.into_iter().skip_while(|unit| *unit != self).collect()
     }
+
+    pub fn unit_below(self) -> Option<ModelComputeUnit> {
+        Self::ALL.into_iter().skip_while(|unit| *unit != self).nth(1)
+    }
 }

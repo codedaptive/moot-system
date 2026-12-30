@@ -7,7 +7,8 @@ use persistence_kit::{
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-use super::support::Factory;
+use persistence_kit::{Storage, StorageResult};
+use super::schema_open::drop_target;
 
 /// One declared hop carrying all nine `SchemaOperation` cases, run on a
 /// populated store (PERSISTENCEKIT_SPEC I-7). Version 1 holds `ops_items`
@@ -21,7 +22,9 @@ use super::support::Factory;
 /// column with its default. InMemory applies rename, index, custom and rebuild
 /// as no-ops (it keeps declarations, not DDL), so their effects are asserted on
 /// durable backends only.
-pub(super) fn nine_operation_ladder_fixtures(backend: &str, factory: &Factory) {
+pub(crate) fn nine_operation_ladder_fixtures<S: Storage + ?Sized>(
+    backend: &str, storage: &S, migrate: fn(&S, &SchemaDeclaration) -> StorageResult<()>,
+) {
     let durable = backend != "InMemory";
     let kit = "ConformanceNineOperations";
     let ids = |n: &str| vec![n.to_string()];
@@ -94,7 +97,6 @@ pub(super) fn nine_operation_ladder_fixtures(backend: &str, factory: &Factory) {
         ],
     }]);
 
-    let storage = factory();
     storage.open(&schema_v1).expect("open at version 1");
     let kept = Uuid::new_v4();
     let mut row: BTreeMap<String, TypedValue> = BTreeMap::new();
@@ -107,7 +109,7 @@ pub(super) fn nine_operation_ladder_fixtures(backend: &str, factory: &Factory) {
     doomed.insert("id".into(), TypedValue::Uuid(Uuid::new_v4()));
     storage.row_store().insert("ops_doomed", doomed).expect("insert ops_doomed");
 
-    storage.migrate(&schema_v2).expect("the nine-operation hop");
+    migrate(storage, &schema_v2).expect("the nine-operation hop");
     assert_eq!(storage.current_schema_version_for(kit).unwrap(), 2, "{backend}: version 2");
 
     // CreateTable / DropTable.
@@ -151,7 +153,7 @@ pub(super) fn nine_operation_ladder_fixtures(backend: &str, factory: &Factory) {
         assert!(insert(TypedValue::Null, "n3").is_err(), "{backend}: name is NOT NULL after the rebuild");
     }
     // A second migrate is a no-op.
-    storage.migrate(&schema_v2).expect("second migrate is a no-op");
+    migrate(storage, &schema_v2).expect("second migrate is a no-op");
     assert_eq!(storage.current_schema_version_for(kit).unwrap(), 2);
     storage.close().unwrap();
 }
@@ -160,7 +162,9 @@ pub(super) fn nine_operation_ladder_fixtures(backend: &str, factory: &Factory) {
 /// version (PERSISTENCEKIT_SPEC I-7, final stamp): the store opens at 1, the
 /// one hop goes 1 -> 2, the declaration is 3, and the kit reads 3 with the
 /// hop's column present.
-pub(super) fn short_ladder_stamp_fixtures(backend: &str, factory: &Factory) {
+pub(crate) fn short_ladder_stamp_fixtures<S: Storage + ?Sized>(
+    backend: &str, storage: &S, migrate: fn(&S, &SchemaDeclaration) -> StorageResult<()>,
+) {
     let kit = "ConformanceShortLadder";
     let table = |cols: Vec<ColumnDeclaration>| {
         TableDeclaration::new("short_items", cols, vec!["id".to_string()])
@@ -179,14 +183,55 @@ pub(super) fn short_ladder_stamp_fixtures(backend: &str, factory: &Factory) {
             column: ColumnDeclaration::text("note").nullable(),
         }],
     }]);
-    let storage = factory();
     storage.open(&v1).expect("open at 1");
-    storage.migrate(&v3).expect("migrate to 3");
+    migrate(storage, &v3).expect("migrate to 3");
     assert_eq!(storage.current_schema_version_for(kit).unwrap(), 3, "{backend}: the declared version is recorded");
     assert!(storage.current_schema_version().unwrap() >= 3, "{backend}: the global key is at least 3");
     let mut row: BTreeMap<String, TypedValue> = BTreeMap::new();
     row.insert("id".into(), TypedValue::Uuid(Uuid::new_v4()));
     row.insert("note".into(), TypedValue::Text("added".into()));
     storage.row_store().insert("short_items", row).expect("the hop's column exists");
+    storage.close().unwrap();
+}
+
+pub(crate) fn populated_drop_fixtures<S: Storage + ?Sized>(
+    backend: &str, storage: &S, migrate: fn(&S, &SchemaDeclaration) -> StorageResult<()>,
+) {
+    let schema_v2 = drop_target();
+    let schema_v1 = SchemaDeclaration::new(
+        "ConformanceFreshDropColumn",
+        1,
+        vec![TableDeclaration::new(
+            "shed_items",
+            vec![
+                ColumnDeclaration::uuid("id"),
+                ColumnDeclaration::text("name"),
+                ColumnDeclaration::text("note").nullable(),
+            ],
+            vec!["id".to_string()],
+        )],
+    );
+    storage.open(&schema_v1).expect("open at version 1");
+    let mut row: BTreeMap<String, TypedValue> = BTreeMap::new();
+    row.insert("id".into(), TypedValue::Uuid(Uuid::new_v4()));
+    row.insert("name".into(), TypedValue::Text("kept".into()));
+    row.insert("note".into(), TypedValue::Text("gone".into()));
+    storage.row_store().insert("shed_items", row).expect("insert");
+    migrate(storage, &schema_v2).expect("ladder to version 2");
+    assert_eq!(
+        storage.current_schema_version_for("ConformanceFreshDropColumn").unwrap(),
+        2
+    );
+    let rows = storage
+        .row_store()
+        .query("shed_items", None, &[], None, None)
+        .expect("query");
+    assert_eq!(rows.len(), 1, "{backend}: the row survives the drop");
+    assert_eq!(rows[0].get("name"), Some(&TypedValue::Text("kept".into())));
+    assert!(
+        rows[0].get("note").is_none(),
+        "{backend}: the dropped column no longer reads back"
+    );
+    migrate(storage, &schema_v2).expect("second replay is a no-op");
     storage.close().unwrap();
 }

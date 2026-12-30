@@ -1,5 +1,6 @@
 // Kept whole past 150 lines: its members use the actor's private state.
 import Foundation
+import Synchronization
 
 /// The model host: holds every model a process runs and the load state of
 /// each (MODELRUNTIMEKIT_SPEC § The model worker program). It loads models
@@ -13,15 +14,15 @@ public actor ModelHost {
     /// The loaders this host builds models with, and the operations other
     /// kits registered on it.
     public nonisolated let loaders: ModelHostLoaders
-    private var encoders: [String: any HostedSpanEncoder] = [:]
-    private var scorers: [String: any HostedPairScorer] = [:]
+    var encoders: [String: any HostedSpanEncoder] = [:]
+    var scorers: [String: any HostedPairScorer] = [:]
     private var backends: [String: any ModelRuntimeBackend] = [:]
     private var hosted: [String: HostedValue] = [:]
-    private var states: [String: ModelLoadStatus] = [:]
+    var states: [String: ModelLoadStatus] = [:]
     // The loads in flight, each a `Task<T, any Error>` for its kind's `T`, stored
     // type-erased because the four kinds load four types. An entry lives only while
     // its load runs: it holds no result.
-    private var inFlight: [LoadKey: any Sendable] = [:]
+    var inFlight: [LoadKey: any Sendable] = [:]
     // The callers that joined each listed load, kept only for `joinCount`.
     private var joins: [LoadKey: Int] = [:]
     // Bumped by `unloadAll(within:)` and `unloadBackend`. A backend load captures it
@@ -38,11 +39,19 @@ public actor ModelHost {
     // (backends are often structs, with no identity to compare).
     private var backendStores = 0
     private var backendGenerations: [String: Int] = [:]
+    var landedDuringLoad: [String: (unit: ModelComputeUnit, held: Bool)] = [:]
+    var heldMoveUps: [String: ModelComputeUnit] = [:]
+    var waitingOnCompile: Set<String> = []
+    nonisolated let compileHooks = Mutex<[(queue: ModelCompileAheadQueue, id: UInt64)]>([])
 
     /// A host over `loaders`, holding no model yet.
     public init(loaders: ModelHostLoaders, lanes: ChipLanes = ChipLanes()) {
         self.loaders = loaders
         self.lanes = lanes
+    }
+
+    deinit {
+        for hook in compileHooks.withLock({ $0 }) { hook.queue.removeOnCompiled(hook.id) }
     }
 
     /// The process rules a model host runs under: an engine refusal ends the
@@ -54,11 +63,12 @@ public actor ModelHost {
         ModelProcessPolicy.gpuFirstModels = gpuFirst
     }
 
-    /// The unit `model`'s load starts at: `preferring`, or the GPU when
-    /// `preferring` is the Neural Engine and this process starts `model` GPU-first.
-    public nonisolated func startingUnit(for model: String, preferring: ModelComputeUnit = .neuralEngine)
+    public nonisolated func startingUnit(for model: String, preferring: ModelComputeUnit = .neuralEngine,
+                                         startUnit: ModelComputeUnit? = ModelProcessPolicy.startUnit)
         -> ModelComputeUnit {
-        preferring == .neuralEngine && ModelProcessPolicy.gpuFirstModels.contains(model) ? .gpu : preferring
+        ModelProcessPolicy.startingUnit(
+            preferring: preferring == .neuralEngine && ModelProcessPolicy.gpuFirstModels.contains(model) ? .gpu : preferring,
+            startUnit: startUnit)
     }
 
     /// The unit `model`'s requests run on: where it loaded, else where its
@@ -121,33 +131,22 @@ public actor ModelHost {
         return try await refusingRun(model) { try await scorer.score(query: query, passages: passages) }
     }
 
-    /// The backend of `descriptor`'s package, loaded once (a second load of a
-    /// loaded package is the same backend). Concurrent loads of one package
-    /// share one load, and every caller gets its backend or its error. A load
-    /// that `unloadAll(within:)` or `unloadBackend` discards fails every caller
-    /// with `ModelHostError.unloaded`.
     public func loadBackend(_ descriptor: ModelPackageDescriptor, judgeTemplateSHA256: String?) async throws
         -> any ModelRuntimeBackend {
+        try descriptor.validateIdentity()
         let packageID = descriptor.packageID
         if let loaded = backends[packageID] { return loaded }
         return try await sharedLoad(.backend, packageID) {
-            guard let load = loaders.backendLoader(for: descriptor) else { throw notHosted(packageID) }
-            try requireAvailable(packageID)
-            // `start` runs on the actor with no suspension before the load is listed,
-            // so this is the epoch the unload-all and `unloadBackend` see the listed load under.
+            let load = try backendPrecheck(packageID, descriptor)
             let epoch = backendEpoch
             return { host in
                 let produced: (backend: any ModelRuntimeBackend, placement: HostedPlacement?)
                 do { produced = try await load(descriptor, judgeTemplateSHA256) } catch {
-                    // A discarded load records nothing, so the package loads again.
                     guard !host.isDiscarded(packageID, listedAt: epoch) else { throw ModelHostError.unloaded(packageID) }
                     host.record(packageID, failure: error)
                     throw error
                 }
-                // The check and the store run with no suspension between them, so an
-                // unload either finds this backend stored or has discarded the load.
                 guard !host.isDiscarded(packageID, listedAt: epoch) else {
-                    // Nothing else holds what a discarded load produced: unload it here.
                     await produced.backend.unload()
                     throw ModelHostError.unloaded(packageID)
                 }
@@ -176,6 +175,8 @@ public actor ModelHost {
         let backend = backends.removeValue(forKey: packageID)
         backendGenerations[packageID] = nil
         states[packageID] = nil
+        waitingOnCompile.remove(packageID)
+        forgetMoveUp(packageID)
         await backend?.unload()
     }
 
@@ -238,28 +239,29 @@ public actor ModelHost {
         return typed
     }
 
-    /// Record where `model` loaded: running, or running lower when off the
-    /// unit it prefers or started GPU-first.
-    public func record(_ model: String, placement: HostedPlacement?) {
+    public func record(_ model: String, placement: HostedPlacement?,
+                       startUnit: ModelComputeUnit? = ModelProcessPolicy.startUnit) {
         let reason = placement?.fallbackReason
             ?? (ModelProcessPolicy.gpuFirstModels.contains(model) && placement?.unit != .neuralEngine
                 ? "started GPU-first (--gpu-first)" : nil)
-        states[model] = ModelLoadStatus(model: model, state: reason == nil ? .running : .runningLower,
-                                        unit: placement?.unit, reason: reason)
+            ?? ModelProcessPolicy.startUnitReason(placedOn: placement?.unit, startUnit: startUnit)
+        settle(ModelLoadStatus(model: model, state: reason == nil ? .running : .runningLower,
+                               unit: placement?.unit, reason: reason))
     }
 
-    /// Record why `model`'s load failed: a `ModelEngineRefusal` (the loaders
-    /// give every engine refusal as one) is `waiting`, with the `--gpu-first`
-    /// value that runs it; anything else is `off`.
     public func record(_ model: String, failure: any Error) {
+        if let waiting = failure as? ModelCompileAhead.Waiting {
+            settle(ModelLoadStatus(model: model, state: .waiting, reason: waiting.reason), waitingOnCompile: true)
+            return
+        }
         guard let refused = failure as? ModelEngineRefusal else {
             let reason = if case ModelHostError.notHosted = failure { "not hosted by this process" }
                 else { String(describing: failure) }
-            states[model] = ModelLoadStatus(model: model, state: .off, reason: reason)
+            settle(ModelLoadStatus(model: model, state: .off, reason: reason))
             return
         }
-        states[model] = ModelLoadStatus(model: model, state: .waiting,
-            reason: "\(refused.reason); \(ModelLoadStatus.gpuFirstHint)\(refused.model)\"")
+        settle(ModelLoadStatus(model: model, state: .waiting,
+            reason: "\(refused.reason); \(ModelLoadStatus.gpuFirstHint)\(refused.model)\""))
     }
 
     /// Unload every backend the host holds and forget its state, and discard every
@@ -292,7 +294,12 @@ public actor ModelHost {
         let unloading = backends
         backends = [:]
         backendGenerations = [:]
-        for packageID in unloading.keys { states[packageID] = nil }
+        for packageID in unloading.keys {
+            states[packageID] = nil
+            waitingOnCompile.remove(packageID)
+            forgetMoveUp(packageID)
+        }
+        for load in discarded { forgetMoveUp(load.packageID) }
         for backend in unloading.values { await backend.unload() }
         return await Self.awaitEnding(discarded, until: until)
     }
@@ -351,7 +358,7 @@ public actor ModelHost {
     /// cancelled caller, leader or joiner, does not cancel the load. The listing
     /// follows the empty lookup with no suspension between them, so exactly one
     /// caller leads. The task unlists itself when the load ends, success or failure.
-    private func sharedLoad<T: Sendable>(_ kind: LoadKind, _ model: String,
+    func sharedLoad<T: Sendable>(_ kind: LoadKind, _ model: String,
         start: () throws -> @Sendable (isolated ModelHost) async throws -> T) async throws -> T {
         let key = LoadKey(kind: kind, model: model)
         // Each kind loads one `T` (a hosted model loads `HostedValue`), so a flight
@@ -373,7 +380,7 @@ public actor ModelHost {
     /// Runs a listed load on the actor and unlists it when it ends.
     private func leading<T: Sendable>(_ key: LoadKey, _ load: @Sendable (isolated ModelHost) async throws -> T)
         async throws -> T {
-        defer { inFlight[key] = nil; joins[key] = nil }
+        defer { inFlight[key] = nil; joins[key] = nil; forgetLandedUnlessLoading(key.model) }
         return try await load(self)
     }
 
@@ -414,13 +421,13 @@ public actor ModelHost {
         }
     }
 
-    private func requireAvailable(_ model: String) throws {
+    func requireAvailable(_ model: String) throws {
         if let status = states[model], status.state == .waiting || status.state == .off {
             throw ModelHostError.unavailable(model: model, state: status.state, reason: status.reason)
         }
     }
 
-    private func notHosted(_ model: String) -> ModelHostError {
+    func notHosted(_ model: String) -> ModelHostError {
         record(model, failure: ModelHostError.notHosted(model))
         return .notHosted(model)
     }
@@ -434,7 +441,7 @@ private struct HostedValue: Sendable {
 }
 
 /// One load in flight: its kind and its model or package id.
-private struct LoadKey: Hashable, Sendable {
+struct LoadKey: Hashable, Sendable {
     let kind: LoadKind
     let model: String
 }

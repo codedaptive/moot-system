@@ -1,3 +1,4 @@
+// codechi:test zit
 //! B-11 R1: an upsert over an undecodable stored `row_id` records no change.
 
 use persistence_kit::{ColumnDeclaration, StorageEvent, TypedValue};

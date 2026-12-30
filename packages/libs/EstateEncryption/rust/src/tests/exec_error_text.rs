@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Error text from `exec` and from a failed ATTACH: SQLite's message, never the SQL or the key (ER-1).
 
 use crate::*;

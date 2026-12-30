@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Vector 17: a table whose stored type is upper case fails the export and leaves no copy.
 
 use super::support::{export_refusal, open_source, plaintext_source};

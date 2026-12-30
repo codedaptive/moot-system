@@ -43,35 +43,21 @@ extension PersistenceKitBackend {
         // "new" (its insert event predates the observe() above and would otherwise be lost).
         try await Self.drainUntilEmpty(self, handler)
         for await _ in stream {
-            // Event payload is wake-only (SPEC B-3).
-            // Re-read through drainAvailable() — and keep draining until the
-            // queue is empty. Draining-until-empty (not once-per-event) is what
-            // makes watch LOAD-robust: under a burst the observer may coalesce
-            // inserts (fewer events than rows) or a wake may be dropped while a
-            // serializable claim contends with concurrent inserts; a once-per-
-            // event drain would then strand the rows whose wake was coalesced
-            // away. Re-draining until empty on every wake guarantees no
-            // committed job is left behind.
             try await Self.drainUntilEmpty(self, handler)
         }
     }
 
-    /// Drain the queue repeatedly until a pass claims nothing, handing every
-    /// claimed job to `handler`. The loop absorbs coalesced/dropped observer
-    /// wakes (see `watchUntilCancelledOrFailed`). A claim error or a handler
-    /// error propagates and ends `watch` with that error, except the cancellation
-    /// `watch` treats as a normal return (SPEC B-3).
     private static func drainUntilEmpty(
         _ backend: PersistenceKitBackend,
         _ handler: @escaping @Sendable (Job, SessionID) async throws -> Void
     ) async throws {
         while true {
-            // A claim/read failure must PROPAGATE, not collapse to an empty
-            // batch: `(try? ...) ?? []` would make a backend fault look like
-            // "queue empty" and end the drain pass silently, stranding
-            // committed jobs. Throwing ends the
-            // pass loudly, and `watch` rethrows it, ending the watch.
-            let batch = try await backend.drainAvailable(limit: QueueClaim.defaultBatchLimit)
+            guard let batch = try await backend.claimIfOpen(
+                stream: nil, limit: QueueClaim.defaultBatchLimit)
+            else {
+                try await Task.sleep(for: QueueClaim.gateRetryInterval)
+                continue
+            }
             if batch.isEmpty { return }
             for pair in batch {
                 try await handler(pair.0, pair.1)

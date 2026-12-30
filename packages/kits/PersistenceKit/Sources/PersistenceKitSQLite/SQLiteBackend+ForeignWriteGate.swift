@@ -15,35 +15,16 @@ extension SQLiteBackend {
     /// Run one row, audit or blob write, unless another task's transaction
     /// is open.
     ///
-    /// The transaction's own handle and the shared `storage.rowStore` reach
-    /// this one connection, and this actor runs other tasks at every await
-    /// inside a transaction's block, so without this check a write from any
-    /// task joined the open transaction: rolled back with it, or committed
-    /// early with it. Now:
-    /// - no `runTransaction` open, or the current task owns it (its block, a
-    ///   child task or an actor hop of it): the write runs at once, inside
-    ///   the transaction when there is one;
-    /// - otherwise the write waits and runs after the COMMIT or ROLLBACK, on
-    ///   its own, in arrival order. There is no timeout that lets it in.
-    ///
     /// The check and the write run in one actor segment with no await
     /// between them, so no transaction can begin in between. A waiting write
     /// is run by `releaseTransactionOwner` in the same synchronous segment as
     /// the COMMIT or ROLLBACK, so no other transaction can start first.
-    func gatedWrite<R: Sendable>(
+    package func gatedWrite<R: Sendable>(
         _ write: @escaping @Sendable (isolated SQLiteBackend) throws -> R
     ) async throws -> R {
         try await afterForeignTransaction { backend in try backend.runWrite(write) }
     }
 
-    /// Run `work` at once when no `runTransaction` is open or the current
-    /// task owns it; otherwise park it in `waitingWrites`, behind the writes
-    /// already there, until `releaseTransactionOwner` runs it after the
-    /// COMMIT or ROLLBACK (and a ROLLBACK's registry undo). Its result or
-    /// error goes to this caller. The check and an immediate run share one
-    /// actor segment (see `gatedWrite`). `work` runs as given, with none of
-    /// `runWrite`'s checks: `gatedWrite` adds them for a write, and
-    /// `withIndicesDropped` checks its names here without writing.
     func afterForeignTransaction<R: Sendable>(
         _ work: @escaping @Sendable (isolated SQLiteBackend) throws -> R
     ) async throws -> R {

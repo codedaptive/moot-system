@@ -47,4 +47,6 @@ public enum SyncError: Error, Sendable, Equatable {
     /// it: in the same state the Rust Federation push returns
     /// `SyncError::HlcCounterExhausted`.
     case hlcCounterExhausted
+    case schemaUpgradeRequired(detail: String)
+    case schemaNewerThanBuild(detail: String)
 }

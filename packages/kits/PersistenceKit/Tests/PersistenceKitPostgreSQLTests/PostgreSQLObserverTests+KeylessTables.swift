@@ -10,12 +10,6 @@ import PersistenceKitPostgreSQLTestSupport
 import Testing
 
 extension PostgreSQLObserverTests {
-    /// G11 (K-479, SPEC B-11). An UPDATE or DELETE on a table with no key column
-    /// must succeed, return its affected-row count, and record no change. Counting
-    /// `RETURNING 1` rows must not require a row_id column. Two tables cover both ways a
-    /// table can lack a key: `no_key_declared` is in the opened schema with an empty
-    /// primary key and no row_id column; `no_key_undeclared` was created by a custom
-    /// migration and sits outside the opened schema.
     @Test(.enabled(if: PostgreSQLTestDatabase.liveTestsNotSkipped, PostgreSQLTestDatabase.skippedMessage),
           .freshPostgreSQLDatabase)
     func postgresUpdateAndDeleteWithoutAKeyColumnSucceed() async throws {
@@ -26,23 +20,16 @@ extension PostgreSQLObserverTests {
                 columns: [.text("name"), .text("v")],
                 primaryKey: [])
             try await storage.open(schema: SchemaDeclaration(
-                kitID: Self.schema.kitID, version: Self.schema.version, tables: [declared]))
+                kitID: "Keyless", version: 1, tables: [declared]))
             for (name, value) in [("a", "1"), ("b", "2")] {
                 _ = try await storage.rowStore.insert(
                     table: "no_key_declared", values: ["name": .text(name), "v": .text(value)])
             }
             await pgNoKeyColumnRoundTrip("no_key_declared", storage: storage)
 
-            // Version 2 lists only `no_key_declared`, so the table the migration creates
-            // and seeds is undeclared. Its rows match the declared table's: (a, 1) and (b, 2).
             let create = #"CREATE TABLE "no_key_undeclared" ("name" TEXT NOT NULL, "v" TEXT NOT NULL)"#
             let seed = #"INSERT INTO "no_key_undeclared" ("name", "v") VALUES ('a', '1'), ('b', '2')"#
-            try await storage.migrate(to: SchemaDeclaration(
-                kitID: Self.schema.kitID, version: 2, tables: [declared],
-                migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [
-                    .custom(sqlite: create, postgresql: create),
-                    .custom(sqlite: seed, postgresql: seed),
-                ])]))
+            try await storage.executeFixtureSQL([create, seed])
             await pgNoKeyColumnRoundTrip("no_key_undeclared", storage: storage)
         }
     }
@@ -59,7 +46,7 @@ extension PostgreSQLObserverTests {
                 columns: [.text("name"), .text("v")],
                 primaryKey: [])
             try await storage.open(schema: SchemaDeclaration(
-                kitID: Self.schema.kitID, version: Self.schema.version, tables: [declared]))
+                kitID: "Keyless", version: 1, tables: [declared]))
             for (name, value) in [("a", "1"), ("b", "2")] {
                 _ = try await storage.rowStore.insert(
                     table: "no_key_declared", values: ["name": .text(name), "v": .text(value)])
@@ -68,12 +55,7 @@ extension PostgreSQLObserverTests {
 
             let create = #"CREATE TABLE "no_key_undeclared" ("name" TEXT NOT NULL, "v" TEXT NOT NULL)"#
             let seed = #"INSERT INTO "no_key_undeclared" ("name", "v") VALUES ('a', '1'), ('b', '2')"#
-            try await storage.migrate(to: SchemaDeclaration(
-                kitID: Self.schema.kitID, version: 2, tables: [declared],
-                migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [
-                    .custom(sqlite: create, postgresql: create),
-                    .custom(sqlite: seed, postgresql: seed),
-                ])]))
+            try await storage.executeFixtureSQL([create, seed])
             await pgNoKeyColumnTransactionRoundTrip("no_key_undeclared", storage: storage)
         }
     }

@@ -1,3 +1,4 @@
+// codechi:test zut
 //! R-78: create refuses over an encrypted estate
 //!
 //! Ruling R-78: when db.key and its backup are both

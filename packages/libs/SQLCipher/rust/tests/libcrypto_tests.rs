@@ -1,3 +1,4 @@
+// codechi:test zut
 //! The crate links the vendored libcrypto, and that libcrypto is OpenSSL 3.
 //!
 //! The version is read through openssl-sys, the same path the engine's codec

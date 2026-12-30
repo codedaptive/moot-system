@@ -1,6 +1,6 @@
 //! EstateConfiguration's constructors and its install-key backup builder.
 
-use super::{BackendConfiguration, EstateConfiguration, NovelTokenTaggerChoice, ResidencyHint, SqliteTempStore};
+use super::{BackendConfiguration, EstateConfiguration, NovelTokenTaggerChoice, ResidencyHint, SqliteSynchronous, SqliteTempStore};
 use crate::cache_config::EstateCacheConfig;
 use crate::encryption::EstateEncryptionConfig;
 use crate::error::{StorageError, StorageResult};
@@ -20,6 +20,7 @@ impl EstateConfiguration {
             install_key_backup: None,
             sqlite_cache_size: None,
             sqlite_temp_store: SqliteTempStore::SqliteDefault,
+            sqlite_synchronous: SqliteSynchronous::Normal,
         }
     }
 
@@ -57,6 +58,7 @@ impl EstateConfiguration {
             install_key_backup: None,
             sqlite_cache_size: None,
             sqlite_temp_store: SqliteTempStore::SqliteDefault,
+            sqlite_synchronous: SqliteSynchronous::Normal,
         })
     }
 }

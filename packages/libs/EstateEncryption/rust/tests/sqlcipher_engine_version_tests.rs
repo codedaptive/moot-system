@@ -1,47 +1,8 @@
+// codechi:test zut
 use estate_encryption::SQLITE_VERSION_FLOOR;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
-
-const VENDORED_SQLITE3_C: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../../SQLCipher/Sources/SQLCipher/sqlite3.c");
-
-struct Vendored {
-    sqlite_version: String,
-    sqlite_version_number: i32,
-    cipher_version: String,
-}
-
-fn vendored() -> &'static Vendored {
-    static VENDORED: OnceLock<Vendored> = OnceLock::new();
-    VENDORED.get_or_init(|| {
-        let bytes = std::fs::read(VENDORED_SQLITE3_C)
-            .unwrap_or_else(|e| panic!("read the vendored amalgamation {VENDORED_SQLITE3_C}: {e}"));
-        let source = String::from_utf8_lossy(&bytes);
-        let define = |name: &str| -> String {
-            source
-                .lines()
-                .find_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
-                    ["#define", n, value] if n == name => Some(value.trim_matches('"').to_string()),
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("{VENDORED_SQLITE3_C} declares no `#define {name}`"))
-        };
-        let number = define("SQLITE_VERSION_NUMBER");
-        Vendored {
-            sqlite_version: define("SQLITE_VERSION"),
-            sqlite_version_number: number
-                .parse()
-                .unwrap_or_else(|e| panic!("SQLITE_VERSION_NUMBER `{number}` is not an i32: {e}")),
-            cipher_version: format!(
-                "{} {}",
-                define("CIPHER_VERSION_NUMBER"),
-                define("CIPHER_VERSION_BUILD")
-            ),
-        }
-    })
-}
 
 /// A 32-byte raw key as 64 hex digits, the shape `PRAGMA key = "x'...'"` takes for a
 /// raw key (ESTATEENCRYPTION_SPEC E-2). The bytes count up from 0x10 so a transposed
@@ -113,46 +74,50 @@ fn open_keyed(path: &Path, key_hex: &str) -> Connection {
 
 #[test]
 fn memory_connection_reports_the_vendored_cipher_version() {
+    let vendored = sqlcipher::vendored_engine_version();
     let conn = estate_encryption::sqlite_open_v2(":memory:", rusqlite::OpenFlags::default())
         .expect("SQLite initialization succeeds")
         .expect("open :memory: connection");
     let got = first_text(&conn, "PRAGMA cipher_version");
     assert_eq!(
         got,
-        vendored().cipher_version,
-        "PRAGMA cipher_version must be the CIPHER_VERSION_NUMBER and CIPHER_VERSION_BUILD of {VENDORED_SQLITE3_C}"
+        vendored.cipher_version,
+        "PRAGMA cipher_version must be the CIPHER_VERSION_NUMBER and CIPHER_VERSION_BUILD of the vendored SQLCipher sqlite3.c"
     );
 }
 
 #[test]
 fn memory_connection_reports_the_vendored_sqlite_version() {
+    let vendored = sqlcipher::vendored_engine_version();
     let conn = estate_encryption::sqlite_open_v2(":memory:", rusqlite::OpenFlags::default())
         .expect("SQLite initialization succeeds")
         .expect("open :memory: connection");
     let got = first_text(&conn, "SELECT sqlite_version()");
     assert_eq!(
         got,
-        vendored().sqlite_version,
-        "sqlite_version() must be the SQLITE_VERSION of {VENDORED_SQLITE3_C}"
+        vendored.sqlite_version,
+        "sqlite_version() must be the SQLITE_VERSION of the vendored SQLCipher include/sqlite3.h"
     );
 }
 
 #[test]
 fn rusqlite_library_version_is_the_vendored_sqlite_version() {
+    let vendored = sqlcipher::vendored_engine_version();
     assert_eq!(
         rusqlite::version(),
-        vendored().sqlite_version,
-        "rusqlite::version() (sqlite3_libversion) must be the SQLITE_VERSION of {VENDORED_SQLITE3_C}"
+        vendored.sqlite_version,
+        "rusqlite::version() (sqlite3_libversion) must be the SQLITE_VERSION of the vendored SQLCipher include/sqlite3.h"
     );
 }
 
 #[test]
 fn rusqlite_version_number_is_the_vendored_number_and_the_floor() {
+    let vendored = sqlcipher::vendored_engine_version();
     let linked = rusqlite::version_number();
     assert_eq!(
         linked,
-        vendored().sqlite_version_number,
-        "rusqlite::version_number() (sqlite3_libversion_number) must be the SQLITE_VERSION_NUMBER of {VENDORED_SQLITE3_C}"
+        vendored.sqlite_version_number,
+        "rusqlite::version_number() (sqlite3_libversion_number) must be the SQLITE_VERSION_NUMBER of the vendored SQLCipher include/sqlite3.h"
     );
     assert_eq!(
         linked, SQLITE_VERSION_FLOOR,
@@ -192,17 +157,18 @@ fn keyed_file_database_is_encrypted_and_reports_the_vendored_versions() {
         .expect("the row written under the key must read back under the same key");
     assert_eq!(label, "engine-identity");
 
+    let vendored = sqlcipher::vendored_engine_version();
     let cipher = first_text(&conn, "PRAGMA cipher_version");
     assert_eq!(
         cipher,
-        vendored().cipher_version,
-        "PRAGMA cipher_version on a keyed file must be the cipher version of {VENDORED_SQLITE3_C}"
+        vendored.cipher_version,
+        "PRAGMA cipher_version on a keyed file must be the CIPHER_VERSION_NUMBER and CIPHER_VERSION_BUILD of the vendored SQLCipher sqlite3.c"
     );
     let sqlite = first_text(&conn, "SELECT sqlite_version()");
     assert_eq!(
         sqlite,
-        vendored().sqlite_version,
-        "sqlite_version() on a keyed file must be the SQLITE_VERSION of {VENDORED_SQLITE3_C}"
+        vendored.sqlite_version,
+        "sqlite_version() on a keyed file must be the SQLITE_VERSION of the vendored SQLCipher include/sqlite3.h"
     );
     drop(conn);
 

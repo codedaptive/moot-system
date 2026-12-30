@@ -1,3 +1,4 @@
+// codechi:test zit
 // in_list_tests.rs
 //
 // The bounded IN-list helpers against a real SQLite file. The in-memory

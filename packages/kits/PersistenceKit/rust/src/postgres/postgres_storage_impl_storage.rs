@@ -40,14 +40,15 @@ impl Storage for PostgresStorage {
         }
     }
     fn blob_store(&self) -> Arc<dyn BlobStore> {
-        Arc::new(PgBlobStore {
-            pool: self.pool.clone(),
-            observers: self.observers.clone(),
+        Arc::new(RedactingBlobStore {
+            inner: Arc::new(PgBlobStore { pool: self.pool.clone(), observers: self.observers.clone() }),
+            forms: self.pool.secret_forms.clone(),
         })
     }
     fn audit_log(&self) -> Arc<dyn AuditLog> {
-        Arc::new(PgAuditLog {
-            pool: self.pool.clone(),
+        Arc::new(RedactingAuditLog {
+            inner: Arc::new(PgAuditLog { pool: self.pool.clone() }),
+            forms: self.pool.secret_forms.clone(),
         })
     }
     fn observer(&self) -> Arc<dyn StorageObserver> {
@@ -60,41 +61,38 @@ impl Storage for PostgresStorage {
         &self,
         limits: InventorySnapshotLimits,
     ) -> InventorySnapshotResult<InventorySnapshot> {
-        // One checked-out connection remains pinned from BEGIN through both
-        // table scans. A pool-level transaction cannot give this guarantee.
-        let mut connection = self.pool.checkout().map_err(InventorySnapshotError::from)?;
-        let schema = self.schema.lock().unwrap().schema.clone();
-        let result = (|| {
-            connection
-                .get_mut()
-                .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                .map_err(|error| InventorySnapshotError::from(map_pg_err(error, "inventory snapshot begin")))?;
-            match capture_postgres_inventory_snapshot(connection.get_mut(), schema.as_ref(), &self.config.encryption_config, limits) {
-                Ok(snapshot) => {
-                    connection
-                        .get_mut()
-                        .batch_execute("COMMIT")
-                        .map_err(|error| InventorySnapshotError::from(map_pg_err(error, "inventory snapshot commit")))?;
-                    Ok(snapshot)
+        self.pool
+            .checkout()
+            .map_err(InventorySnapshotError::from)
+            .and_then(|mut connection| {
+                let schema = self.schema.lock().unwrap().schema.clone();
+                connection
+                    .get_mut()
+                    .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    .map_err(|error| InventorySnapshotError::from(map_pg_err(error, "inventory snapshot begin")))?;
+                match capture_postgres_inventory_snapshot(connection.get_mut(), schema.as_ref(), &self.config.encryption_config, limits) {
+                    Ok(snapshot) => {
+                        connection
+                            .get_mut()
+                            .batch_execute("COMMIT")
+                            .map_err(|error| InventorySnapshotError::from(map_pg_err(error, "inventory snapshot commit")))?;
+                        Ok(snapshot)
+                    }
+                    Err(error) => {
+                        let _ = connection.get_mut().batch_execute("ROLLBACK");
+                        Err(error)
+                    }
                 }
-                Err(error) => {
-                    let _ = connection.get_mut().batch_execute("ROLLBACK");
-                    Err(error)
-                }
-            }
-        })();
-        result
+            })
+            .map_err(|error| inventory_snapshot_error_redacted(error, &self.pool.secret_forms))
     }
 
-    /// Apply the schema, evicting this storage's present-read cache at scope end
-    /// on success or failure. Emits no `TableChange`; a first open's cache is empty.
     fn open(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         let _cache_eviction = crate::caching_row_store::TransactionCacheEviction(self.cache.as_deref());
-        // Validate SQL names, then the kit ID, before a connection is checked
-        // out, the advisory lock is taken or the shared declaration is merged.
-        schema.validate_table_names()?;
-        let mut conn = self.checkout()?;
-        apply_schema(&mut conn, &self.schema, schema)
+        schema
+            .validate_table_names()
+            .and_then(|()| apply_schema(&mut self.checkout()?, &self.schema, schema))
+            .map_err(|e| e.redacted(&self.pool.secret_forms))
     }
     fn close(&self) -> StorageResult<()> {
         if let Some(runner) = &self.invalidator { runner.stop(); }
@@ -105,8 +103,9 @@ impl Storage for PostgresStorage {
     /// 0 for a fresh estate; a non-integer value is `CorruptStoredValue`
     /// (`read_meta_version`).
     fn current_schema_version(&self) -> StorageResult<i32> {
-        let mut conn = self.checkout()?;
-        read_meta_version(conn.get_mut(), "schema_version")
+        self.checkout()
+            .and_then(|mut conn| read_meta_version(conn.get_mut(), "schema_version"))
+            .map_err(|e| e.redacted(&self.pool.secret_forms))
     }
     /// The per-kit key `schema_version:<kit_id>`, read through
     /// `schema_ledger_version_for`: an absent `_storagekit_meta` is 0,
@@ -128,8 +127,9 @@ impl Storage for PostgresStorage {
     /// `CorruptStoredValue`. A closed pool is `BackendUnavailable` from the
     /// checkout. Writes nothing and creates no `_storagekit_meta`.
     fn schema_ledger_version_for(&self, kit_id: &str) -> StorageResult<SchemaLedgerVersion> {
-        let mut conn = self.checkout()?;
-        read_meta_ledger(conn.get_mut(), &format!("schema_version:{kit_id}"))
+        self.checkout()
+            .and_then(|mut conn| read_meta_ledger(conn.get_mut(), &format!("schema_version:{kit_id}")))
+            .map_err(|e| e.redacted(&self.pool.secret_forms))
     }
 
     /// Whether the estate schema holds a base table named `name` (SPEC I-7).
@@ -143,8 +143,9 @@ impl Storage for PostgresStorage {
     /// closed pool is `BackendUnavailable` and a failed statement is its
     /// mapped error; neither is reported as `false`.
     fn table_exists(&self, name: &str) -> StorageResult<bool> {
-        crate::storage::validate_table_exists_name(name, false)?;
-        base_table_exists(self.checkout()?.get_mut(), name)
+        crate::storage::validate_table_exists_name(name, false)
+            .and_then(|()| base_table_exists(self.checkout()?.get_mut(), name))
+            .map_err(|e| e.redacted(&self.pool.secret_forms))
     }
 
     /// Whether the estate schema holds the base table `_storagekit_audit`.
@@ -158,176 +159,51 @@ impl Storage for PostgresStorage {
     /// `BackendUnavailable` and a failed statement is its mapped error;
     /// neither is reported as `false`.
     fn audit_table_exists(&self) -> StorageResult<bool> {
-        base_table_exists(self.checkout()?.get_mut(), "_storagekit_audit")
+        self.checkout()
+            .and_then(|mut conn| base_table_exists(conn.get_mut(), "_storagekit_audit"))
+            .map_err(|e| e.redacted(&self.pool.secret_forms))
     }
 
-    /// Reads the whole database's catalog, not just the pinned search path:
-    /// any ordinary, partitioned or foreign table in a user schema counts.
-    /// PostgreSQL reserves the literal `pg_` namespace prefix for system,
-    /// TOAST and temporary schemas; `left` avoids LIKE's underscore wildcard.
-    /// Issues no writes or DDL of its own. The pool still creates `moot` on
-    /// its first connection (I-9a). Checkout and catalog errors propagate.
     fn has_no_tables(&self) -> StorageResult<bool> {
-        let mut conn = self.checkout()?;
-        conn.get_mut()
-            .query_one(
-                "SELECT NOT EXISTS (\
-                     SELECT 1 FROM pg_catalog.pg_class c \
-                     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-                     WHERE c.relkind IN ('r', 'p', 'f') \
-                       AND n.nspname <> 'information_schema' \
-                       AND left(n.nspname, 3) <> 'pg_'\
-                 )",
-                &[],
-            )
-            .and_then(|row| row.try_get(0))
-            .map_err(|e| map_pg_err(e, "pg_class"))
+        self.checkout()
+            .and_then(|mut conn| has_no_tables(conn.get_mut()))
+            .map_err(|e| e.redacted(&self.pool.secret_forms))
     }
 
-    /// Read-only registration (SPEC I-7). Order, and a refusal changes
-    /// nothing: `validate_table_names`; the kit's `schema_version:<kit>` ledger
-    /// value in `_storagekit_meta` must equal `schema.version` (an unknown kit
-    /// or an estate with no ledger table reads 0); every declared table must
-    /// be a base table on the pool's search path with every declared column
-    /// present at the type the PostgreSQL DDL emits for its `ColumnType`
-    /// (`catalog_type_name`, compared with `format_type` from `pg_attribute`).
-    /// Extra physical columns and undeclared tables are accepted; keys,
-    /// constraints and indices are not checked.
-    ///
-    /// The declarations then merge into the registry the readers use with
-    /// `merge_declarations`, the same rule `open` and `migrate` apply on this
-    /// backend (a same-named table's declaration is replaced; the first
-    /// declaration's kit metadata stays). No DDL runs, no `_storagekit_*`
-    /// table is created, and no ledger, meta or audit row is written. No
-    /// advisory lock is taken: nothing persistent changes. The present-read
-    /// cache is evicted at scope end because reads now decode by the
-    /// registered types.
+    fn schema_ladder_base(&self) -> Option<crate::storage::SchemaLadderBase<'_>> {
+        Some(crate::storage::SchemaLadderBase {
+            backend: crate::storage::schema_ladder_backend::SchemaLadderBackend::Postgres(self),
+        })
+    }
+
+    fn database_has_user_tables(&self) -> StorageResult<bool> {
+        self.checkout()
+            .and_then(|mut conn| database_has_user_tables(conn.get_mut()))
+            .map_err(|e| e.redacted(&self.pool.secret_forms))
+    }
+
     fn open_existing(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
-        let _cache_eviction = crate::caching_row_store::TransactionCacheEviction(self.cache.as_deref());
-        schema.validate_table_names()?;
-        let mut conn = self.checkout()?;
-        let client = conn.get_mut();
-        if read_meta_version_if_present(client, &format!("schema_version:{}", schema.kit_id))?
-            != schema.version
-        {
-            return Err(StorageError::ConstraintViolation {
-                detail: format!("frozen schema requires migration: {}", schema.kit_id),
-            });
-        }
-        for table in &schema.tables {
-            // Base tables only (`relkind` r or p): a view resolves through
-            // `to_regclass` and lists columns too, but is not a table the
-            // estate holds. `format_type` uses catalog names, not DDL aliases,
-            // so compare against the explicit native-type catalog mapping.
-            let rows = client
-                .query(
-                    "SELECT a.attname::text, format_type(a.atttypid, a.atttypmod) \
-                     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
-                     WHERE a.attrelid = to_regclass($1) AND c.relkind IN ('r', 'p') \
-                       AND a.attnum > 0 AND NOT a.attisdropped",
-                    &[&quote_identifier(&table.name)],
-                )
-                .map_err(|e| map_pg_err(e, &table.name))?;
-            let physical: BTreeMap<String, String> =
-                rows.iter().map(|row| (row.get(0), row.get(1))).collect();
-            let complete = !physical.is_empty()
-                && table.columns.iter().all(|column| {
-                    physical
-                        .get(&column.name)
-                        .is_some_and(|stored| stored == catalog_type_name(column.column_type))
-                });
-            if !complete {
-                return Err(StorageError::ConstraintViolation {
-                    detail: format!("frozen schema is incomplete: {}", table.name),
-                });
-            }
-        }
-        merge_declarations(&mut self.schema.lock().unwrap().schema, schema);
-        Ok(())
+        open_existing_schema(self, schema, true).map_err(|e| e.redacted(&self.pool.secret_forms))
     }
 
-    /// Move the per-kit version key `schema_version:<old_kit_id>` to
-    /// `schema_version:<new_kit_id>` (SPEC I-7a). The presence checks and
-    /// the UPDATE run in one transaction on one connection, so the conflict
-    /// check and the rewrite are atomic. The global `schema_version` key is
-    /// a maximum across kits and does not change. Both kit IDs must be
-    /// non-empty bytes 0x21..=0x7e; refusal precedes pool checkout, transaction
-    /// creation and ledger access, including for equal IDs or an absent ledger.
+    fn open_existing_for_upgrade(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
+        open_existing_schema(self, schema, false).map_err(|e| e.redacted(&self.pool.secret_forms))
+    }
+
     fn rename_schema_kit(
         &self,
         old_kit_id: &str,
         new_kit_id: &str,
     ) -> StorageResult<SchemaKitRenameOutcome> {
-        validate_kit_id(old_kit_id)?;
-        validate_kit_id(new_kit_id)?;
-        let mut conn = self.checkout()?;
-        let client = conn.get_mut();
-        let mut txn = client.transaction().map_err(|e| StorageError::BackendError {
-            underlying: format!("rename schema kit begin: {}", pg_err_text(&e)),
-        })?;
-        // "no key" and "key at version 0" must be told apart here, which is
-        // why this does not go through `current_schema_version_for`.
-        let mut ledger_version = |kit_id: &str| -> StorageResult<Option<i32>> {
-            let kit_key = format!("schema_version:{}", kit_id);
-            let rows = txn
-                .query(
-                    r#"SELECT "value" FROM "_storagekit_meta" WHERE "key" = $1"#,
-                    &[&kit_key],
-                )
-                .map_err(|e| StorageError::BackendError {
-                    underlying: format!("ledger version: {}", pg_err_text(&e)),
-                })?;
-            match rows.first() {
-                None => Ok(None),
-                Some(r) => {
-                    let s: String = read_cell(r, 0, "_storagekit_meta", "value")?;
-                    s.parse::<i32>()
-                        .map(Some)
-                        .map_err(|_| StorageError::CorruptStoredValue {
-                            table: "_storagekit_meta".to_string(),
-                            column: "value".to_string(),
-                            stored_text: s.clone(),
-                        })
-                }
-            }
-        };
-        let outcome = match ledger_version(old_kit_id)? {
-            None => SchemaKitRenameOutcome::NoRow,
-            Some(old_version) => match ledger_version(new_kit_id)? {
-                Some(new_version) => SchemaKitRenameOutcome::Conflict {
-                    old_version,
-                    new_version,
-                },
-                None => {
-                    let old_key = format!("schema_version:{}", old_kit_id);
-                    let new_key = format!("schema_version:{}", new_kit_id);
-                    txn.execute(
-                        r#"UPDATE "_storagekit_meta" SET "key" = $1 WHERE "key" = $2"#,
-                        &[&new_key, &old_key],
-                    )
-                    .map_err(|e| StorageError::BackendError {
-                        underlying: format!("rename schema kit: {}", pg_err_text(&e)),
-                    })?;
-                    SchemaKitRenameOutcome::Renamed {
-                        version: old_version,
-                    }
-                }
-            },
-        };
-        txn.commit().map_err(|e| StorageError::BackendError {
-            underlying: format!("rename schema kit commit: {}", pg_err_text(&e)),
-        })?;
-        Ok(outcome)
+        rename_postgres_schema_kit(self, old_kit_id, new_kit_id).map_err(|e| e.redacted(&self.pool.secret_forms))
     }
 
-    /// Run migrations, evicting this storage's present-read cache at scope end
-    /// on success or failure, even after a committed hop. Emits no `TableChange`.
     fn migrate(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         let _cache_eviction = crate::caching_row_store::TransactionCacheEviction(self.cache.as_deref());
-        // R-85: refuse before anything runs (see `open`).
-        schema.validate_table_names()?;
-        let mut conn = self.checkout()?;
-        apply_schema(&mut conn, &self.schema, schema)
+        schema
+            .validate_table_names()
+            .and_then(|()| apply_schema(&mut self.checkout()?, &self.schema, schema))
+            .map_err(|e| e.redacted(&self.pool.secret_forms))
     }
 
     fn transaction(
@@ -355,18 +231,12 @@ impl Storage for PostgresStorage {
         let state = Arc::new(TxState::default());
         if let Err(e) = bracket_conn.get_mut().batch_execute(begin) {
             state.changes.lock().unwrap().discard();
-            // A failed BEGIN leaves no transaction open; ROLLBACK only warns
-            // and confirms the connection is usable. If it fails too, the
-            // connection is discarded rather than recycled.
             if bracket_conn.get_mut().batch_execute("ROLLBACK").is_err() {
                 bracket_conn.discard();
             }
-            return Err(map_pg_err(e, "transaction"));
+            return Err(map_pg_err(e, "transaction").redacted(&self.pool.secret_forms));
         }
 
-        // Wrap the bracket connection in an Arc<Mutex> so PgTransactionContext
-        // and its sub-stores can share it without lifetime coupling. The one
-        // TxState (B-2c) is built here and shared with every sub-store.
         let shared = Arc::new(Mutex::new(bracket_conn));
         let ctx = PgTransactionContext {
             conn: TxConn {
@@ -376,6 +246,8 @@ impl Storage for PostgresStorage {
             schema: self.schema.clone(),
             observers: self.observers.clone(),
             encryption_config: self.config.encryption_config.clone(),
+            skip_summary_sink: self.skip_summary_sink.clone(),
+            forms: self.pool.secret_forms.clone(),
         };
 
         // A panic inside the block would otherwise drop `shared` and check the
@@ -427,22 +299,18 @@ impl Storage for PostgresStorage {
             }
         };
         unwind.armed = false;
-        outcome
+        outcome.map_err(|e| e.redacted(&self.pool.secret_forms))
     }
 
-    /// Dataset store override: returns a `PgDatasetStore` that shares the
-    /// connection pool and dataset schema cache with this `PostgresStorage`.
-    ///
-    /// Overrides the default `FeatureGated` throw from the `Storage` trait's
-    /// default implementation. PostgreSQL has full DatasetStore conformance
-    /// The store is cheap to create — no connection is acquired
-    /// here; connections are checked out per operation from the shared pool.
     fn dataset_store(&self) -> StorageResult<Arc<dyn crate::dataset_store::DatasetStore>> {
-        Ok(Arc::new(PgDatasetStore {
-            pool: self.pool.clone(),
-            schemas: self.dataset_schemas.clone(),
-            observers: self.observers.clone(),
-            cache: self.cache.clone(),
+        Ok(Arc::new(RedactingDatasetStore {
+            inner: Arc::new(PgDatasetStore {
+                pool: self.pool.clone(),
+                schemas: self.dataset_schemas.clone(),
+                observers: self.observers.clone(),
+                cache: self.cache.clone(),
+            }),
+            forms: self.pool.secret_forms.clone(),
         }))
     }
 }

@@ -18,10 +18,6 @@ extension KeychainKeyStore {
             + "Restore the Keychain item from your own backup (or a Keychain backup of this Mac), then start again."
     }
 
-    /// The R-78 refusal for a mint over an encrypted estate found in the estate's
-    /// own directory. Same shape as PersistenceKit Rust's `ensure_install_key`
-    /// refusal. `estate` is the file name the scan reported; the directory is
-    /// named by its path.
     static func encryptedEstateFixIt(service: String, account: String, estate: String, directory: URL) -> String {
         "the estate key (Keychain service \(service), account \(account)) is not in the Keychain, "
             + "and \(estate) in \(directory.path) is an encrypted estate. "

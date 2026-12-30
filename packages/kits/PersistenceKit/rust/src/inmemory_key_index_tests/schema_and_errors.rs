@@ -1,5 +1,7 @@
+// codechi:test zit
 //! Key deletes after schema operations, and the unchanged delete errors.
 
+use crate::schema_migrations_seam::inmemory_run_admitted_ladder;
 use super::scan_comparison::delete_counted;
 use super::support::{KIT, KV, LEDGER, eq, kv_store, numbered, text};
 use super::table_fixtures::ledger_store;
@@ -32,8 +34,7 @@ fn t5_key_delete_after_dropping_the_key_column_matches_nothing() {
             column_name: "id".to_string(),
         }],
     }]);
-    storage
-        .migrate(&after_drop)
+    inmemory_run_admitted_ladder(&storage, &after_drop)
         .expect("drop the key column");
 
     let removed = storage
@@ -73,8 +74,7 @@ fn t5_added_non_key_column_leaves_key_delete_exact() {
             column: bump(),
         }],
     }]);
-    storage
-        .migrate(&after_add)
+    inmemory_run_admitted_ladder(&storage, &after_add)
         .expect("add a NOT NULL column with a default");
 
     let (removed, evaluated) = delete_counted(&storage, KV, &eq(KV, "id", text("k3")));

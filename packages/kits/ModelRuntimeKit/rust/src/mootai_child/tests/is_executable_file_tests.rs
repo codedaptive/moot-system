@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Executable validation in the child constructor. Swift twin: `MootAIChildExecutableFileTests`.
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};

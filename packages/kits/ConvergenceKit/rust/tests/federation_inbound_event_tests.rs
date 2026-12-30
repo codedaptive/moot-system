@@ -1,3 +1,4 @@
+// codechi:test rit
 // Integration tests for federation inbound event dispatch.
 // Covers insert replication and delete behavior across several policies;
 // does not exercise update behavior or insert behavior through every

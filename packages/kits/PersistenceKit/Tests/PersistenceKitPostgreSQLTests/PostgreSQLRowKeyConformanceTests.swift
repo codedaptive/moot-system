@@ -26,6 +26,15 @@ struct PostgreSQLRowKeyConformanceTests {
                 return
             }
             storage.backend.observerRegistry.deliver(.row(change))
+        }, migrate: { storage, schema in
+            let durable = try #require(storage as? PostgreSQLStorage)
+            let statements = try schema.migrations.flatMap(\.operations).map { operation in
+                guard case .custom(_, let sql?) = operation else {
+                    throw StorageError.backendError(underlying: "Expected row-key fixture SQL")
+                }
+                return sql
+            }
+            try await durable.executeFixtureSQL(statements)
         }) {
             try await databases.makeStorage(poolSize: 2)
         }

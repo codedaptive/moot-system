@@ -1,12 +1,8 @@
-//! Setup for the kit-ID tests: the kit IDs, the layouts and their ladders, and the PostgreSQL storage.
-
 use super::*;
 
 pub(super) const OLD_KIT: &str = "OldKit";
 pub(super) const NEW_KIT: &str = "NewKit";
 
-/// The IDs S-115 refuses. The two `cafe` spellings are one word in NFD and NFC.
-/// The two padded IDs show the check is byte-exact: trimming would accept them.
 pub(super) const REFUSED_KIT_IDS: [&str; 11] = [
     "",
     "cafe\u{0301}",
@@ -21,8 +17,6 @@ pub(super) const REFUSED_KIT_IDS: [&str; 11] = [
     "PlainKit ",
 ];
 
-/// The IDs S-115 accepts: a plain ID, both inclusive boundaries, the punctuation
-/// run, and every printable byte.
 pub(super) fn accepted_kit_ids() -> Vec<String> {
     vec![
         "PlainKit".to_string(),
@@ -33,9 +27,6 @@ pub(super) fn accepted_kit_ids() -> Vec<String> {
     ]
 }
 
-// ─────────────────────────────────────────────────────────────────
-// Layouts
-// ─────────────────────────────────────────────────────────────────
 
 pub(super) fn uuid_table(name: &str) -> TableDeclaration {
     TableDeclaration::new(name, vec![ColumnDeclaration::uuid("id")], vec!["id".to_string()])
@@ -45,7 +36,6 @@ pub(super) fn base_tables() -> Vec<TableDeclaration> {
     vec![uuid_table("drawers"), uuid_table("nodes")]
 }
 
-/// Version 1 of the base layout: `drawers` and `nodes`, with one empty hop.
 pub(super) fn base_v1(kit: &str) -> SchemaDeclaration {
     SchemaDeclaration::new(kit, 1, base_tables()).with_migrations(vec![Migration {
         from_version: 0,
@@ -54,9 +44,6 @@ pub(super) fn base_v1(kit: &str) -> SchemaDeclaration {
     }])
 }
 
-/// The version 2 layout a refused call would apply: `drawers` gains a nullable
-/// `payload_id` and `extra` is created. If the call were accepted, both changes
-/// would show in the state read by `snapshot_state`.
 pub(super) fn base_v2(kit: &str) -> SchemaDeclaration {
     let payload = ColumnDeclaration::uuid("payload_id").nullable();
     SchemaDeclaration::new(
@@ -85,36 +72,10 @@ pub(super) fn base_v2(kit: &str) -> SchemaDeclaration {
     ])
 }
 
-pub(super) fn things_table() -> TableDeclaration {
-    TableDeclaration::new(
-        "things",
-        vec![ColumnDeclaration::uuid("id"), ColumnDeclaration::text("label")],
-        vec!["id".to_string()],
-    )
-}
-
-/// `kit` at version 20 over `things`, with no hops: the stored state a replay runs on.
-pub(super) fn things_at(kit: &str) -> SchemaDeclaration {
-    SchemaDeclaration::new(kit, 20, vec![things_table()])
-}
-
-/// A ladder from version 10 to 20 that adds the nullable column `a` to `things`.
-pub(super) fn things_ladder(kit: &str) -> SchemaDeclaration {
-    SchemaDeclaration::new(kit, 20, vec![things_table()]).with_migrations(vec![Migration {
-        from_version: 10,
-        to_version: 20,
-        operations: vec![SchemaOperation::AddColumn {
-            table: "things".to_string(),
-            column: ColumnDeclaration::text("a").nullable(),
-        }],
-    }])
-}
-
 pub(super) fn drawer_row() -> BTreeMap<String, TypedValue> {
     BTreeMap::from([("id".to_string(), TypedValue::Uuid(Uuid::new_v4()))])
 }
 
-/// An estate with `OldKit` at version 1 and one `drawers` row.
 pub(super) fn populate(storage: &dyn Storage) {
     storage.open(&base_v1(OLD_KIT)).expect("open OldKit v1");
     storage.row_store().insert("drawers", drawer_row()).expect("insert a drawer");

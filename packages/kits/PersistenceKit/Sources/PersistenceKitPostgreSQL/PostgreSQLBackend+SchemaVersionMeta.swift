@@ -18,13 +18,34 @@ extension PostgreSQLBackend {
     /// Read the per-kit schema version. The key is `schema_version:<kitID>` — a
     /// composite form that avoids a new table while keeping per-kit isolation in
     /// the existing `_storagekit_meta` key-value table.
-    func readSchemaVersion(kitID: String, connection: PostgresConnection) async throws -> Int {
+    package func readSchemaVersion(kitID: String, connection: PostgresConnection) async throws -> Int {
         try await readSchemaVersion(key: "schema_version:\(kitID)", connection: connection)
     }
 
-    func readSchemaVersion(key: String, connection: PostgresConnection) async throws -> Int {
+    package func storageLayoutVersion() async throws -> Int {
+        let conn = try await pool.acquire()
+        do {
+            let version = try await readSchemaVersion(
+                key: "schema_version:\(StorageLayoutLedger.kitID)", connection: conn, sql: """
+                SELECT value FROM moot._storagekit_meta WHERE key = $1 AND EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_class WHERE oid = 'moot._storagekit_meta'::regclass AND relkind IN ('r', 'p'))
+                """)
+            await pool.release(conn)
+            return version
+        } catch {
+            let present = try? await hasEstateTable("_storagekit_meta", connection: conn)
+            await pool.release(conn)
+            if present == false { return 0 }
+            throw error
+        }
+    }
+
+    func readSchemaVersion(
+        key: String, connection: PostgresConnection,
+        sql: String = #"SELECT "value" FROM "_storagekit_meta" WHERE "key" = $1"#
+    ) async throws -> Int {
         let rows = try await connection.executeParameterized(
-            "SELECT \"value\" FROM \"_storagekit_meta\" WHERE \"key\" = $1",
+            sql,
             bindings: [.text(key)],
             logger: logger
         )

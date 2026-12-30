@@ -1,5 +1,7 @@
+// codechi:test zit
 //! table_exists on InMemory.
 
+use persistence_kit::schema_migrations_seam::inmemory_run_admitted_ladder;
 use persistence_kit::schema::{Migration, SchemaDeclaration, SchemaOperation};
 use persistence_kit::Storage;
 use super::support::*;
@@ -24,27 +26,22 @@ fn inmemory_table_exists_is_false_for_an_absent_name() {
 /// A table dropped by a later hop of its own kit answers false.
 #[test]
 fn inmemory_table_exists_is_false_after_a_hop_drops_the_table() {
-    assert_table_dropped_by_own_hop_is_absent(&inmemory());
+    assert_table_dropped_by_own_hop_is_absent(&inmemory(), inmemory_run_admitted_ladder);
 }
 
-/// Kit `tx` declares `t`, and kit `tx_other` drops it with a `DropTable`. InMemory
-/// has no raw SQL, so this is the only way to drop the table here. Kit `tx` then
-/// opens again at its current version. `open` skips table creation when the kit is
-/// already at that version (`open` in `inmemory/in_memory_storage/storage_impl.rs`, the `kit_current <
-/// schema.version` gate), so `t` stays absent though `tx` still declares it. The
-/// InMemory answer is false.
 #[test]
 fn inmemory_table_exists_is_false_for_a_declared_table_absent_after_an_open_at_the_current_version() {
     let storage = inmemory();
     storage.open(&schema(1, vec![table("t")])).expect("kit tx declares t");
     assert_eq!(storage.table_exists("t"), Ok(true), "control: t is present after kit tx opens");
+    storage.open(&SchemaDeclaration::new(OTHER_KIT, 0, vec![])).expect("kit tx_other records version 0");
 
     let drop_t = SchemaDeclaration::new(OTHER_KIT, 1, vec![]).with_migrations(vec![Migration {
         from_version: 0,
         to_version: 1,
         operations: vec![SchemaOperation::DropTable { name: "t".to_string() }],
     }]);
-    storage.migrate(&drop_t).expect("kit tx_other drops t");
+    inmemory_run_admitted_ladder(&storage, &drop_t).expect("kit tx_other drops t");
     storage
         .open(&schema(1, vec![table("t")]))
         .expect("kit tx reopens at its current version");

@@ -1,3 +1,4 @@
+// codechi:test zut
 //! FNV-1a-64 record naming
 
 use crate::*;

@@ -1,4 +1,5 @@
 import Foundation
+import ModelRuntimeKitTestSupport
 import Testing
 @testable import ModelRuntimeKit
 

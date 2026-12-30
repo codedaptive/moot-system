@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use crate::error::{StorageError, StorageResult};
-use crate::types::TypedValue;
+use crate::types::{ColumnType, TypedValue};
 
 /// In-memory table for dataset storage.
 struct InMemoryDatasetTable {
@@ -15,6 +15,7 @@ struct InMemoryDatasetTable {
     /// Column names declared at the first `create_dataset`: the set a
     /// projected `query_rows` is checked against (S-190).
     declared_columns: HashSet<String>,
+    column_types: HashMap<String, ColumnType>,
     /// Rows keyed by monotone insertion counter. Dataset rows have no UUID
     /// primary key unless the user declares one; the counter provides a
     /// stable insertion-order key for iteration.

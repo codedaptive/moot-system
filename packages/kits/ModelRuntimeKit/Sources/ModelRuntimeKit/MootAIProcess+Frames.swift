@@ -22,10 +22,14 @@ extension MootAIProcess {
     }
 
     /// Read every frame on a thread of its own and hand each to `deliver`, in
-    /// order, then the end of the pipe.
+    /// order, then the end of the pipe. The reading thread owns stdout's read
+    /// end from this call on and closes it once its reading ends, on every path.
     func readFrames(_ deliver: @escaping @Sendable (ReadEvent) async -> Void) {
         let (events, sink) = AsyncStream.makeStream(of: ReadEvent.self)
         let stdout = stdout
+        lock.lock()
+        readerOwnsStdout = true
+        lock.unlock()
         Thread.detachNewThread {
             do {
                 while let response = try MootAIProtocol.read(
@@ -40,6 +44,7 @@ extension MootAIProcess {
             } catch {
                 sink.yield(.ended("pipe ended: \(error)", pipeEnded: true))
             }
+            try? stdout.close()
             sink.finish()
         }
         Task { for await event in events { await deliver(event) } }

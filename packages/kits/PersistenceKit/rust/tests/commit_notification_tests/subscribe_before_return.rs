@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `observe` and `observe_blobs` subscriptions are live when they return (K-258).
 
 use persistence_kit::{BlobEvent, StorageEvent};

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The operator matrix, In with a Null member, and composition over UNKNOWN; each cell set runs on both stores.
 
 use super::*;
@@ -136,13 +137,13 @@ on_both_stores!(
     ALL
 );
 
-/// `IsNull` and `IsNotNull` are never UNKNOWN: an absent column and a stored
-/// Null both count as NULL, and `Not` flips them.
 fn null_test_cells(c: &mut Cells) {
     let p = StoragePredicate::IsNull(col("t"));
     c.both("IsNull(t)", p, &["absent", "null"], &["val", "other"]);
     let p = StoragePredicate::IsNotNull(col("t"));
     c.both("IsNotNull(t)", p, &["val", "other"], &["absent", "null"]);
+    let p = StoragePredicate::IsText(col("t"));
+    c.both("IsText(t) text column", p, &["val", "other"], &["absent", "null"]);
 }
 on_both_stores!(
     row_store_matrix_is_null,

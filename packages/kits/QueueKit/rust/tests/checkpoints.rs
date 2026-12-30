@@ -1,4 +1,6 @@
 #![cfg(feature = "persistencekit")]
+// codechi:test rit
+use crate::kit_job_support::make_kit;
 use persistence_kit::inmemory::InMemoryStorage;
 use persistence_kit::{BackendConfiguration, EstateConfiguration};
 use queuekit::{
@@ -8,12 +10,7 @@ use std::sync::Arc;
 
 #[test]
 fn checkpoint_cas_is_retained_and_not_runnable() {
-    let storage = Arc::new(InMemoryStorage::new(EstateConfiguration::new(
-        uuid::Uuid::new_v4(),
-        BackendConfiguration::InMemory,
-    )));
-    PersistenceKitBackend::open_schema(storage.as_ref()).unwrap();
-    let queue = QueueKit::new(PersistenceKitBackend::new(storage));
+    let queue = make_kit();
     let store = QueueCheckpointStore::new(&queue).unwrap();
     let id = JobId("checkpoint".into());
     let stream = StreamId("checkpoints".into());
@@ -43,16 +40,9 @@ fn checkpoint_cas_is_retained_and_not_runnable() {
     );
 }
 
-/// `delete` removes a retained checkpoint outright, so a permanently-retired
-/// subject (an expunged source) does not keep its checkpoint row forever.
 #[test]
 fn delete_removes_retained_checkpoint() {
-    let storage = Arc::new(InMemoryStorage::new(EstateConfiguration::new(
-        uuid::Uuid::new_v4(),
-        BackendConfiguration::InMemory,
-    )));
-    PersistenceKitBackend::open_schema(storage.as_ref()).unwrap();
-    let queue = QueueKit::new(PersistenceKitBackend::new(storage));
+    let queue = make_kit();
     let store = QueueCheckpointStore::new(&queue).unwrap();
     let id = JobId("checkpoint".into());
     let stream = StreamId("checkpoints".into());
@@ -83,17 +73,9 @@ fn delete_removes_retained_checkpoint() {
     );
 }
 
-/// `delete` must not touch a different job's checkpoint on the same stream:
-/// the predicate scopes on (id, stream, status == "checkpoint") exactly as
-/// `read` and `compare_and_swap` do.
 #[test]
 fn delete_is_scoped_to_exact_id() {
-    let storage = Arc::new(InMemoryStorage::new(EstateConfiguration::new(
-        uuid::Uuid::new_v4(),
-        BackendConfiguration::InMemory,
-    )));
-    PersistenceKitBackend::open_schema(storage.as_ref()).unwrap();
-    let queue = QueueKit::new(PersistenceKitBackend::new(storage));
+    let queue = make_kit();
     let store = QueueCheckpointStore::new(&queue).unwrap();
     let stream = StreamId("checkpoints".into());
     let target_id = JobId("target".into());
@@ -166,17 +148,9 @@ fn same_subject_in_distinct_streams_and_legacy_rows_remains_independent() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-/// Two streams may use the same checkpoint id (`state`, `cursor`): the row key
-/// is stream-qualified, so the second stream's first swap is an insert that
-/// own payload.
 #[test]
 fn same_checkpoint_id_on_two_streams_does_not_collide() {
-    let storage = Arc::new(InMemoryStorage::new(EstateConfiguration::new(
-        uuid::Uuid::new_v4(),
-        BackendConfiguration::InMemory,
-    )));
-    PersistenceKitBackend::open_schema(storage.as_ref()).unwrap();
-    let queue = QueueKit::new(PersistenceKitBackend::new(storage));
+    let queue = make_kit();
     let store = QueueCheckpointStore::new(&queue).unwrap();
     let id = JobId("state".into());
     let refresh = StreamId("p05-container-refresh".into());
@@ -191,20 +165,12 @@ fn same_checkpoint_id_on_two_streams_does_not_collide() {
     assert_eq!(store.read(&id, &refresh).unwrap().as_deref(), Some(&b"dirty"[..]));
 }
 
-/// The keyed read returns only the named checkpoints of the named stream,
-/// across more than one query chunk, and omits absent ids; `has_checkpoint`
-/// answers the prefix probe per stream.
 // slow: 451 checkpoints is the floor: IDS_PER_QUERY of 450 (rust/src/checkpoint/ids_per_query.rs:6) plus one, crossing the keyed-read chunk.
 // Its cost is PersistenceKit InMemory (whole-state clone per transaction, inmemory.rs:813; linear IN-list checks per candidate row, inmemory.rs:2045), reported to that lane (QueueKit NOTE #9667).
 #[test]
 fn keyed_payload_read_and_prefix_probe() {
     use queuekit::{CheckpointPrecondition, QueueCheckpointWrite};
-    let storage = Arc::new(InMemoryStorage::new(EstateConfiguration::new(
-        uuid::Uuid::new_v4(),
-        BackendConfiguration::InMemory,
-    )));
-    PersistenceKitBackend::open_schema(storage.as_ref()).unwrap();
-    let queue = QueueKit::new(PersistenceKitBackend::new(storage));
+    let queue = make_kit();
     let store = QueueCheckpointStore::new(&queue).unwrap();
     let stream = StreamId("keyed".into());
     let other = StreamId("other".into());

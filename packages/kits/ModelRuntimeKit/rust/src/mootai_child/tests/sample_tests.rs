@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Memory samples never wait (S-173), and a start waits for a graceful stop (S-191).
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -63,7 +64,7 @@ fn a_sample_during_a_held_graceful_stop_returns_promptly() {
     let _release = ReleaseOnDrop(root.join("release"));
     frames(&[ack(1, "p")], root, "ack.bin");
     let mootai = child_with(r#"echo $$ > "$0/pid"; next; /bin/cat "$0/ack.bin"; /bin/cat > /dev/null; /usr/bin/touch "$0/eof"; while [ ! -e "$0/release" ]; do /bin/sleep 0.02; done"#,
-        root, MootAIChildLimits::new(1, 0, 0), None, None);
+        root, MootAIChildLimits::new(1, 0), None, None);
     let backend = mootai.backend(&descriptor("p"), None).unwrap();
     assert!(eventually(|| root.join("eof").exists()), "the idle exit did not close the child's stdin");
     let pid = std::fs::read_to_string(root.join("pid")).unwrap();

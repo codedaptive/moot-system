@@ -1,3 +1,4 @@
+// codechi:test zut
 //! B1 to B15: the guard-only builder `pre_encryption_aside`, compared byte for byte.
 
 use crate::*;
@@ -13,6 +14,7 @@ fn aside_for(input: &str) -> Option<OsString> {
 }
 
 /// B1. A plain absolute name gets the suffix appended to its file name.
+#[cfg(unix)]
 #[test]
 fn aside_builder_plain_name() {
     assert_eq!(
@@ -23,6 +25,7 @@ fn aside_builder_plain_name() {
 
 /// B2. A trailing separator is not a component. The aside names the file, not an empty
 /// name after the separator.
+#[cfg(unix)]
 #[test]
 fn aside_builder_trailing_separator() {
     assert_eq!(
@@ -32,6 +35,7 @@ fn aside_builder_trailing_separator() {
 }
 
 /// B3. A trailing `.` component is dropped.
+#[cfg(unix)]
 #[test]
 fn aside_builder_trailing_dot() {
     assert_eq!(
@@ -41,6 +45,7 @@ fn aside_builder_trailing_dot() {
 }
 
 /// B4. A doubled separator leaves an empty component, which is dropped.
+#[cfg(unix)]
 #[test]
 fn aside_builder_double_separator() {
     assert_eq!(
@@ -50,6 +55,7 @@ fn aside_builder_double_separator() {
 }
 
 /// B5. An interior `.` component is dropped.
+#[cfg(unix)]
 #[test]
 fn aside_builder_interior_dot() {
     assert_eq!(
@@ -60,6 +66,7 @@ fn aside_builder_interior_dot() {
 
 /// B6. An interior `..` is kept as written. The kernel resolves it at the probe, so the
 /// aside stays in the directory the path names, not in one the text reduces to.
+#[cfg(unix)]
 #[test]
 fn aside_builder_keeps_interior_dotdot() {
     assert_eq!(
@@ -69,18 +76,21 @@ fn aside_builder_keeps_interior_dotdot() {
 }
 
 /// B7. A trailing `..` names a directory, not a file, so there is no aside.
+#[cfg(unix)]
 #[test]
 fn aside_builder_trailing_dotdot_has_no_aside() {
     assert_eq!(aside_for("/d/estate.sqlite/.."), None);
 }
 
 /// B8. `/d/..` ends in `..`, so it has no aside.
+#[cfg(unix)]
 #[test]
 fn aside_builder_parent_of_directory_has_no_aside() {
     assert_eq!(aside_for("/d/.."), None);
 }
 
 /// B9. The root has no file name, so there is no aside.
+#[cfg(unix)]
 #[test]
 fn aside_builder_root_has_no_aside() {
     assert_eq!(aside_for("/"), None);
@@ -95,6 +105,7 @@ fn aside_builder_empty_path_has_no_aside() {
 /// B11. A relative path is joined to the current directory first, so the aside is
 /// absolute. The test reads the current directory and never changes it, because the
 /// tests run in parallel.
+#[cfg(unix)]
 #[test]
 fn aside_builder_relative_joins_current_dir() {
     let cwd = std::env::current_dir().expect("the test process has a current directory");
@@ -134,6 +145,7 @@ fn aside_builder_relative_leading_dot() {
 
 /// B14. A relative path with an interior `..` joins the current directory, and the `..` is
 /// kept as written, as B6 keeps it for an absolute path.
+#[cfg(unix)]
 #[test]
 fn aside_builder_relative_keeps_interior_dotdot() {
     let cwd = std::env::current_dir().expect("the test process has a current directory");

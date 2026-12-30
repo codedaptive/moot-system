@@ -14,6 +14,7 @@ extension SQLiteBackend {
         // name before interpolation. Predicate column names are validated by
         // SQLitePredicateCompiler.compile.
         try validateSQLIdentifier(table)
+        try validateTextPredicate(table: table, predicate: predicate)
         // Pre-query row keys before deletion so notifications carry them.
         // The SQLiteBackend actor serializes all operations, so no interleaving
         // is possible between this SELECT and the DELETE.

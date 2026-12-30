@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Local writes to a fenced key, across a reopen and beside a re-added key.
 
 use super::fixtures::*;

@@ -75,6 +75,6 @@ pub(super) fn open_keyed(
     failures: &mut Vec<String>,
 ) -> bool {
     let primary_key: Vec<String> = primary_key.iter().map(|column| column.to_string()).collect();
-    let schema = SchemaDeclaration::new(KIT, 1, vec![TableDeclaration::new(table, columns, primary_key)]);
+    let schema = SchemaDeclaration::new(table, 1, vec![TableDeclaration::new(table, columns, primary_key)]);
     ok(failures, &format!("{label}: open"), storage.open(&schema)).is_some()
 }

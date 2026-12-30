@@ -77,10 +77,13 @@ struct TimestampRangeVectorTests {
         try expectSeconds("1e0000000000000000000003", 1000)
     }
 
-    /// Forty trailing zeros in the fraction carry no value, so the literal is 1000.
-    @Test("decodeAcceptsLongZeroFraction: a fraction of forty zeros is still the integer 1000")
-    func decodeAcceptsLongZeroFraction() throws {
-        try expectSeconds("1000." + String(repeating: "0", count: 40), 1000)
+    @Test("decodeAcceptsLongZeroFraction: long zero digits preserve the whole value", arguments: [
+        ("decodeAcceptsLongZeroFraction", "1000." + String(repeating: "0", count: 40), 1000.0),
+        ("decodeAcceptsTenThousandZeroFraction", "1." + String(repeating: "0", count: 10_000), 1.0),
+        ("decodeAcceptsZeroWithLongPaddedNegativeExponent", "-0e-" + String(repeating: "0", count: 10_000) + "127", 0.0),
+    ])
+    func decodeAcceptsLongZeroFraction(_ name: String, _ payload: String, _ expected: Double) throws {
+        try expectSeconds(payload, expected)
     }
 
     @Test("decodeAcceptsNegativeZero: -0 decodes to 0 seconds")

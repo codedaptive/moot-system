@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A2: an upsert writing an undecodable `row_id` keys from the stored `row_id`.
 
 use persistence_kit::{StorageEvent, TypedValue};

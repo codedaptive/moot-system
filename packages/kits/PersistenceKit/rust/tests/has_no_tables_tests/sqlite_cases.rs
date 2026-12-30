@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The SQLite cases, in their `sqlite` module.
 
 use super::*;

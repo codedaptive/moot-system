@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `AesGcmAeadProvider` and the `AeadProvider` seam: the NIST KAT, round trips, tamper detection, and the swap proof.
 
 use super::*;

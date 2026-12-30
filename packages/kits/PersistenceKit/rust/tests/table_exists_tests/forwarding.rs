@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The forwarding wrappers answer table_exists from their inner store.
 
 use std::sync::Arc;

@@ -67,16 +67,11 @@ extension DeclaredReadsTests {
 
     /// An engine whose enable failed keeps no storage, manifest, relay or
     /// observer, so neither pairing leg writes `_fed_peers` on that storage.
-    /// Three failure points: the side-table migrate, before any side table is
-    /// declared and before the engine takes the storage handle; the peer
-    /// reload, the first step after the identity load, once it holds the
-    /// handle; and the held-record count, the last fallible step. Whether each
-    /// pairing call then succeeds or throws is not what this gate pins; only
-    /// the absence of the write is.
+    /// Failure points: side-table open, peer reload and held-record count.
     @Test("a failed enable leaves no storage for pairing")
     func failedEnableLeavesNoStorageForPairing() async throws {
         let failures: [(label: String, probe: RowOpProbeStorage)] = [
-            ("migrate refused", RowOpProbeStorage(base: try await makeRaw(), refuseMigrate: true)),
+            ("open refused", RowOpProbeStorage(base: try await makeRaw(), refuseOpen: true)),
             ("peer reload refused", RowOpProbeStorage(base: try await makeRaw(), refusing: [
                 .init(table: FederationStateActor.fedPeersTable, op: .query)])),
             ("held count refused", RowOpProbeStorage(base: try await makeRaw(), refusing: [

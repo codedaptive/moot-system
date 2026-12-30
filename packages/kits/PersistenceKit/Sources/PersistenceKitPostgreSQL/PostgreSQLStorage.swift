@@ -27,21 +27,12 @@ public final class PostgreSQLStorage: Storage, Sendable {
     /// estate ID, so every open of the same database reaches the same data.
     /// `EstateConfiguration.estateID` is not read by this backend.
     public static let estateSchemaName = "moot"
-
-    /// The schema `archiveEstateIDSchemas()` moves pre-R-10 `pk_<estate id>`
-    /// schemas' relations into, under `a_<md5>` names. Declared here so the
-    /// upgrade and this kit agree on the name. The archive creates it on the
-    /// first move; a database with no `pk_<...>` schema never gets it.
     public static let archiveSchemaName = "moot_archive"
-
-    /// The manifest table in `archiveSchemaName`: one row per archived
-    /// relation, holding its archived name, source schema, source name and
-    /// relkind.
     public static let archiveManifestTableName = "_moot_archive_manifest"
 
     public let configuration: EstateConfiguration
     let pool: PostgreSQLPool
-    let backend: PostgreSQLBackend
+    package let backend: PostgreSQLBackend
     public let rowStore: any RowStore
     public let blobStore: any BlobStore
     public let auditLog: any AuditLog
@@ -73,11 +64,9 @@ public final class PostgreSQLStorage: Storage, Sendable {
         let backend = PostgreSQLBackend(
             pool: pool, encryptionConfig: configuration.encryptionConfig, observerRegistry: registry)
         self.backend = backend
-        let baseRowStore = PostgreSQLRowStore(backend: backend)
+        let forms = pool.secretForms
+        let baseRowStore = PostgreSQLRedactingRowStore(inner: PostgreSQLRowStore(backend: backend), forms: forms)
         self.observer = PostgreSQLObserver(registry: registry)
-        // Wrap in the LRU hot-tier decorator when caching is enabled. The
-        // disabled path (the default) hands out the plain row store —
-        // callers receive an `any RowStore` either way.
         if configuration.cacheConfig.enabled {
             let cache = CachingRowStore(backing: baseRowStore, config: configuration.cacheConfig)
             self.rowStore = cache
@@ -86,7 +75,7 @@ public final class PostgreSQLStorage: Storage, Sendable {
             self.rowStore = baseRowStore
             self.cacheInvalidator = nil
         }
-        self.blobStore = PostgreSQLBlobStore(backend: backend)
-        self.auditLog = PostgreSQLAuditLog(backend: backend)
+        self.blobStore = PostgreSQLRedactingBlobStore(inner: PostgreSQLBlobStore(backend: backend), forms: forms)
+        self.auditLog = PostgreSQLRedactingAuditLog(inner: PostgreSQLAuditLog(backend: backend), forms: forms)
     }
 }

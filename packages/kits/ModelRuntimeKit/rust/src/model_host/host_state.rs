@@ -1,8 +1,9 @@
 use std::any::Any;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use crate::ModelRuntimeBackend;
 use super::{Flights, HostedPairScorer, HostedSpanEncoder, ModelLoadStatus};
+use super::host_state_landed::Landed;
 
 #[derive(Default)]
 pub(super) struct HostState {
@@ -26,4 +27,6 @@ pub(super) struct HostState {
     // in flight. A load whose package carries a mark newer than the epoch it captured is
     // discarded; a load listed after the mark captured an epoch at least as new.
     pub(super) backend_discards: HashMap<String, u64>,
+    pub(super) landed: HashMap<String, Landed>,
+    pub(super) compile_waits: HashSet<String>,
 }

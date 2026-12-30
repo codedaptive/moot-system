@@ -21,6 +21,31 @@ name = "integration"
 path = "tests/integration/non_utf8_library_path_tests.rs"
 test = false
 
+[[test]]
+name = "winml_install"
+path = "tests/integration/winml_install_tests.rs"
+test = false
+
+[[test]]
+name = "winml_provider_lists"
+path = "tests/integration/winml_provider_lists_tests.rs"
+test = false
+
+[[test]]
+name = "winml_session_placement"
+path = "tests/integration/winml_session_placement_tests.rs"
+test = false
+
+[[test]]
+name = "winml_no_catalog_gap"
+path = "tests/integration/winml_no_catalog_gap_tests.rs"
+test = false
+
+[[test]]
+name = "model_file_refusal_class"
+path = "tests/integration/model_file_refusal_class_tests.rs"
+test = false
+
 [dependencies]
 # ort: the ONNX Runtime binding. CorpusKit's and ModelRuntimeKit's providers both
 # pin this exact version (`=2.0.0-rc.10`) in their own dependency tables. The pins

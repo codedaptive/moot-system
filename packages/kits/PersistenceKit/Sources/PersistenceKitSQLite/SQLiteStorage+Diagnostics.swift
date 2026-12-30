@@ -30,6 +30,10 @@ extension SQLiteStorage {
         await backend.setTransactionObserver(observer)
     }
 
+    func setSkipSummarySink(_ sink: LenientScanSkipSink?) async {
+        await backend.setSkipSummarySink(sink)
+    }
+
     /// Test seam: transaction openers parked on the gate, not plain writes.
     /// Tests poll queue state instead of sleeping; production never reads it.
     func gateWaiterCount() async -> Int {

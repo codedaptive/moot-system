@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The PostgreSQL row WHERE seam's declared-column lookups, without a server.
 
 use super::*;

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: the DB file refuses a symlink and is created owner-only.
 
 use super::*;

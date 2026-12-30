@@ -1,23 +1,16 @@
 import Testing
 import PersistenceKit
 import ObserverSink
+@testable import ObserverSinkSchemaMigrations
 
-/// Every schema declaration this target ships has a migration ladder that ends
-/// exactly at its declared version (PERSISTENCEKIT_SPEC I-7,
-/// `SchemaDeclaration.ladderEndsAtDeclaredVersion`). A ladder that stopped
-/// below would let the runner stamp the declared version past operations that
-/// never ran. A new declaration joins the list in the test below.
 @Suite("Schema ladders end at their declared versions")
 struct SchemaLadderEndTests {
 
     @Test func everyLadderEndsAtItsDeclaredVersion() {
-        let declarations: [(String, SchemaDeclaration)] = [
-            ("StatsStore", StatsStore.schema),
-        ]
-        for (name, declaration) in declarations {
-            let end = declaration.migrations.map(\.toVersion).max()
-            #expect(declaration.ladderEndsAtDeclaredVersion,
-                    "\(name): declared \(declaration.version), ladder ends at \(end.map(String.init) ?? "none")")
-        }
+        let ladder = StatsStoreLadder.declaration
+        #expect(StatsStore.schema.migrations.isEmpty)
+        #expect(ladder.migrations.map(\.fromVersion) == [1, 2, 3, 4, 5, 6])
+        #expect(ladder.migrations.map(\.toVersion) == [2, 3, 4, 5, 6, 7])
+        #expect(ladder.ladderEndsAtDeclaredVersion)
     }
 }

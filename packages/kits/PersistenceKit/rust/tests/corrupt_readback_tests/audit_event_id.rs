@@ -1,3 +1,4 @@
+// codechi:test rit
 //! A corrupt audit `event_id` returns an error, not the nil UUID.
 
 use crate::common;

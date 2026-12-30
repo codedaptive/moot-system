@@ -1,3 +1,4 @@
+// codechi:test zut
 //! T5 to T9: dangling links at the aside and the canonical path, a directory at the
 //! canonical path, and the stat and lstat errors that pass or refuse.
 

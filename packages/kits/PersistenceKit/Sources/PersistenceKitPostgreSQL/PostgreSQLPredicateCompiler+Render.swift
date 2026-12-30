@@ -57,7 +57,7 @@ extension PostgreSQLPredicateCompiler {
         case .isNull(let c):
             try validateSQLIdentifier(c.name)
             return "\"\(c.name)\" IS NULL"
-        case .isNotNull(let c):
+        case .isNotNull(let c), .isText(let c):
             try validateSQLIdentifier(c.name)
             return "\"\(c.name)\" IS NOT NULL"
         case .in(let c, let values):

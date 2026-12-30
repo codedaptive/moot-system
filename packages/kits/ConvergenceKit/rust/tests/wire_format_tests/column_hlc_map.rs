@@ -1,3 +1,4 @@
+// codechi:test rit
 use convergence_kit::{ColumnHLCMap, PackedHLC};
 
 // ── ColumnHLCMap wire-format tests (B-8 / C-8 cross-port parity) ─────────

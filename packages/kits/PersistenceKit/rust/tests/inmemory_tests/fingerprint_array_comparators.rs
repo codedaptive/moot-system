@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Comparator coverage for fingerprint and array values (Eq, Neq, In).
 
 use super::*;

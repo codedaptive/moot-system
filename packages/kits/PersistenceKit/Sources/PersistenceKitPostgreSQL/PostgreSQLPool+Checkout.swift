@@ -92,7 +92,12 @@ extension PostgreSQLPool {
     }
 
     private func openConnection() async throws -> PostgresConnection {
-        let config = try Self.parseConnectionString(connectionString)
+        let config: PostgresConnection.Configuration
+        do {
+            config = try Self.parseConnectionString(connectionString)
+        } catch {
+            throw postgresRedacted(error, secretForms)
+        }
         do {
             let conn = try await PostgresConnection.connect(
                 on: eventLoopGroup.next(),
@@ -100,10 +105,6 @@ extension PostgreSQLPool {
                 id: Int.random(in: 0..<Int.max),
                 logger: Logger(label: "storagekit.postgres")
             )
-            // Make sure the estate schema exists (first connection only),
-            // then pin this connection to it, keeping `public` on the path
-            // for shared extensions. Close on failure so a half-set-up
-            // connection never deinits unclosed.
             let lg = Logger(label: "storagekit.postgres")
             do {
                 if !estateSchemaReady {
@@ -117,7 +118,18 @@ extension PostgreSQLPool {
             }
             return conn
         } catch {
-            throw StorageError.backendError(underlying: "PostgreSQL connect failed: \(error)")
+            throw StorageError.backendError(underlying: "PostgreSQL connect failed: " + Self.connectFailureReason(error))
+                .redactingPostgresSecrets(secretForms)
         }
+    }
+
+    private static func connectFailureReason(_ error: any Error) -> String {
+        guard let psqlError = error as? PSQLError else { return "\(error)" }
+        if let message = psqlError.serverInfo?[.message] {
+            return postgresServerErrorText(sqlState: psqlError.serverInfo?[.sqlState] ?? "", message: message)
+        }
+        let code = String(describing: psqlError.code)
+        guard let underlying = psqlError.underlying else { return code }
+        return code + ": " + String(describing: underlying)
     }
 }

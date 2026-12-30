@@ -1,3 +1,4 @@
+// codechi:test zit
 //! ECHILD, a failed launch, a stop thread that unwinds, and a busy child handle.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -159,7 +160,7 @@ fn a_stop_thread_unwind_defers_death_reports_to_the_next_lifecycle_call() {
     let report: MootAIDeathReport = Arc::new(move |package| {
         recorded.lock().unwrap().push((package.package_id.clone(), std::thread::panicking()));
     });
-    let mootai = MootAIChild::new("/bin/sleep", vec!["30".into()], MootAIChildLimits::new(0, 0, 1), Some(report)).unwrap();
+    let mootai = model_child("/bin/sleep", vec!["30".into()], MootAIChildLimits::new(0, 0), None, Some(report));
     mootai.set_graceful_exit(REAP_DEADLINE);
     let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     mootai.set_reap_hold(Arc::new(move || {

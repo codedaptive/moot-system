@@ -17,39 +17,25 @@ import SubstrateTypes
 import PersistenceKit
 import PersistenceKitInMemory
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 private let streamA = StreamID(rawValue: "encode")
 private let streamB = StreamID(rawValue: "import")
 
-private func job(_ seq: Int, stream: StreamID) -> Job {
-    Job(
-        id: JobID(rawValue: String(format: "job-%04d", seq)),
-        streamID: stream,
-        submittedAt: HLC(
-            physicalTime: 1_700_000_000_000 + Int64(seq),
-            logicalCount: 0, nodeID: 1),
-        priority: 50,
-        payload: Data("payload-\(seq)".utf8),
-        extensions: [:])
-}
-
 @Suite("QueueBackend in-flight count")
 struct InFlightCountTests {
 
-    /// 2 claimed + 1 pending. In flight: A=3, B=2.
     private func mixedQueue() async throws -> PersistenceKitBackend {
         let backend = try await makeInMemoryPersistenceKitBackend()
         var seq = 0
         func next() -> Int { seq += 1; return seq }
-        for _ in 0..<4 { try await backend.write(job(next(), stream: streamA)) }
-        for _ in 0..<2 { try await backend.write(job(next(), stream: streamB)) }
-        // Claim every currently-new job, then finish one A job.
+        for _ in 0..<4 { try await backend.write(numberedJob(next(), stream: streamA)) }
+        for _ in 0..<2 { try await backend.write(numberedJob(next(), stream: streamB)) }
         let claimed = try await backend.drainAvailable(limit: 100_000)
         let firstA = claimed.first { $0.job.streamID == streamA }!
         try await backend.complete(firstA.job.id, status: .done, artifacts: [])
-        // Fresh pending work on both streams after the claim.
-        for _ in 0..<2 { try await backend.write(job(next(), stream: streamA)) }
-        try await backend.write(job(next(), stream: streamB))
+        for _ in 0..<2 { try await backend.write(numberedJob(next(), stream: streamA)) }
+        try await backend.write(numberedJob(next(), stream: streamB))
         return backend
     }
 

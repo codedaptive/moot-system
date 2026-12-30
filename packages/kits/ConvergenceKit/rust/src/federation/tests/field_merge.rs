@@ -1,3 +1,4 @@
+// codechi:test rit
 //! `field_lww_merge` per-column outcomes: disjoint, newest, stale, tie, commutativity, row-grain fallback.
 //! Past 150 lines: the tests of one behaviour, `field_lww_merge`'s per-column outcome, under the 300-line limit for test files.
 

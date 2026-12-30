@@ -103,6 +103,44 @@ struct PostgreSQLStorageParityTests {
         #expect(text.hasSuffix(" sql=SELECT 1"))
     }
 
+    @Test(arguments: [
+        ("22001", "value too long for type character varying(3): 'secret'", nil,
+         .backendError(underlying: "SQLSTATE 22001 (message withheld: it can quote row values)"), "secret"),
+        ("23503", "foreign key violation", nil,
+         .backendError(underlying: "SQLSTATE 23503 (message withheld: it can quote row values)"), nil),
+        ("22P02", nil, nil,
+         .backendError(underlying: "SQLSTATE 22P02 (message withheld: it can quote row values)"), nil),
+        ("42601", "syntax error at or near \"x\"", nil,
+         .backendError(underlying: "syntax error at or near \"x\""), nil),
+        ("23505", "duplicate key value contains 'secret'", "items",
+         .duplicateKey(table: "items", key: "(unique constraint)"), nil),
+        ("P0001", "table ledger is append-only", nil,
+         .appendOnlyViolation(table: "ledger"), nil),
+        (nil, "server message", nil, nil, nil),
+        ("42601", nil, nil, nil, nil),
+    ] as [(String?, String?, String?, StorageError?, String?)])
+    func serverStorageErrorMapsSQLState(
+        sqlState: String?, message: String?, tableName: String?, expected: StorageError?, forbidden: String?
+    ) {
+        let result = postgresServerStorageError(sqlState: sqlState, message: message, tableName: tableName)
+        #expect(result == expected)
+        if let forbidden, case .backendError(let text)? = result {
+            #expect(!text.contains(forbidden))
+        }
+    }
+
+    @Test(arguments: [
+        ("22001", "value too long for type character varying(3): 'secret'", "SQLSTATE 22001 (message withheld: it can quote row values)"),
+        ("23505", "duplicate key value violates unique constraint \"t_pkey\"", "SQLSTATE 23505 (message withheld: it can quote row values)"),
+        ("3D000", "database \"estate\" does not exist", "database \"estate\" does not exist"),
+        ("28P01", "password authentication failed for user \"moot\"", "password authentication failed for user \"moot\""),
+        ("02000", "no data", "no data"),
+        ("", "server closed", "server closed")
+    ])
+    func serverErrorTextWithholds22And23(sqlState: String, message: String, expected: String) {
+        #expect(postgresServerErrorText(sqlState: sqlState, message: message) == expected)
+    }
+
     // MARK: - Live
 
     private static let schema = SchemaDeclaration(

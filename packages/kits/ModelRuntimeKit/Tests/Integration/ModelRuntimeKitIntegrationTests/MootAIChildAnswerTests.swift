@@ -17,7 +17,7 @@ struct ErrorAnswerRow: Sendable, CustomTestStringConvertible {
 
 /// What the child answers: a named runtime failure, its own error answers, a
 /// generation, and the answers that are out of protocol.
-@Suite("MootAIChild answers")
+@Suite("MootAIChild answers", .processQuiet(.shared))
 struct MootAIChildAnswerTests: MootAIChildFixtures {
 
 /// A named reserved marker reaches the caller as that `RuntimeFailure`,

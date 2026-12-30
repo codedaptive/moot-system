@@ -1,3 +1,4 @@
+import PersistenceKitSchemaMigrations
 import Foundation
 import PersistenceKit
 import PersistenceKitSQLite
@@ -7,7 +8,7 @@ import Testing
 
 @Suite(.persistenceScratchDirectory)
 struct SQLiteMigrateHLCColumnsIntegrationTests: WithIndicesDroppedFixture {
-    @Test func migrateBackfillsHLCColumnsWithoutOpen() async throws {
+    @Test func upgradeStorageLayoutBackfillsHLCColumnsWithoutOpen() async throws {
         let directory = try PersistenceScratchDirectory.directory("migrate-hlc-columns")
         let migrated = directory.appendingPathComponent("migrated.sqlite")
         let opened = directory.appendingPathComponent("opened.sqlite")
@@ -48,13 +49,13 @@ struct SQLiteMigrateHLCColumnsIntegrationTests: WithIndicesDroppedFixture {
             try #require(result == SQLITE_OK)
             try #require(sqlite3_exec(db, fixture, nil, nil, nil) == SQLITE_OK)
         }
-        for (url, migrate) in [(migrated, true), (opened, false)] {
+        for (url, upgrade) in [(migrated, true), (opened, false)] {
             let storage = try SQLiteStorage(configuration: EstateConfiguration(
                 estateID: UUID(), backend: .sqlite(url: url, busyTimeout: 5),
                 encryptionConfig: .plaintext, cacheConfig: .disabled))
             do {
-                if migrate { try await storage.migrate(to: Self.schema) }
-                else { try await storage.open(schema: Self.schema) }
+                _ = try await upgradeStorageLayout(of: storage, admission: mintSchemaUpgradeAdmission())
+                if !upgrade { try await storage.open(schema: Self.schema) }
             } catch {
                 await storage.close()
                 throw error

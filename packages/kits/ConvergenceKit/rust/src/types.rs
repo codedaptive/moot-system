@@ -7,6 +7,7 @@ mod sync_direction;
 mod sync_direction_display;
 mod sync_error;
 mod sync_error_display;
+mod sync_error_schema_refusal;
 mod sync_event;
 mod sync_manifest;
 mod sync_manifest_debug;

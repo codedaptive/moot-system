@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A commit is visible through a held row-store handle; a rollback leaves no uncommitted row cached.
 
 use persistence_kit::IsolationLevel;

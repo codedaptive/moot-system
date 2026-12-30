@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Vectors 1 to 5: a gap left by a `DELETE` keeps its rowids in a keyless table, an
 //! INTEGER PRIMARY KEY table, an indexed table, a WITHOUT ROWID table and a quoted name.
 

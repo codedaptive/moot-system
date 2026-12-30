@@ -1,3 +1,4 @@
+// codechi:test zut
 //! The PostgreSQL LIKE pattern translation (`postgres_like_pattern`), without a server.
 
 use super::*;

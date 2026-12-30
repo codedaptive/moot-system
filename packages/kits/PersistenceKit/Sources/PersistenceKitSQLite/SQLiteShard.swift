@@ -54,7 +54,8 @@ public final class SQLiteShard {
         self.url = url
         self.connection = try SQLiteConnection(
             url: url, busyTimeout: 5, keyHex: keyHex,
-            cacheSize: configuration.sqliteCacheSize, tempStore: configuration.sqliteTempStore)
+            cacheSize: configuration.sqliteCacheSize, tempStore: configuration.sqliteTempStore,
+            synchronous: configuration.sqliteSynchronous)
     }
 
     /// Execute shard DDL (CREATE TABLE ...).

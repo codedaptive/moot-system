@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `tombstone_wins` against local column HLCs, and the ColumnHLCMap wire golden.
 
 use super::*;

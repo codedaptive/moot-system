@@ -16,17 +16,11 @@ extension InMemoryStateActor {
         offset: Int?,
         columns: [String]?
     ) throws -> [StorageRow] {
-        // The projection check runs first, as it does on SQLite and PostgreSQL:
-        // a malformed table or column name fails as `invalidIdentifier` and a
-        // name the table's declaration does not carry fails as
-        // `undeclaredColumn` (S-190), so an undeclared name is refused rather
-        // than omitted from the returned row. A table that does not exist has
-        // no declaration (nil set): the check passes after the identifier
-        // checks and the not-found error below stands.
         let t = state.tables[table]
         try validateProjectedColumns(
             table: table, columns: columns ?? [],
             declared: t?.declaration.projectableColumnNames)
+        try validateTextPredicate(table: table, predicate: predicate)
         guard let t else {
             throw StorageError.invalidQuery(detail: "query: table \(table) not found")
         }
@@ -77,6 +71,7 @@ extension InMemoryStateActor {
     }
 
     func countRows(table: String, where predicate: StoragePredicate?) throws -> Int {
+        try validateTextPredicate(table: table, predicate: predicate)
         guard let t = state.tables[table] else {
             throw StorageError.invalidQuery(detail: "count: table \(table) not found")
         }
@@ -86,34 +81,13 @@ extension InMemoryStateActor {
         return t.rows.count
     }
 
-    /// The rows of `table` that `predicate` matches, with their identities, for
-    /// query, count, update and delete. A predicate the table's index answers
-    /// (`InMemoryKeyIndex.candidates`) runs on its candidates only; any other
-    /// runs on every row. The full predicate is evaluated on each row either
-    /// way, so a candidate the rest of the predicate excludes is not matched,
-    /// and `rowsEvaluated` counts each evaluation. The order is unspecified on
-    /// both paths (the candidates are a Set, the rows a Dictionary).
-    ///
-    /// The table is read inside this function, so no copy of it outlives the
-    /// call: a caller that then writes the table in place does not copy its rows.
     func matchingRows(
         table: String,
         where predicate: StoragePredicate
     ) -> [(InMemoryRowIdentity, [String: TypedValue])] {
         guard let t = state.tables[table] else { return [] }
         var matches: [(InMemoryRowIdentity, [String: TypedValue])] = []
-        if let candidates = t.keyIndex.candidates(predicate: predicate) {
-            for k in candidates {
-                guard let row = t.rows[k] else { continue }
-                rowsEvaluated += 1
-                if PredicateEvaluator.evaluate(predicate, against: row) { matches.append((k, row)) }
-            }
-        } else {
-            for (k, row) in t.rows {
-                rowsEvaluated += 1
-                if PredicateEvaluator.evaluate(predicate, against: row) { matches.append((k, row)) }
-            }
-        }
+        forEachMatchingRow(in: t, where: predicate) { matches.append(($0, $1)) }
         return matches
     }
 }

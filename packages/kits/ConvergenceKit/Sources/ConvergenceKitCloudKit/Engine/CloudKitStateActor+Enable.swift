@@ -76,10 +76,11 @@ extension CloudKitStateActor {
             )
         }
 
-        // Ensure all ConvergenceKit side tables exist (consolidated schema, B-12).
-        // CKSideSchema.ensure creates _ck_sync_meta, _ck_outbox, _ck_change_token,
-        // _ck_sync_meta_cols (fieldLevelLWW) and _ck_pending_skew.
-        try await CKSideSchema.ensure(storage: storage)
+        do {
+            try await CKSideSchema.ensure(storage: storage)
+        } catch {
+            throw SyncError.schemaUpgradeRefusal(error, context: "ensure CloudKit side schema") ?? error
+        }
 
         // Schema-skew replay.
         //

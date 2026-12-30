@@ -1,3 +1,4 @@
+// codechi:test zit
 //! B-14 wiring tests: an idle invalidator makes no wake-ups (F-5).
 
 use super::support_backends::{cache_on, fixture, IDLE_WINDOW, Backend};

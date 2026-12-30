@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Local writes record a column-HLC baseline that outranks stale remote edits.
 
 use super::*;

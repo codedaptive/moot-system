@@ -68,6 +68,7 @@ private final class DispatchSpyBackend: QueueBackend, @unchecked Sendable {
     func newestSubmittedAt(stream: StreamID) async throws -> HLC? {
         record("newestSubmittedAt(stream:)"); return nil
     }
+    func release(_ jobID: JobID, session: SessionID) async throws { record("release") }
 }
 
 @Suite("QueueBackend defaulted methods dispatch to the override through any QueueBackend")
@@ -127,5 +128,13 @@ struct ExistentialDispatchTests {
         let backend: any QueueBackend = spy
         #expect(try await backend.newestSubmittedAt(stream: StreamID(rawValue: "s")) == nil)
         #expect(spy.calls == ["newestSubmittedAt(stream:)"])
+    }
+
+    @Test("release reaches the backend's override")
+    func releaseThroughTheFacadeRunsTheConformerOverride() async throws {
+        let spy = DispatchSpyBackend()
+        let kit = QueueKit(backend: spy)
+        try await kit.release(JobID(rawValue: "j1"), session: SessionID.mint())
+        #expect(spy.calls == ["release"])
     }
 }

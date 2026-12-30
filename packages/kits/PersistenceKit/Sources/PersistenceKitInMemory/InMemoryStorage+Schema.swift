@@ -7,16 +7,9 @@ import PersistenceKit
 import SubstrateTypes
 
 extension InMemoryStorage {
-    /// Apply `schema`, evicting this storage's present-read cache on success or failure.
-    /// Emits no `TableChange`; a first open's cache is empty, so eviction is a no-op.
     public func open(schema: SchemaDeclaration) async throws {
         let caching = rowStore as? CachingRowStore
         do {
-            // Validate all SQL identifiers, then the kit ID, before any state
-            // changes, as the SQL backends do. The runner refuses a ladder hole
-            // before it changes any state, and on a failed hop restores the state from entry (first
-            // hop) or from that hop's start (later hop), whether or not the owner
-            // catches the error and commits.
             try schema.validateTableNames()
             try await stateActor.openSchema(schema)
             await caching?.invalidateAllPresent()
@@ -36,6 +29,10 @@ extension InMemoryStorage {
     public func openExisting(schema: SchemaDeclaration) async throws {
         try schema.validateTableNames()
         try await stateActor.validateExistingSchema(schema)
+    }
+
+    public func openExistingForUpgrade(schema: SchemaDeclaration) async throws {
+        try await openExisting(schema: schema)
     }
 
     /// Whether the exact table name `name` is held; see `Storage.tableExists(_:)`.
@@ -64,14 +61,6 @@ extension InMemoryStorage {
         await stateActor.schemaVersion(for: kitID)
     }
 
-    /// What the ledger records for `kitID`; see `Storage.schemaLedgerVersion(for:)`.
-    /// InMemory holds no ledger table: its ledger exists once an `open` or `migrate`
-    /// on this instance has passed SQL-identifier and kit-ID validation, and from then
-    /// on unless an enclosing transaction rolls back, which restores the whole state
-    /// and with it the absence. A never-opened instance, or one whose only open was
-    /// refused at that validation, reads `.absent`. A refusal after validation (a ladder
-    /// hole, a failed hop) leaves the ledger present, as the SQL backends' ledger DDL
-    /// does. `openExisting` does not create the ledger.
     public func schemaLedgerVersion(for kitID: String) async throws -> SchemaLedgerVersion {
         await stateActor.schemaLedgerVersion(for: kitID)
     }
@@ -84,9 +73,11 @@ extension InMemoryStorage {
         return await stateActor.renameSchemaKit(from: oldKitID, to: newKitID)
     }
 
-    /// Run migrations, evicting this storage's present-read cache on success or failure.
-    /// Evicts even if an earlier hop committed before failure; emits no `TableChange`.
     public func migrate(to schema: SchemaDeclaration) async throws {
+        try await open(schema: schema)
+    }
+
+    package func runAdmittedLadder(_ schema: SchemaDeclaration) async throws {
         let caching = rowStore as? CachingRowStore
         do {
             try schema.validateTableNames()

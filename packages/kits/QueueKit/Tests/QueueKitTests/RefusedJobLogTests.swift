@@ -12,6 +12,7 @@ import Foundation
 import SubstrateTypes
 import PersistenceKit
 import PersistenceKitInMemory
+import QueueKitSharedTestSupport
 @testable import QueueKit
 
 @Suite("Refused job log (QUEUEKIT_SPEC B-6)")
@@ -19,9 +20,7 @@ final class RefusedJobLogTests {
     let root: URL
 
     init() throws {
-        root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queuekit-refusal-log-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        root = try makeQueueRoot()
     }
 
     deinit { try? FileManager.default.removeItem(at: root) }
@@ -33,20 +32,14 @@ final class RefusedJobLogTests {
         var all: [String] { lock.lock(); defer { lock.unlock() }; return items }
     }
 
-    private func job(_ id: String, _ phys: Int64) -> Job {
-        Job(id: JobID(rawValue: id), streamID: StreamID(rawValue: "s"),
-            submittedAt: HLC(physicalTime: phys, logicalCount: 0, nodeID: 1),
-            payload: Data("ok".utf8))
-    }
-
     /// Writes a good job and a refused one whose content carries a marker; the
     /// refused one's file name is returned. File names start with the HLC, so
     /// the physical times set which file the drain reaches first; by default
     /// the good job sorts first.
     private func seed(_ fs: FilesystemBackend, goodPhys: Int64 = 1, poisonPhys: Int64 = 2)
         async throws -> String {
-        try await fs.write(job("good", goodPhys))
-        try await fs.write(job("bad", poisonPhys))
+        try await fs.write(namedJob(stream: "s", id: "good", physical: goodPhys, payload: "ok"))
+        try await fs.write(namedJob(stream: "s", id: "bad", physical: poisonPhys, payload: "ok"))
         let newDir = root.appendingPathComponent("new")
         let name = try #require(try FileManager.default.contentsOfDirectory(atPath: newDir.path)
             .first { $0.contains("bad") })

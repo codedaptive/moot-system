@@ -15,6 +15,7 @@ pub(super) struct PgRowStore {
     pub(super) schema: Arc<Mutex<SharedSchema>>,
     pub(super) observers: Arc<ObserverRegistry>,
     pub(super) encryption_config: EstateEncryptionConfig,
+    pub(super) skip_summary_sink: SharedSkipSummarySink,
 }
 
 impl RowStore for PgRowStore {
@@ -278,7 +279,7 @@ impl RowStore for PgRowStore {
             .get_mut()
             .query(&sql, &param_refs(&params))
             .map_err(|e| map_pg_err(e, table))?;
-        Ok(decode_rows(&rows, schema.as_ref(), table, &self.encryption_config, RowReadMode::Strict, false)?.0)
+        Ok(decode_rows(&rows, schema.as_ref(), table, &self.encryption_config, RowReadMode::Strict, false, &self.skip_summary_sink)?.0)
     }
 
     /// Lenient corpus scan: the same SELECT as `query`, with a row whose value
@@ -305,7 +306,7 @@ impl RowStore for PgRowStore {
             .get_mut()
             .query(&sql, &param_refs(&params))
             .map_err(|e| map_pg_err(e, table))?;
-        decode_rows(&rows, schema.as_ref(), table, &self.encryption_config, RowReadMode::SkipCorrupt, false)
+        decode_rows(&rows, schema.as_ref(), table, &self.encryption_config, RowReadMode::SkipCorrupt, false, &self.skip_summary_sink)
     }
 
     fn query_projected(
@@ -338,7 +339,7 @@ impl RowStore for PgRowStore {
             .get_mut()
             .query(&sql, &param_refs(&params))
             .map_err(|e| map_pg_err(e, table))?;
-        Ok(decode_rows(&rows, schema.as_ref(), table, &self.encryption_config, RowReadMode::Strict, injected_key_id)?.0)
+        Ok(decode_rows(&rows, schema.as_ref(), table, &self.encryption_config, RowReadMode::Strict, injected_key_id, &self.skip_summary_sink)?.0)
     }
 
     /// Projected lenient scan: the same SELECT as `query_projected`, with a
@@ -370,7 +371,7 @@ impl RowStore for PgRowStore {
             .get_mut()
             .query(&sql, &param_refs(&params))
             .map_err(|e| map_pg_err(e, table))?;
-        decode_rows(&rows, schema.as_ref(), table, &self.encryption_config, RowReadMode::SkipCorrupt, injected_key_id)
+        decode_rows(&rows, schema.as_ref(), table, &self.encryption_config, RowReadMode::SkipCorrupt, injected_key_id, &self.skip_summary_sink)
     }
 
     fn count(&self, table: &str, predicate: Option<&StoragePredicate>) -> StorageResult<usize> {
@@ -395,5 +396,17 @@ impl RowStore for PgRowStore {
             .query_one(&sql, &param_refs(&params))
             .map_err(|e| map_pg_err(e, table))?;
         read_count(&row, table)
+    }
+
+    fn count_grouped(
+        &self,
+        table: &str,
+        group_by: &crate::GroupKey,
+        predicate: Option<&StoragePredicate>,
+    ) -> StorageResult<Vec<crate::RowGroupCount>> {
+        let schema = self.schema.lock().unwrap().schema.clone();
+        pg_count_grouped(schema.as_ref(), &self.encryption_config, table, group_by, predicate, |sql, params| {
+            self.pool.checkout()?.get_mut().query(sql, &param_refs(params)).map_err(|e| map_pg_err(e, table))
+        })
     }
 }

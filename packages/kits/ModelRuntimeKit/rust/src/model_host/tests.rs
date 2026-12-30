@@ -1,4 +1,6 @@
+// codechi:test zit
 use super::*;
+use crate::quiet_backend::Quiet;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender};
 use std::sync::Barrier;
@@ -139,6 +141,25 @@ fn a_gpu_first_model_starts_at_the_gpu_and_runs_lower() {
         state: ModelLoadState::RunningLower, unit: Some(ModelComputeUnit::Gpu), reason: Some("started GPU-first (--gpu-first)".into()) }]);
 }
 
+#[test]
+fn a_start_unit_floors_the_starting_unit_and_runs_lower() {
+    use ModelComputeUnit::*;
+    let _guard = process_policy::GPU_FIRST_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let host = ModelHost::new(ModelHostLoaders::default());
+    ModelHost::adopt_start_unit(Some(Gpu));
+    let starts = [host.starting_unit("floored", NeuralEngine), host.starting_unit("floored", Gpu), host.starting_unit("floored", Cpu)];
+    host.record_placement("floored-gpu", Some(HostedPlacement { unit: Gpu, fallback_reason: None }));
+    host.record_placement("floored-cpu", Some(HostedPlacement { unit: Cpu, fallback_reason: Some("gpu: no device".into()) }));
+    ModelHost::adopt_start_unit(None);
+    assert_eq!(starts, [Gpu, Gpu, Cpu]);
+    let mut states = host.load_states();
+    states.sort_by(|a, b| a.model.cmp(&b.model));
+    assert_eq!(states, vec![
+        ModelLoadStatus { model: "floored-cpu".into(), state: ModelLoadState::RunningLower, unit: Some(Cpu), reason: Some("gpu: no device".into()) },
+        ModelLoadStatus { model: "floored-gpu".into(), state: ModelLoadState::RunningLower, unit: Some(Gpu), reason: Some("started on the gpu (--start-unit)".into()) },
+    ]);
+}
+
 /// The threads that race one first call in each single-load test.
 const CALLERS: usize = 8;
 
@@ -187,27 +208,13 @@ impl Latch {
     }
 }
 
-/// A backend that answers nothing; the single-load tests only count its loads.
-struct Quiet;
-impl ModelRuntimeBackend for Quiet {
-    fn classify(&mut self, _: &crate::ClassificationRequest, _: &AtomicBool) -> Result<crate::RuntimeClassification, crate::RuntimeFailure> {
-        Err(crate::RuntimeFailure::UnsupportedPackage)
-    }
-    fn generate(&mut self, _: &crate::StructuredGenerationRequest, _: &AtomicBool) -> Result<crate::RuntimeGeneration, crate::RuntimeFailure> {
-        Err(crate::RuntimeFailure::UnsupportedPackage)
-    }
-    fn observed_memory(&self, now_millis: i64) -> crate::RuntimeMemorySample {
-        crate::RuntimeMemorySample { resident_bytes: None, worker_bytes: None, sampled_at_millis: now_millis }
-    }
-    fn unload(&mut self) {}
-}
-
-/// A descriptor for package `package_id`; the loader stubs read only its `package_id`.
-fn descriptor(package_id: &str) -> ModelPackageDescriptor {
-    serde_json::from_value(serde_json::json!({"packageID": package_id, "checkpointRevision": "r", "assets": [],
+fn descriptor(revision: &str) -> ModelPackageDescriptor {
+    let mut descriptor: ModelPackageDescriptor = serde_json::from_str(&serde_json::json!({"packageID": "", "checkpointRevision": revision, "assets": [],
         "tokenizerHash": "", "architecture": "a", "precision": "fp16", "backendABI": "b", "adapterVersion": "v",
         "supportedTaskKinds": ["classification"], "languages": ["en"], "inputLimit": 1, "outputLimit": 0,
-        "installedBytes": 0, "estimatedPeakBytes": 1})).unwrap()
+        "installedBytes": 0, "estimatedPeakBytes": 1}).to_string()).unwrap();
+    descriptor.package_id = descriptor.derived_package_id().unwrap();
+    descriptor
 }
 
 /// The hosted model the concurrent first callers share; `Arc::ptr_eq` tells the instances apart.
@@ -406,8 +413,6 @@ fn a_hosted_model_joiner_of_another_type_gets_the_load_failure() {
     assert_eq!(other_makes.load(Ordering::SeqCst), 0, "the other type's make never ran");
 }
 
-/// A backend whose first load fails reaches every caller that joined it,
-/// leaves the package off, and after `unload_backend` loads again.
 #[test]
 fn a_failed_load_reaches_every_joined_caller_and_a_forgotten_backend_loads_again() {
     let latch = Arc::new(Latch::new());
@@ -415,7 +420,6 @@ fn a_failed_load_reaches_every_joined_caller_and_a_forgotten_backend_loads_again
     let loaders = ModelHostLoaders {
         backends: Some(Box::new(move |_: &ModelPackageDescriptor, _: Option<&str>|
             -> Result<(Box<dyn ModelRuntimeBackend>, Option<HostedPlacement>), ModelHostError> {
-            // The first invocation fails; a later one (after the forget below) succeeds.
             if loader.enter() == 1 {
                 return Err(ModelHostError::Failed("broken".into()));
             }
@@ -440,12 +444,12 @@ fn a_failed_load_reaches_every_joined_caller_and_a_forgotten_backend_loads_again
         Err(error) => *error == loader_error || matches!(error, ModelHostError::Unavailable { .. }),
         Ok(()) => false,
     }), "every caller got the loader's error or unavailable: {results:?}");
-    let state = host.load_states().into_iter().find(|s| s.model == "judge-pkg").map(|s| s.state);
+    let state = host.load_states().into_iter().find(|s| s.model == desc.package_id).map(|s| s.state);
     assert_eq!(state, Some(ModelLoadState::Off));
-    host.unload_backend("judge-pkg");
+    host.unload_backend(&desc.package_id);
     host.load_backend(&desc, None).expect("a forgotten backend loads again");
     assert_eq!(latch.calls(), 2, "the forgotten backend's loader ran again");
-    let state = host.load_states().into_iter().find(|s| s.model == "judge-pkg").map(|s| s.state);
+    let state = host.load_states().into_iter().find(|s| s.model == desc.package_id).map(|s| s.state);
     assert_eq!(state, Some(ModelLoadState::Running));
 }
 
@@ -519,16 +523,6 @@ impl ModelRuntimeBackend for Counted {
     }
 }
 
-/// `unload_all_within` runs while a backend load is held open with joiners waiting
-/// on it. The load is discarded: the leader and every joiner get `Unloaded`, the
-/// backend it produced is unloaded, nothing is stored or recorded, and the
-/// package loads again on the next call. The ordering uses channels and the
-/// flight's reference count, never a sleep: the stored backend `other`
-/// signals its unload, which `unload_all_within` makes after it marks the load
-/// discarded and before it waits for the load. While the held load is still
-/// gated, `unload_all_within` must be holding the flight to wait on it, not returned;
-/// the unloader is then joined before the callers, and the held backend is
-/// already unloaded when it returns.
 #[test]
 fn unload_all_discards_a_backend_load_in_flight_and_fails_its_callers() {
     let (entered, on_entered) = channel::<()>();
@@ -538,18 +532,15 @@ fn unload_all_discards_a_backend_load_in_flight_and_fails_its_callers() {
     let held_unloads = Arc::new(AtomicUsize::new(0));
     let other_unloads = Arc::new(AtomicUsize::new(0));
     let (counted_loads, counted_held, counted_other) = (Arc::clone(&loads), Arc::clone(&held_unloads), Arc::clone(&other_unloads));
-    // A Receiver is not Sync, and a loader must be Sync, so every Receiver here sits behind
-    // a Mutex; the Senders are wrapped too, though Sync does not require it.
     let (entered, gate, other_unloaded) = (Mutex::new(entered), Mutex::new(gate), Mutex::new(other_unloaded));
     let loaders = ModelHostLoaders {
         backends: Some(Box::new(move |descriptor: &ModelPackageDescriptor, _: Option<&str>|
             -> Result<(Box<dyn ModelRuntimeBackend>, Option<HostedPlacement>), ModelHostError> {
             let placement = Some(HostedPlacement { unit: ModelComputeUnit::NeuralEngine, fallback_reason: None });
-            if descriptor.package_id == "other" {
+            if descriptor.checkpoint_revision == "other" {
                 let signal = other_unloaded.lock().unwrap_or_else(|p| p.into_inner()).clone();
                 return Ok((Box::new(Counted { unloads: Arc::clone(&counted_other), signal: Some(signal) }) as Box<dyn ModelRuntimeBackend>, placement));
             }
-            // The first load of `held` waits for the test's release; a later one returns at once.
             if counted_loads.fetch_add(1, Ordering::SeqCst) == 0 {
                 let _ = entered.lock().unwrap_or_else(|p| p.into_inner()).send(());
                 let _ = gate.lock().unwrap_or_else(|p| p.into_inner()).recv_timeout(Duration::from_secs(10));
@@ -559,21 +550,16 @@ fn unload_all_discards_a_backend_load_in_flight_and_fails_its_callers() {
         ..Default::default()
     };
     let host = ModelHost::new(loaders);
-    host.load_backend(&descriptor("other"), None).expect("the stored backend loads");
-    let held = descriptor("held");
-    // The map and the leader each hold the flight, and each waiting joiner holds one more.
-    let attached = || host.state().loading_backends.get("held").map_or(0, Arc::strong_count);
+    let (other, held) = (descriptor("other"), descriptor("held"));
+    host.load_backend(&other, None).expect("the stored backend loads");
+    let attached = || host.state().loading_backends.get(&held.package_id).map_or(0, Arc::strong_count);
     let (leader, joiners) = std::thread::scope(|scope| {
         let leader = scope.spawn(|| host.load_backend(&held, None));
         on_entered.recv_timeout(Duration::from_secs(10)).expect("the held load entered its loader");
         let joiners: Vec<_> = (1..CALLERS).map(|_| scope.spawn(|| host.load_backend(&held, None))).collect();
         await_until(|| attached() >= CALLERS + 1);
-        // The deadline is far past the test's release, so the load ends within it.
         let unloader = scope.spawn(|| host.unload_all_within(Duration::from_secs(60)));
         on_other_unloaded.recv_timeout(Duration::from_secs(10)).expect("unload_all_within unloaded the stored backend");
-        // `unload_all_within` either holds the flight to wait on it (one more reference) or
-        // has returned. The held load is still gated, so having returned here means
-        // it returned before the discarded load ended.
         await_until(|| unloader.is_finished() || attached() >= CALLERS + 2);
         assert!(!unloader.is_finished(), "unload_all_within returned while a discarded load was in flight");
         release.send(()).expect("the gate is open");
@@ -583,23 +569,20 @@ fn unload_all_discards_a_backend_load_in_flight_and_fails_its_callers() {
         let joiners: Vec<_> = joiners.into_iter().map(|joiner| joiner.join().unwrap()).collect();
         (leader, joiners)
     });
-    let discarded = Err(ModelHostError::Unloaded("held".into()));
+    let discarded = Err(ModelHostError::Unloaded(held.package_id.clone()));
     assert_eq!(leader, discarded, "the leader of the discarded load gets Unloaded");
     assert!(joiners.iter().all(|outcome| *outcome == discarded), "every joiner gets Unloaded: {joiners:?}");
-    assert!(host.with_backend("held", |_| ()).is_none(), "the discarded load stored nothing");
-    assert!(host.with_backend("other", |_| ()).is_none(), "the stored backend was unloaded");
+    assert!(host.with_backend(&held.package_id, |_| ()).is_none(), "the discarded load stored nothing");
+    assert!(host.with_backend(&other.package_id, |_| ()).is_none(), "the stored backend was unloaded");
     assert_eq!(held_unloads.load(Ordering::SeqCst), 1, "the backend the discarded load produced was unloaded");
     assert_eq!(other_unloads.load(Ordering::SeqCst), 1, "the stored backend was unloaded once");
     assert_eq!(host.load_states(), vec![], "no state is left for an unloaded or discarded package");
     host.load_backend(&held, None).expect("a discarded package loads again");
     assert_eq!(loads.load(Ordering::SeqCst), 2, "the discarded package's loader ran again");
-    let state = host.load_states().into_iter().find(|s| s.model == "held").map(|s| s.state);
+    let state = host.load_states().into_iter().find(|s| s.model == held.package_id).map(|s| s.state);
     assert_eq!(state, Some(ModelLoadState::Running));
 }
 
-/// `unload_backend` on a package loaded to completion unloads its backend
-/// once, stores nothing for it, forgets its state, and leaves another package's
-/// backend loaded.
 #[test]
 fn unload_backend_unloads_a_stored_backend_and_forgets_it() {
     let unloads = Arc::new(AtomicUsize::new(0));
@@ -607,7 +590,7 @@ fn unload_backend_unloads_a_stored_backend_and_forgets_it() {
     let loaders = ModelHostLoaders {
         backends: Some(Box::new(move |descriptor: &ModelPackageDescriptor, _: Option<&str>|
             -> Result<(Box<dyn ModelRuntimeBackend>, Option<HostedPlacement>), ModelHostError> {
-            let backend: Box<dyn ModelRuntimeBackend> = if descriptor.package_id == "stored" {
+            let backend: Box<dyn ModelRuntimeBackend> = if descriptor.checkpoint_revision == "stored" {
                 Box::new(Counted { unloads: Arc::clone(&counted), signal: None })
             } else {
                 Box::new(Quiet)
@@ -617,14 +600,15 @@ fn unload_backend_unloads_a_stored_backend_and_forgets_it() {
         ..Default::default()
     };
     let host = ModelHost::new(loaders);
-    host.load_backend(&descriptor("stored"), None).expect("the package loads");
-    host.load_backend(&descriptor("other"), None).expect("the other package loads");
-    host.unload_backend("stored");
+    let (stored, other) = (descriptor("stored"), descriptor("other"));
+    host.load_backend(&stored, None).expect("the package loads");
+    host.load_backend(&other, None).expect("the other package loads");
+    host.unload_backend(&stored.package_id);
     assert_eq!(unloads.load(Ordering::SeqCst), 1, "the stored backend was unloaded once");
-    assert!(host.with_backend("stored", |_| ()).is_none(), "the unloaded backend is no longer held");
-    assert!(host.with_backend("other", |_| ()).is_some(), "the other package's backend is still held");
+    assert!(host.with_backend(&stored.package_id, |_| ()).is_none(), "the unloaded backend is no longer held");
+    assert!(host.with_backend(&other.package_id, |_| ()).is_some(), "the other package's backend is still held");
     let models: Vec<_> = host.load_states().into_iter().map(|s| s.model).collect();
-    assert_eq!(models, vec!["other".to_string()], "the unloaded package's state is forgotten");
+    assert_eq!(models, vec![other.package_id], "the unloaded package's state is forgotten");
 }
 
 /// The placement the test backend loaders report: the Neural Engine, no fallback.
@@ -632,12 +616,6 @@ fn on_engine() -> Option<HostedPlacement> {
     Some(HostedPlacement { unit: ModelComputeUnit::NeuralEngine, fallback_reason: None })
 }
 
-/// `unload_backend("held")` runs while a load of `held`, with joiners waiting
-/// on it, and a load of `kept` are both held open. The `held` load is discarded:
-/// the leader and every joiner get `Unloaded`, the backend it produced is
-/// unloaded, nothing is stored or recorded for it, and it loads again on the next
-/// call. The `kept` load is left alone and stores its backend. The ordering uses
-/// channels and the flight's reference count, never a sleep.
 #[test]
 fn unload_backend_discards_that_packages_load_in_flight_and_leaves_another_alone() {
     let (held_entered, on_held_entered) = channel::<()>();
@@ -648,19 +626,16 @@ fn unload_backend_discards_that_packages_load_in_flight_and_leaves_another_alone
     let held_unloads = Arc::new(AtomicUsize::new(0));
     let kept_unloads = Arc::new(AtomicUsize::new(0));
     let (counted_loads, counted_held, counted_kept) = (Arc::clone(&held_loads), Arc::clone(&held_unloads), Arc::clone(&kept_unloads));
-    // A Receiver is not Sync, and a loader must be Sync, so every Receiver here sits behind
-    // a Mutex; the Senders are wrapped too, though Sync does not require it.
     let (held_entered, kept_entered) = (Mutex::new(held_entered), Mutex::new(kept_entered));
     let (held_gate, kept_gate) = (Mutex::new(held_gate), Mutex::new(kept_gate));
     let loaders = ModelHostLoaders {
         backends: Some(Box::new(move |descriptor: &ModelPackageDescriptor, _: Option<&str>|
             -> Result<(Box<dyn ModelRuntimeBackend>, Option<HostedPlacement>), ModelHostError> {
-            if descriptor.package_id == "kept" {
+            if descriptor.checkpoint_revision == "kept" {
                 let _ = kept_entered.lock().unwrap_or_else(|p| p.into_inner()).send(());
                 let _ = kept_gate.lock().unwrap_or_else(|p| p.into_inner()).recv_timeout(Duration::from_secs(10));
                 return Ok((Box::new(Counted { unloads: Arc::clone(&counted_kept), signal: None }) as Box<dyn ModelRuntimeBackend>, on_engine()));
             }
-            // The first load of `held` waits for the test's release; a later one returns at once.
             if counted_loads.fetch_add(1, Ordering::SeqCst) == 0 {
                 let _ = held_entered.lock().unwrap_or_else(|p| p.into_inner()).send(());
                 let _ = held_gate.lock().unwrap_or_else(|p| p.into_inner()).recv_timeout(Duration::from_secs(10));
@@ -671,8 +646,7 @@ fn unload_backend_discards_that_packages_load_in_flight_and_leaves_another_alone
     };
     let host = ModelHost::new(loaders);
     let (held, kept) = (descriptor("held"), descriptor("kept"));
-    // The map and the leader each hold the flight, and each waiting joiner holds one more.
-    let attached = || host.state().loading_backends.get("held").map_or(0, Arc::strong_count);
+    let attached = || host.state().loading_backends.get(&held.package_id).map_or(0, Arc::strong_count);
     let (leader, joiners, kept_outcome) = std::thread::scope(|scope| {
         let leader = scope.spawn(|| host.load_backend(&held, None));
         on_held_entered.recv_timeout(Duration::from_secs(10)).expect("the held load entered its loader");
@@ -680,34 +654,29 @@ fn unload_backend_discards_that_packages_load_in_flight_and_leaves_another_alone
         await_until(|| attached() >= CALLERS + 1);
         let kept_loader = scope.spawn(|| host.load_backend(&kept, None));
         on_kept_entered.recv_timeout(Duration::from_secs(10)).expect("the kept load entered its loader");
-        host.unload_backend("held");
+        host.unload_backend(&held.package_id);
         release_held.send(()).expect("the held gate is open");
         let leader = leader.join().unwrap();
         let joiners: Vec<_> = joiners.into_iter().map(|joiner| joiner.join().unwrap()).collect();
-        assert!(host.with_backend("held", |_| ()).is_none(), "the discarded load stored nothing");
+        assert!(host.with_backend(&held.package_id, |_| ()).is_none(), "the discarded load stored nothing");
         release_kept.send(()).expect("the kept gate is open");
         (leader, joiners, kept_loader.join().unwrap())
     });
-    let discarded = Err(ModelHostError::Unloaded("held".into()));
+    let discarded = Err(ModelHostError::Unloaded(held.package_id.clone()));
     assert_eq!(leader, discarded, "the leader of the discarded load gets Unloaded");
     assert!(joiners.iter().all(|outcome| *outcome == discarded), "every joiner gets Unloaded: {joiners:?}");
     assert_eq!(held_unloads.load(Ordering::SeqCst), 1, "the backend the discarded load produced was unloaded");
     assert_eq!(kept_outcome, Ok(()), "the other package's load was left alone");
-    assert!(host.with_backend("kept", |_| ()).is_some(), "the other package's backend is stored");
+    assert!(host.with_backend(&kept.package_id, |_| ()).is_some(), "the other package's backend is stored");
     assert_eq!(kept_unloads.load(Ordering::SeqCst), 0, "the other package's backend was not unloaded");
     let states: Vec<_> = host.load_states().into_iter().map(|s| (s.model, s.state)).collect();
-    assert_eq!(states, vec![("kept".to_string(), ModelLoadState::Running)], "no state is left for the discarded package");
+    assert_eq!(states, vec![(kept.package_id.clone(), ModelLoadState::Running)], "no state is left for the discarded package");
     host.load_backend(&held, None).expect("a discarded package loads again");
     assert_eq!(held_loads.load(Ordering::SeqCst), 2, "the discarded package's loader ran again");
-    let state = host.load_states().into_iter().find(|s| s.model == "held").map(|s| s.state);
+    let state = host.load_states().into_iter().find(|s| s.model == held.package_id).map(|s| s.state);
     assert_eq!(state, Some(ModelLoadState::Running));
 }
 
-/// `unload_all_within` over a backend load that does not end by itself returns once
-/// its deadline passes and reports that package abandoned. Released afterwards,
-/// the abandoned load stores and records nothing, unloads what it built, and its
-/// caller gets `Unloaded`; the package then loads again. The 50 ms deadline is
-/// the thing under test; the gate, not a sleep, holds the load open.
 #[test]
 fn unload_all_returns_by_its_deadline_and_reports_a_hung_load_abandoned() {
     let (entered, on_entered) = channel::<()>();
@@ -715,13 +684,10 @@ fn unload_all_returns_by_its_deadline_and_reports_a_hung_load_abandoned() {
     let loads = Arc::new(AtomicUsize::new(0));
     let unloads = Arc::new(AtomicUsize::new(0));
     let (counted_loads, counted_unloads) = (Arc::clone(&loads), Arc::clone(&unloads));
-    // A Receiver is not Sync, and a loader must be Sync, so every Receiver here sits behind
-    // a Mutex; the Senders are wrapped too, though Sync does not require it.
     let (entered, gate) = (Mutex::new(entered), Mutex::new(gate));
     let loaders = ModelHostLoaders {
         backends: Some(Box::new(move |_: &ModelPackageDescriptor, _: Option<&str>|
             -> Result<(Box<dyn ModelRuntimeBackend>, Option<HostedPlacement>), ModelHostError> {
-            // The first load waits for the test's release; a later one returns at once.
             if counted_loads.fetch_add(1, Ordering::SeqCst) == 0 {
                 let _ = entered.lock().unwrap_or_else(|p| p.into_inner()).send(());
                 let _ = gate.lock().unwrap_or_else(|p| p.into_inner()).recv_timeout(Duration::from_secs(10));
@@ -736,15 +702,15 @@ fn unload_all_returns_by_its_deadline_and_reports_a_hung_load_abandoned() {
         let leader = scope.spawn(|| host.load_backend(&hung, None));
         on_entered.recv_timeout(Duration::from_secs(10)).expect("the hung load entered its loader");
         let abandoned = host.unload_all_within(Duration::from_millis(50));
-        assert_eq!(abandoned, vec!["hung".to_string()], "the load still running at the deadline is reported abandoned");
+        assert_eq!(abandoned, vec![hung.package_id.clone()], "the load still running at the deadline is reported abandoned");
         assert_eq!(unloads.load(Ordering::SeqCst), 0, "the abandoned load was still running");
-        assert!(host.with_backend("hung", |_| ()).is_none(), "nothing is stored for the abandoned load");
+        assert!(host.with_backend(&hung.package_id, |_| ()).is_none(), "nothing is stored for the abandoned load");
         release.send(()).expect("the gate is open");
         leader.join().unwrap()
     });
-    assert_eq!(leader, Err(ModelHostError::Unloaded("hung".into())), "the abandoned load's caller gets Unloaded");
+    assert_eq!(leader, Err(ModelHostError::Unloaded(hung.package_id.clone())), "the abandoned load's caller gets Unloaded");
     assert_eq!(unloads.load(Ordering::SeqCst), 1, "the abandoned load unloaded what it built");
-    assert!(host.with_backend("hung", |_| ()).is_none(), "the abandoned load stored nothing when it ended");
+    assert!(host.with_backend(&hung.package_id, |_| ()).is_none(), "the abandoned load stored nothing when it ended");
     assert_eq!(host.load_states(), vec![], "the abandoned load recorded nothing");
     host.load_backend(&hung, None).expect("an abandoned package loads again");
     assert_eq!(loads.load(Ordering::SeqCst), 2, "the abandoned package's loader ran again");

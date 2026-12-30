@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: strict and skip-corrupt reads over a row with a poison timestamp.
 
 use super::*;

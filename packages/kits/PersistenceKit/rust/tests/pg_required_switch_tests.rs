@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Proves the decision every PersistenceKit live PostgreSQL test takes before it
 //! touches a server (R-259 item 4, S-168): a non-empty URL always runs, whatever
 //! the required flag says; without one, only the exact flag text "1" fails the

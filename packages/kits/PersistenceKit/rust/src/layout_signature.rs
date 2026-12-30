@@ -26,6 +26,7 @@ pub use fnv1a64_prime::FNV1A64_PRIME;
 pub use layout_signature_digest::layout_signature_digest;
 pub use layout_signature_text::layout_signature_text;
 pub use table_layout_signature_text::table_layout_signature_text;
+pub(crate) use table_layout_signature_text::column_type_name;
 
 #[cfg(test)]
 mod tests {

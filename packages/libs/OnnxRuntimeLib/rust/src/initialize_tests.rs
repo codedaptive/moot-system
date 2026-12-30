@@ -1,3 +1,4 @@
+// codechi:test zit
 use std::path::{Path, PathBuf};
 
 use crate::runtime_state::STATE;
@@ -9,6 +10,7 @@ fn relative_and_missing_paths_are_refused_before_any_load() {
         initialize(Some(Path::new("relative/libonnxruntime.dylib"))),
         Err(OnnxRuntimeError::LibraryNotFound(PathBuf::from("relative/libonnxruntime.dylib")))
     );
+    assert_eq!(initialize(Some(Path::new(""))), Err(OnnxRuntimeError::LibraryNotFound(PathBuf::new())));
     let missing = std::env::temp_dir().join("onnx-runtime-lib-missing-library.dylib");
     assert_eq!(initialize(Some(&missing)), Err(OnnxRuntimeError::LibraryNotFound(missing)));
 }

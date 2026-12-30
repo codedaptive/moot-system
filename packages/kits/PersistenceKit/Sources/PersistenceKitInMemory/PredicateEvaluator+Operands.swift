@@ -1,7 +1,3 @@
-// PredicateEvaluator+Operands.swift
-//
-// Operand readings for PredicateEvaluator: predicate order and bitmask integer.
-
 import Foundation
 import PersistenceKit
 
@@ -39,26 +35,5 @@ extension PredicateEvaluator {
         // integer cannot collapse distinct large integers into equality.
         let rounded = Double(integer)
         return rounded == real ? 0 : (rounded < real ? -1 : 1)
-    }
-
-    /// The integer a bitmask test reads from a column value, or nil when the
-    /// value is NULL or absent (the test is UNKNOWN). The inner optional is
-    /// nil for a non-NULL value with no integer reading, which fails the test.
-    static func bitmaskOperand(_ column: TypedValue?) -> Int64?? {
-        let value = column ?? .null
-        if value.isNull { return nil }
-        return .some(intValue(value))
-    }
-
-    /// The integer reading of a value for the bitmask tests: an int, a bitmap,
-    /// or a bool as 0 or 1; nil for any other case.
-    private static func intValue(_ v: TypedValue?) -> Int64? {
-        guard let v else { return nil }
-        switch v {
-        case .int(let i): return i
-        case .bitmap(let i): return i
-        case .bool(let b): return b ? 1 : 0
-        default: return nil
-        }
     }
 }

@@ -61,6 +61,16 @@ var targets: [Target] = [
             ],
             path: "Sources/ConvergenceKitFederation"
         ),
+        .target(
+            name: "ConvergenceKitSchemaMigrations",
+            dependencies: [
+                "ConvergenceKit",
+                "ConvergenceKitFederation",
+                .product(name: "PersistenceKit", package: "PersistenceKit"),
+                .product(name: "PersistenceKitSchemaMigrations", package: "PersistenceKit"),
+            ],
+            path: "Sources/ConvergenceKitSchemaMigrations"
+        ),
 
         // Conformance fixture library (reused by every backend's test target).
         .target(
@@ -166,6 +176,19 @@ var targets: [Target] = [
             ],
             path: "Tests/ConvergenceKitFederationTests"
         ),
+        .testTarget(
+            name: "ConvergenceKitSchemaMigrationsTests",
+            dependencies: [
+                "ConvergenceKitSchemaMigrations",
+                "ConvergenceKit",
+                "ConvergenceKitFederation",
+                .product(name: "PersistenceKit", package: "PersistenceKit"),
+                .product(name: "PersistenceKitSchemaMigrations", package: "PersistenceKit"),
+                .product(name: "PersistenceKitInMemory", package: "PersistenceKit"),
+                .product(name: "PersistenceKitSQLite", package: "PersistenceKit"),
+            ],
+            path: "Tests/ConvergenceKitSchemaMigrationsTests"
+        ),
 ]
 // moot-test exports GROUP for group runs and unsets it for unit, so a unit run never declares or compiles these targets.
 if group == "integration" {
@@ -235,6 +258,7 @@ let package = Package(
         .library(name: "ConvergenceKitNone", targets: ["ConvergenceKitNone"]),
         .library(name: "ConvergenceKitCloudKit", targets: ["ConvergenceKitCloudKit"]),
         .library(name: "ConvergenceKitFederation", targets: ["ConvergenceKitFederation"]),
+        .library(name: "ConvergenceKitSchemaMigrations", targets: ["ConvergenceKitSchemaMigrations"]),
         .library(name: "ConvergenceKitCloudKitTestSupport", targets: ["ConvergenceKitCloudKitTestSupport"]),
         .library(name: "ConvergenceKitFederationTestSupport", targets: ["ConvergenceKitFederationTestSupport"]),
     ],

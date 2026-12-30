@@ -1,3 +1,4 @@
+// codechi:test rit
 // Snapshot registry tests.
 // Covers CRUD round-trips, attestation write/read, delete cascade, and HLC ordering.
 

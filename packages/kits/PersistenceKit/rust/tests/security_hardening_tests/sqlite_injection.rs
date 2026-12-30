@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The SQLite backend refuses injected table and column names end to end.
 
 use super::support_sqlite::*;

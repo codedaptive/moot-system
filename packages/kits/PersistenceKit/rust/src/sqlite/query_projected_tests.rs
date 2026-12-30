@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: projected queries.
 
 use super::*;

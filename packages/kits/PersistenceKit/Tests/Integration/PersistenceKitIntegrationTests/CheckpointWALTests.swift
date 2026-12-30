@@ -101,6 +101,32 @@ struct CheckpointWALTests: WithIndicesDroppedFixture {
         await storage.close()
     }
 
+    @Test(arguments: [WalCheckpointMode.passive, .truncate])
+    func testCheckpointWALFromAnotherTaskInsideReadSnapshotIsRefused(mode: WalCheckpointMode) async throws {
+        let (storage, _) = try Self.makeStorage()
+        try await storage.open(schema: Self.schema)
+        let (opened, openedSignal) = AsyncStream<Void>.makeStream()
+        let (release, releaseSignal) = AsyncStream<Void>.makeStream()
+        let snapshot = Task {
+            try await storage.readSnapshot { _ in
+                openedSignal.finish()
+                for await _ in release {}
+            }
+        }
+        for await _ in opened {}
+        do {
+            _ = try await storage.checkpointWAL(mode: mode)
+            Issue.record("checkpointWAL must refuse while another task holds a read snapshot")
+        } catch StorageError.backendError(let underlying) {
+            #expect(underlying.contains("a transaction is open on this storage"))
+        } catch {
+            Issue.record("expected backendError, got \(error)")
+        }
+        releaseSignal.finish()
+        try await snapshot.value
+        await storage.close()
+    }
+
     @Test func testCheckpointWALPassiveFromSecondStorageDoesNotBlockWriter() async throws {
         let (writer, url) = try Self.makeStorage()
         try await writer.open(schema: Self.schema)

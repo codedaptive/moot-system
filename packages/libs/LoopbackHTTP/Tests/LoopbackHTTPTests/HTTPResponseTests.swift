@@ -23,6 +23,7 @@ extension LoopbackHTTPTests {
 
         let wire = readAllUTF8(pair.b)
         #expect(wire.hasPrefix("HTTP/1.1 404 Not Found\r\n"))
+        #expect(wire.contains("Content-Type: application/json\r\n"))
         #expect(wire.contains(#"{"error":"not_found"}"#))
     }
 }

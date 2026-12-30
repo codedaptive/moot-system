@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Replication tests: blob copy in a full snapshot.
 
 use super::support::{make_storage, synthetic_schema};

@@ -8,18 +8,26 @@ use crate::backend::{QueueBackend, WatchHandler};
 use crate::error::QueueError;
 use crate::identifier::{validate_identifier, validate_job_identifiers};
 use crate::job::{
-    encode_job, encode_signal, filename_for_job, ArtifactRef, Job, JobId,
+    encode_job, encode_signal, filename_for_job, hlc_key, ArtifactRef, Job, JobId,
     ObservationStatus, SessionId, SignalFile, StreamId, HLC,
 };
 
 use super::{
-    create_exclusive, hlc_key, list_jobs, newest_submitted_at, purgeable_done_jobs, remove_done_jobs, rename_no_replace,
-    retire_refused_file, sync_purged_done, FilesystemBackend,
+    create_exclusive, frontier_entries, list_jobs, newest_submitted_at, purgeable_done_jobs, remove_done_jobs, rename_no_replace,
+    sync_purged_done, FilesystemBackend,
 };
 
 impl QueueBackend for FilesystemBackend {
     fn as_any(&self) -> &dyn Any {
         self
+    }
+
+    fn claim_pass(
+        &self,
+        stream: Option<&StreamId>,
+        limit: usize,
+    ) -> Result<Option<Vec<(Job, SessionId)>>, QueueError> {
+        self.claim_if_open(stream, limit)
     }
 
     // SPEC B-1 durable write; steps 3–8 below number that sequence.
@@ -152,59 +160,10 @@ impl QueueBackend for FilesystemBackend {
         Ok(written)
     }
 
-    // SPEC I-3, B-2
-    /// Claim at most `limit` jobs from `new/`, oldest first. File names start
-    /// with the HLC, so the sorted listing is HLC order and the scan stops once
-    /// `limit` decodable jobs are claimed; later files stay in `new/`. For an
-    /// undecodable file the drain attempts the no-replace move to `done/`. A
-    /// failed move leaves any remaining source in `cur/` and logs one line;
-    /// ENOENT is silent only when the source is gone (another drainer retired
-    /// it). The file does not count toward `limit`, so a poisoned head of the
-    /// queue never makes a pass look empty while valid jobs remain.
     fn drain_available(&self, limit: usize) -> Result<Vec<(Job, SessionId)>, QueueError> {
-        let mut entries: Vec<String> = fs::read_dir(self.new_dir())
-            .map_err(|e| QueueError::BackendUnavailable(format!("list new/: {}", e)))?
-            .filter_map(Result::ok)
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
-        entries.sort();
-
-        let mut results: Vec<(Job, SessionId)> = vec![];
-        for entry in entries {
-            if results.len() >= limit {
-                break;
-            }
-            // Two-step exclusive claim per file (see claim_entry): a losing
-            // concurrent drainer gets false, never a duplicate success.
-            if !self.claim_entry(&entry)? {
-                continue;
-            }
-            let path = self.cur_dir().join(&entry);
-            let bytes = match fs::read(&path) {
-                Ok(b) => b,
-                Err(_) => continue,
-            };
-            match crate::job::decode_job(&bytes) {
-                Ok(j) => results.push(
-                    (j, SessionId(uuid::Uuid::new_v4().to_string().to_lowercase()))),
-                Err(_) => {
-                    // B-6: log retirement or a failed move, silencing ENOENT
-                    // only when the source is gone (another drainer retired it).
-                    // A failed move never aborts the drain.
-                    retire_refused_file(&path, &self.done_dir().join(&entry), &entry);
-                }
-            }
-        }
-        results.sort_by(|a, b| {
-            (a.0.submitted_at.physical_time,
-             a.0.submitted_at.logical_count,
-             a.0.submitted_at.node_id).cmp(&(
-                b.0.submitted_at.physical_time,
-                b.0.submitted_at.logical_count,
-                b.0.submitted_at.node_id))
-        });
-        Ok(results)
+        Ok(self.claim_if_open(None, limit)?.unwrap_or_default())
     }
+
     fn complete(
         &self,
         job_id: &JobId,
@@ -217,28 +176,8 @@ impl QueueBackend for FilesystemBackend {
             return Err(QueueError::InvalidTerminalStatus(
                 status.raw().to_string()));
         }
-        let mut entries = Vec::new();
-        for entry in fs::read_dir(self.cur_dir()).map_err(QueueError::from)? {
-            let entry = entry.map_err(QueueError::from)?;
-            entries.push(entry.file_name().into_string().unwrap_or_default());
-        }
-        entries.sort();
-        let suffix = format!("-{}", job_id.0);
-        let mut match_name: Option<String> = None;
-        for name in entries {
-            if !name.ends_with(&suffix) { continue; }
-            // job. Confirm the stored id before writing any signal.
-            let bytes = match fs::read(self.cur_dir().join(&name)) {
-                Ok(bytes) => bytes,
-                Err(_) => continue,
-            };
-            let Ok(job) = crate::job::decode_job(&bytes) else { continue };
-            if job.id != *job_id { continue; }
-            match_name = Some(name);
-            break;
-        }
-        let name = match_name.ok_or_else(||
-            QueueError::JobNotFound(job_id.0.clone()))?;
+        let name = self.find_claimed_file(job_id)?
+            .ok_or_else(|| QueueError::JobNotFound(job_id.0.clone()))?;
 
         // Stamp before any write, so a refused stamp leaves nothing behind;
         // then write the signal file BEFORE renaming.
@@ -315,11 +254,7 @@ impl QueueBackend for FilesystemBackend {
                 return Err(QueueError::InvalidTerminalStatus(status.raw().to_string()));
             }
         }
-        let mut entries = Vec::new();
-        for entry in fs::read_dir(self.cur_dir()).map_err(QueueError::from)? {
-            let entry = entry.map_err(QueueError::from)?;
-            entries.push(entry.file_name().into_string().unwrap_or_default());
-        }
+        let mut entries = frontier_entries(&self.cur_dir(), "complete_batch")?;
         entries.sort();
         let mut by_id: std::collections::HashMap<&str, std::collections::VecDeque<usize>> =
             std::collections::HashMap::new();
@@ -394,6 +329,10 @@ impl QueueBackend for FilesystemBackend {
         Ok(completed)
     }
 
+    fn release(&self, job_id: &JobId, _session: &SessionId) -> Result<(), QueueError> {
+        self.release_claimed(job_id)
+    }
+
     fn in_flight(&self) -> Result<Vec<Job>, QueueError> {
         list_jobs(&self.cur_dir(), None)
     }
@@ -413,87 +352,17 @@ impl QueueBackend for FilesystemBackend {
     fn pending_count(&self) -> Result<usize, QueueError> {
         let mut count = 0usize;
         for dir in [self.new_dir(), self.claim_dir()] {
-            match fs::read_dir(&dir) {
-                Ok(rd) => count += rd.filter_map(Result::ok).count(),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(QueueError::BackendUnavailable(
-                    format!("pending_count list {}: {e}", dir.display()))),
-            }
+            count += frontier_entries(&dir, "pending_count")?.len();
         }
         Ok(count)
     }
 
-    // ── Stream-scoped drain ──────────────────────
-
-    /// Claim at most `limit` pending jobs that belong to `stream`.
-    ///
-    /// Scans `new/` in sorted order, decodes each file in place, and claims only
-    /// the files whose `stream_id` matches; other streams' files are never renamed.
-    /// This preserves the at-most-once claim guarantee per stream: a stream-a
-    /// drainer never claims stream-b files.
-    ///
-    /// Ordering and determinism match `drain_available(limit)`: sorted entries, a
-    /// two-step claim per matching file, HLC ascending sort on results. The scan
-    /// stops at `limit` matching jobs, so later files stay in `new/`.
     fn drain_available_for_stream(
         &self,
         stream: &StreamId,
         limit: usize,
     ) -> Result<Vec<(Job, SessionId)>, QueueError> {
-        let mut entries: Vec<String> = fs::read_dir(self.new_dir())
-            .map_err(|e| QueueError::BackendUnavailable(
-                format!("list new/ for stream drain: {}", e)))?
-            .filter_map(Result::ok)
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
-        entries.sort();
-
-        // Decode each file WHILE it is still in new/ — a read does not claim it —
-        // Non-matching files are never touched, so concurrent drainers of
-        // different streams (encode + dreaming) cannot steal or race on each
-        // other's jobs.
-        let mut results: Vec<(Job, SessionId)> = vec![];
-        for entry in entries {
-            if results.len() >= limit {
-                break;
-            }
-            let new_path = self.new_dir().join(&entry);
-            let bytes = match fs::read(&new_path) {
-                // Gone already: another drainer claimed it between listing and read.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(_) => continue,
-                Ok(b) => b,
-            };
-            match crate::job::decode_job(&bytes) {
-                Ok(j) => {
-                    if &j.stream_id != stream {
-                        continue; // belongs to another stream — leave it in new/
-                    }
-                    // Two-step exclusive claim (see claim_entry): a same-stream
-                    // drainer that won the race moved it out of new/ first →
-                    // claim_entry returns false → skip.
-                    if self.claim_entry(&entry)? {
-                        results.push(
-                            (j, SessionId(uuid::Uuid::new_v4().to_string().to_lowercase())));
-                    }
-                }
-                Err(_) => {
-                    // B-6: retire poison from new/ when possible. Log failures,
-                    // silencing ENOENT only when the source is gone (another
-                    // drainer retired it), and never abort the drain.
-                    retire_refused_file(&new_path, &self.done_dir().join(&entry), &entry);
-                }
-            }
-        }
-        results.sort_by(|a, b| {
-            (a.0.submitted_at.physical_time,
-             a.0.submitted_at.logical_count,
-             a.0.submitted_at.node_id).cmp(&(
-                b.0.submitted_at.physical_time,
-                b.0.submitted_at.logical_count,
-                b.0.submitted_at.node_id))
-        });
-        Ok(results)
+        Ok(self.claim_if_open(Some(stream), limit)?.unwrap_or_default())
     }
 
     /// Count pending jobs in `new/` and `claim/` that belong to `stream`.
@@ -504,23 +373,12 @@ impl QueueBackend for FilesystemBackend {
     fn pending_count_for_stream(&self, stream: &StreamId) -> Result<usize, QueueError> {
         let mut count = 0usize;
         for dir in [self.new_dir(), self.claim_dir()] {
-            match fs::read_dir(&dir) {
-                Ok(rd) => {
-                    for entry in rd.filter_map(Result::ok) {
-                        let path = entry.path();
-                        if let Ok(bytes) = fs::read(&path) {
-                            if let Ok(job) = crate::job::decode_job(&bytes) {
-                                if &job.stream_id == stream {
-                                    count += 1;
-                                }
-                            }
-                        }
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(QueueError::BackendUnavailable(
-                    format!("pending_count_for_stream list {}: {e}", dir.display()))),
-            }
+            count += frontier_entries(&dir, "pending_count_for_stream")?
+                .iter()
+                .filter_map(|name| fs::read(dir.join(name)).ok())
+                .filter_map(|bytes| crate::job::decode_job(&bytes).ok())
+                .filter(|job| &job.stream_id == stream)
+                .count();
         }
         Ok(count)
     }
@@ -533,16 +391,6 @@ impl QueueBackend for FilesystemBackend {
         list_jobs(&self.done_dir(), stream_id)
     }
 
-    /// Remove up to `limit` done jobs of `stream` submitted before
-    /// `submitted_before_ms`, oldest submit HLC first (SPEC B-10).
-    ///
-    /// Only `done/` job files with their signal beside them are done; an
-    /// unsignalled or undecodable file stays, and so does an orphan signal
-    /// whose job is elsewhere, because only `done/` job files are listed. The
-    /// job file goes before its signal: a crash between the two leaves an
-    /// signal skipped by job listings, where the other order would leave a done
-    /// job no purge could remove. A job file already gone, for example removed
-    /// by a concurrent purger, is not counted.
     fn purge_completed(
         &self,
         stream: &StreamId,
@@ -555,7 +403,7 @@ impl QueueBackend for FilesystemBackend {
         let done = self.done_dir();
         let mut candidates = purgeable_done_jobs(&done, stream, submitted_before_ms)?;
         candidates.sort_by(|(a, a_name), (b, b_name)| {
-            hlc_key(a).cmp(&hlc_key(b)).then_with(|| a_name.cmp(b_name))
+            hlc_key(&a.submitted_at).cmp(&hlc_key(&b.submitted_at)).then_with(|| a_name.cmp(b_name))
         });
         let mut removed = 0usize;
         let outcome = remove_done_jobs(&done, candidates.into_iter().take(limit), &mut removed);

@@ -1,6 +1,19 @@
+// codechi:test rit
 //! `apply_install_encryption_to_conn_with_backup` and the `FileKeyDecision` Debug redaction.
 
 use super::*;
+
+#[test]
+fn key_directory_resolves_the_estate_parent() {
+    use std::path::Path;
+    for (path, expected) in [
+        ("/a/b/estate.sqlite", "/a/b"),
+        ("estate.sqlite", "."),
+        ("dir/estate.sqlite", "dir"),
+    ] {
+        assert_eq!(crate::encryption::key_directory(Path::new(path)), Path::new(expected), "{path}");
+    }
+}
 
 /// The backup folder for a test: inside its scratch directory, beside the
 /// estate directory, so no test writes a record into `$HOME`.

@@ -1,3 +1,4 @@
+// codechi:test zit
 // maintenance_tests.rs
 //
 // StorageMaintenance contract coverage: WAL checkpoint + VACUUM release freed pages

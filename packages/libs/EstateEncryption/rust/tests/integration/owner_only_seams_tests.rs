@@ -1,8 +1,9 @@
+use crate::test_support::assert_unavailable;
 use estate_encryption::{InstallKeyBackup, MigrationError};
 use std::cell::Cell;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -29,20 +30,6 @@ impl TestDirectory {
 impl Drop for TestDirectory {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-
-fn assert_unavailable<T: std::fmt::Debug>(
-    result: estate_encryption::MigrationResult<T>,
-    path: &Path,
-    expected_detail: &str,
-) {
-    match result {
-        Err(MigrationError::InstallKeyUnavailable { path: actual, detail }) => {
-            assert_eq!(actual, path.display().to_string());
-            assert_eq!(detail, expected_detail);
-        }
-        other => panic!("expected InstallKeyUnavailable, got {other:?}"),
     }
 }
 

@@ -22,7 +22,7 @@ extension SQLiteBackend {
     /// SAVEPOINT inside it: a failure undoes `body`'s rows and notifications
     /// only, and the outer transaction decides the rest. This is the nesting
     /// a SAVEPOINT inside an open bracket.
-    func inOneStepTransaction<R>(_ body: () throws -> R) throws -> R {
+    package func inOneStepTransaction<R>(_ body: () throws -> R) throws -> R {
         if inTransaction {
             let mark = pendingNotifications.count
             // Migration and replay publish declarations only after this level

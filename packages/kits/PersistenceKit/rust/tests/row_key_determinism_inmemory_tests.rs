@@ -1,3 +1,4 @@
+// codechi:test zit
 // row_key_determinism_inmemory_tests.rs
 //
 // Primary-key resolution: InMemoryRowStore::resolve_key for a single-column text

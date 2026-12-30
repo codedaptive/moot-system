@@ -3,11 +3,12 @@ import Testing
 extension TimestampRangeVectorTests {
     // MARK: - Decode: refused, exponent past the limit
 
-    /// The exponent check runs first, so a zero value with a huge exponent is refused
-    /// on the exponent as written.
-    @Test("decodeRefusesZeroWithHugeExponent: 0e400 is refused on its exponent, though its value is 0")
-    func decodeRefusesZeroWithHugeExponent() {
-        expectDecodeRefusal("0e400", containing: RefusalMessage.exponentOutOfRange)
+    @Test("decodeRefusesZeroWithHugeExponent: zero with an out-of-range exponent is refused", arguments: [
+        ("decodeRefusesZeroWithHugeExponent", "0e400"),
+        ("decodeRefusesZeroWithUnboundedExponentDigits", "0e" + String(repeating: "9", count: 10_000)),
+    ])
+    func decodeRefusesZeroWithHugeExponent(_ name: String, _ payload: String) {
+        expectDecodeRefusal(payload, containing: RefusalMessage.exponentOutOfRange)
     }
 
     @Test("decodeRefusesExponentPastLimit: 1e128 is refused on its exponent")

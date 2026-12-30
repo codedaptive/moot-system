@@ -4,7 +4,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 use crate::{ModelPackageDescriptor, RuntimeFailure, RuntimeHostPolicy, RuntimePriority};
-use super::{ClassificationRequest, ExternalRuntimeAllocation, Inner, Lease, Loaded, ModelRuntimeBackend, ModelRuntimeBackendFactory, ModelRuntimeManager, Registration, RuntimeCapability, RuntimeClassification, RuntimeGeneration, RuntimeReservation, RuntimeReserveRequest, RuntimeSession, RuntimeStatus, StructuredGenerationRequest, Waiter, admission_shortfall, external_charge, idle_eligible, idle_reaper, idle_victims, now_millis, unload_due, validate_external};
+use super::{ClassificationRequest, ExternalRuntimeAllocation, Inner, Lease, Loaded, ModelRuntimeBackend, ModelRuntimeBackendFactory, ModelRuntimeManager, Registration, RuntimeCapability, RuntimeClassification, RuntimeGeneration, RuntimeReservation, RuntimeReserveRequest, RuntimeSession, RuntimeStatus, StructuredGenerationRequest, Waiter, admission_descriptor, admission_shortfall, external_charge, idle_eligible, idle_reaper, idle_victims, now_millis, unload_due, validate_external};
 
 impl ModelRuntimeManager {
     /// Creates a manager with `limit_bytes` as its memory budget and starts its idle-reaper thread, which stops when the manager drops.
@@ -15,7 +15,8 @@ impl ModelRuntimeManager {
         let inner=Arc::new(Mutex::new(Inner {
             limit_bytes,registered:BTreeMap::new(),leases:BTreeMap::new(),sessions:BTreeMap::new(),
             loaded:BTreeMap::new(),active:BTreeMap::new(),busy:BTreeSet::new(),
-            waiters:Vec::new(),external:BTreeMap::new(),unloading:BTreeSet::new() }));
+            waiters:Vec::new(),external:BTreeMap::new(),unloading:BTreeSet::new(),
+            adapter_charges:BTreeMap::new() }));
         let wake=Arc::new(Condvar::new());
         let shutdown=Arc::new(AtomicBool::new(false));
         let manager=Self { host_policy,idle_millis,factory,
@@ -75,6 +76,17 @@ impl ModelRuntimeManager {
     }
     /// Removes the external allocation with `id`. A no-op when no allocation has that ID; the owner is not checked.
     pub fn release_external_allocation(&self,id:&str) {self.inner.lock().unwrap().external.remove(id);}
+    pub(crate) fn charge_adapter(&self,id:&str,bytes:i64)->Result<(),RuntimeFailure> {
+        let mut state=self.inner.lock().unwrap();
+        if id.is_empty() || bytes<=0 || state.adapter_charges.contains_key(id) {
+            return Err(RuntimeFailure::UnsupportedPackage);
+        }
+        if bytes>state.limit_bytes || state.accounted_bytes()>state.limit_bytes-bytes {
+            return Err(RuntimeFailure::ResourceDenied);
+        }
+        state.adapter_charges.insert(id.into(),bytes);Ok(())
+    }
+    pub(crate) fn release_adapter_charge(&self,id:&str) {self.inner.lock().unwrap().adapter_charges.remove(id);}
     /// Pauses or resumes a registered package. Returns UnsupportedPackage when `package_id` is not registered.
     /// A paused package refuses new reservations and new sessions with UnsupportedPackage; existing leases, sessions and requests are not revoked.
     pub fn set_paused(&self,package_id:&str,paused:bool)->Result<(),RuntimeFailure> {
@@ -102,18 +114,16 @@ impl ModelRuntimeManager {
         if over_by>0 {
             let victims=idle_victims(&state,over_by,&request.package_id);
             if victims.is_empty() { return Err(RuntimeFailure::ResourceDenied); }
-            // Fenced as `unload_due` fences: each stays charged (`unloading`)
-            // until its unload returns, and no session opens on it meanwhile.
             let backends:Vec<_>=victims.into_iter().filter_map(|id|{
+                let backend=Arc::clone(&state.loaded.get(&id)?.backend);
                 state.unloading.insert(id.clone());
-                state.loaded.remove(&id).map(|loaded|(id,loaded.backend))
+                Some((id,backend))
             }).collect();
             drop(state);
             for (_,backend) in &backends { backend.lock().unwrap().unload(); }
             state=self.inner.lock().unwrap();
-            for (id,_) in &backends { state.unloading.remove(id); }
+            for (id,_) in &backends { state.loaded.remove(id); state.unloading.remove(id); }
             self.wake.notify_all();
-            // Other calls ran while the backends unloaded: admit afresh.
             over_by=admission_shortfall(&state,&request)?;
             if over_by>0 { return Err(RuntimeFailure::ResourceDenied); }
         }
@@ -158,13 +168,14 @@ impl ModelRuntimeManager {
         Ok(session)
     }
     fn begin(&self,session:&RuntimeSession,request_id:Uuid,deadline:i64,task:&str)
-        ->Result<(Arc<Mutex<Box<dyn ModelRuntimeBackend>>>,Arc<AtomicBool>,ModelPackageDescriptor),RuntimeFailure> {
+        ->Result<(Arc<Mutex<Box<dyn ModelRuntimeBackend>>>,Arc<AtomicBool>),RuntimeFailure> {
         let mut state=self.inner.lock().unwrap();
         if deadline<=now_millis() { return Err(RuntimeFailure::DeadlineExceeded); }
         if state.sessions.get(&session.session_id)!=Some(session) { return Err(RuntimeFailure::UnsupportedPackage); }
         if state.active.contains_key(&request_id) {return Err(RuntimeFailure::InferenceFailed);}
-        let descriptor=state.registered.get(&session.package_id).ok_or(RuntimeFailure::UnsupportedPackage)?.descriptor.clone();
-        if !descriptor.supported_task_kinds.contains(task) { return Err(RuntimeFailure::UnsupportedPackage); }
+        if !state.registered.get(&session.package_id).ok_or(RuntimeFailure::UnsupportedPackage)?.descriptor.supported_task_kinds.contains(task) {
+            return Err(RuntimeFailure::UnsupportedPackage);
+        }
         let backend=Arc::clone(&state.loaded.get(&session.package_id).ok_or(RuntimeFailure::UnavailableBackend)?.backend);
         let cancelled=Arc::new(AtomicBool::new(false));
         state.active.insert(request_id,(session.package_id.clone(),session.session_id,Arc::clone(&cancelled)));
@@ -199,7 +210,7 @@ impl ModelRuntimeManager {
         if state.sessions.get(&session.session_id)!=Some(session) {
             self.finish_locked(&mut state,session,request_id);return Err(RuntimeFailure::Cancelled);
         }
-        Ok((backend,cancelled,descriptor))
+        Ok((backend,cancelled))
     }
     fn finish(&self,session:&RuntimeSession,request_id:Uuid) {
         let mut state=self.inner.lock().unwrap();self.finish_locked(&mut state,session,request_id);
@@ -213,18 +224,16 @@ impl ModelRuntimeManager {
         else {state.busy.remove(&session.package_id);}
         self.wake.notify_all();
     }
-    /// Runs one classification for `request` on the backend loaded for `session`. Blocks while another request on that package runs.
-    /// Returns InferenceFailed for no labels, more than `limit` labels, text over `input_limit` bytes, duplicate label IDs, or a bad output.
-    /// After admission and input validation, checks the cancellation flag first, then whether `deadline_millis` (epoch millis) has been reached, returning Cancelled or DeadlineExceeded respectively.
-    /// Repeats those checks in the same order after a successful backend return, before validating the output; any backend failure is passed through unchanged.
-    /// UnsupportedPackage for a stale session or unsupported task, UnavailableBackend when not loaded, InferenceFailed for a request ID already in flight.
     pub fn classify(&self,session:&RuntimeSession,request:&ClassificationRequest)->Result<RuntimeClassification,RuntimeFailure> {
-        let (backend,cancelled,descriptor)=self.begin(session,request.request_id,request.deadline_millis,"classification")?;
-        let result=(|| {
-            if request.labels.is_empty() || request.labels.len()>request.limit || request.text.len()>descriptor.input_limit
+        if let Some(descriptor)=admission_descriptor(&self.inner.lock().unwrap(),session,request.deadline_millis,"classification") {
+            if request.labels.is_empty() || request.labels.len()>request.limit
                 || request.labels.iter().map(|label|&label.id).collect::<BTreeSet<_>>().len()!=request.labels.len() {
                 return Err(RuntimeFailure::InferenceFailed);
             }
+            if request.text.len()>descriptor.input_limit { return Err(RuntimeFailure::RequestLimitExceeded); }
+        }
+        let (backend,cancelled)=self.begin(session,request.request_id,request.deadline_millis,"classification")?;
+        let result=(|| {
             if cancelled.load(Ordering::Acquire) {return Err(RuntimeFailure::Cancelled);}
             if request.deadline_millis<=now_millis() {return Err(RuntimeFailure::DeadlineExceeded);}
             let output=backend.lock().unwrap().classify(request,&cancelled)?;
@@ -239,16 +248,13 @@ impl ModelRuntimeManager {
         })();
         self.finish(session,request.request_id); result
     }
-    /// Runs structured generation for `request` on the backend loaded for `session`. Blocks while another request on that package runs.
-    /// Returns InferenceFailed when `maximum_output_tokens` is zero or above the package's `output_limit`, or the output reports more tokens than that maximum.
-    /// Returns RequestLimitExceeded when `rendered_input` is over `input_limit` bytes; admission failures are as for `classify`.
-    /// After admission and input validation, checks the cancellation flag first, then whether `deadline_millis` (epoch millis) has been reached, returning Cancelled or DeadlineExceeded respectively.
-    /// Repeats those checks in the same order after a successful backend return, before validating the output; any backend failure is passed through unchanged.
     pub fn generate(&self,session:&RuntimeSession,request:&StructuredGenerationRequest)->Result<RuntimeGeneration,RuntimeFailure> {
-        let (backend,cancelled,descriptor)=self.begin(session,request.request_id,request.deadline_millis,"structured-generation")?;
-        let result=(|| {
+        if let Some(descriptor)=admission_descriptor(&self.inner.lock().unwrap(),session,request.deadline_millis,"structured-generation") {
             if request.maximum_output_tokens==0 || request.maximum_output_tokens>descriptor.output_limit { return Err(RuntimeFailure::InferenceFailed); }
             if request.rendered_input.len()>descriptor.input_limit { return Err(RuntimeFailure::RequestLimitExceeded); }
+        }
+        let (backend,cancelled)=self.begin(session,request.request_id,request.deadline_millis,"structured-generation")?;
+        let result=(|| {
             if cancelled.load(Ordering::Acquire) {return Err(RuntimeFailure::Cancelled);}
             if request.deadline_millis<=now_millis() {return Err(RuntimeFailure::DeadlineExceeded);}
             let output=backend.lock().unwrap().generate(request,&cancelled)?;
@@ -296,27 +302,27 @@ impl ModelRuntimeManager {
     pub fn unload_if_idle(&self,package_id:&str)->bool {
         let backend={
             let mut state=self.inner.lock().unwrap();
-            if !state.loaded.contains_key(package_id) || !idle_eligible(&state,package_id) {return false}
+            let Some(loaded)=state.loaded.get(package_id) else {return false};
+            if !idle_eligible(&state,package_id) {return false}
+            let backend=Arc::clone(&loaded.backend);
             state.unloading.insert(package_id.to_string());
-            state.loaded.remove(package_id).map(|loaded|loaded.backend)
+            backend
         };
-        if let Some(backend)=backend { backend.lock().unwrap().unload(); }
-        self.inner.lock().unwrap().unloading.remove(package_id);
+        backend.lock().unwrap().unload();
+        {
+            let mut state=self.inner.lock().unwrap();
+            state.loaded.remove(package_id);
+            state.unloading.remove(package_id);
+        }
         self.wake.notify_all();
         true
     }
-    /// Non-atomic snapshot at `now_millis`: loaded packages, `reserved_bytes` (the accounted charge in bytes), and queued and active request counts.
-    /// Busy or locked backends are skipped. `unobserved_backends` counts these and samplers returning neither byte count.
-    /// Byte totals sum only observed backends' present values (negative values count as zero); each total is None when no backend supplied that field.
-    /// This never waits for a backend's inference, but still takes the manager lock: a slow session load can delay it, so overall latency is not bounded.
-    /// External totals sum all recorded allocations; the external observed sums and `external_samples_at_millis` use only sampled ones.
     pub fn status(&self,now_millis:i64)->RuntimeStatus {
         let state=self.inner.lock().unwrap();
         let mut resident=0;let mut worker=0;let mut has_resident=false;let mut has_worker=false;
         let mut unobserved_backends=0;
         for (package_id,loaded) in &state.loaded {
-            // Busy spans begin through finish, including hand-off gaps when the backend mutex is free.
-            if state.busy.contains(package_id) {
+            if state.busy.contains(package_id) || state.unloading.contains(package_id) {
                 unobserved_backends+=1;
                 continue;
             }

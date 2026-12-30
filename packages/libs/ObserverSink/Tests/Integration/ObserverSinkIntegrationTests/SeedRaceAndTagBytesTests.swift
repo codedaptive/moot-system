@@ -200,8 +200,8 @@ private func text(_ bytes: [UInt8]) -> String {
 @Suite("Control seed survives a lost race")
 struct ControlSeedRaceTests {
 
-    @Test("R1: lost monitoring seed keeps the winner's \"1\", open() does not throw, source defaults")
-    func r1LostMonitoringSeed() async throws {
+    @Test("R1: lost monitoring seed keeps the winner's \"1\" and leaves the source absent")
+    func r1LostMonitoringSeedLeavesSourceAbsent() async throws {
         let url = makeTempURL()
         let log = SeedHookLog()
         let store = try StatsStore(url: url, seedInsertHook: { key in
@@ -218,13 +218,10 @@ struct ControlSeedRaceTests {
                 "the seed hook must fire for the monitoring key, or the race was never entered")
         let control = try readControlRows(at: url)
         #expect(control[StatsStoreSchema.monitoringKey] == "1")
-        // Monitoring was not the seed that inserted, so the source marker is set by
-        // the migration branch in open() (monitoring is not "0", source row absent).
-        #expect(control[StatsStoreSchema.monitoringSourceKey] == "default")
+        #expect(control[StatsStoreSchema.monitoringSourceKey] == nil)
         #expect(control[StatsStoreSchema.retentionCutoffKey] == "1970-01-01T00:00:00.000Z")
         #expect(Set(control.keys) == [
             StatsStoreSchema.monitoringKey,
-            StatsStoreSchema.monitoringSourceKey,
             StatsStoreSchema.retentionCutoffKey,
         ])
     }
@@ -252,8 +249,8 @@ struct ControlSeedRaceTests {
         #expect(control[StatsStoreSchema.monitoringSourceKey] == "default")
     }
 
-    @Test("R3: lost monitoring seed keeps the winner's \"0\", open() does not throw, source is unknown")
-    func r3LostMonitoringSeedKeepsWinnerOff() async throws {
+    @Test("R3: lost monitoring seed keeps the winner's \"0\" and leaves the source absent")
+    func r3LostMonitoringSeedKeepsWinnerOffAndLeavesSourceAbsent() async throws {
         let url = makeTempURL()
         let log = SeedHookLog()
         let store = try StatsStore(url: url, seedInsertHook: { key in
@@ -270,8 +267,7 @@ struct ControlSeedRaceTests {
                 "the seed hook must fire for the monitoring key, or the race was never entered")
         let control = try readControlRows(at: url)
         #expect(control[StatsStoreSchema.monitoringKey] == "0")
-        // monitoring "0" with no source row is the opt-out of unknown origin branch.
-        #expect(control[StatsStoreSchema.monitoringSourceKey] == "unknown")
+        #expect(control[StatsStoreSchema.monitoringSourceKey] == nil)
         #expect(control[StatsStoreSchema.retentionCutoffKey] == "1970-01-01T00:00:00.000Z")
     }
 }

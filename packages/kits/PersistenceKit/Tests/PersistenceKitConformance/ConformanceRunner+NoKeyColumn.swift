@@ -34,7 +34,7 @@ extension ConformanceRunner {
         // Version 2 lists only `no_key_declared`, so the migration's table is undeclared.
         let create = #"CREATE TABLE "no_key_undeclared" ("name" TEXT NOT NULL, "v" TEXT NOT NULL)"#
         let seed = #"INSERT INTO "no_key_undeclared" ("name", "v") VALUES ('a', '1'), ('b', '2')"#
-        try await storage.migrate(to: SchemaDeclaration(
+        try await migrate(storage, SchemaDeclaration(
             kitID: "ConformanceNoKeyKit", version: 2, tables: [declared],
             migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [
                 .custom(sqlite: create, postgresql: create),

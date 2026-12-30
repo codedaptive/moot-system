@@ -1,3 +1,4 @@
+// codechi:test zit
 //! An indexed shape evaluates only its candidate rows.
 
 use super::scan_helpers::{all_rows, count_counted, counted, ids, query_counted, query_rows, scan};

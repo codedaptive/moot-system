@@ -1,3 +1,4 @@
+// codechi:test rit
 //! SQLite inventory snapshots: bounds, preflight, exact boundaries and the writer-commit wait.
 
 use super::*;

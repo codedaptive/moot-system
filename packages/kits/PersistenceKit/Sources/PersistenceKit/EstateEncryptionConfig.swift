@@ -6,23 +6,10 @@
 import Foundation
 import CryptoKit
 
-/// Per-estate encryption configuration. Carries the mode, the public key
-/// identifier recorded on each encrypted row, and the data key itself.
-///
-/// The key is `package`-scoped, not `public`: it must reach
-/// `SQLiteBackend` in the sibling `PersistenceKitSQLite` target, but it is
-/// never part of PersistenceKit's exported public API. (`internal` would not
-/// cross the module boundary.) `.plaintext` mints neither key nor
-/// identifier; the two encrypting modes mint a fresh 256-bit key and a
-/// UUID identifier.
 public struct EstateEncryptionConfig: Sendable {
     /// The at-rest encryption mode.
     public let mode: EncryptionMode
-    /// Stable identifier recorded in the row's keyID column and the key
-    /// registry. `nil` for `.plaintext`.
     public let keyIdentifier: String?
-    /// The AES-GCM-256 data key. `package`-scoped so the SQLite backend can
-    /// use it without exporting it. `nil` for `.plaintext`.
     package let key: SymmetricKey?
 
     /// Designated initializer. `package` so callers outside the package use
@@ -34,15 +21,10 @@ public struct EstateEncryptionConfig: Sendable {
         self.key = key
     }
 
-    /// Build a config for `mode`. `.plaintext` carries no key; the two
-    /// encrypting modes generate a fresh full-entropy 256-bit key and a
-    /// UUID key identifier (the FileVault / crypto-wallet model from
-    /// Appendix A.1 — the key is generated for the user, never chosen as a
-    /// passphrase).
     public init(_ mode: EncryptionMode) {
         switch mode {
-        case .plaintext:
-            self.init(mode: .plaintext, keyIdentifier: nil, key: nil)
+        case .plaintext, .off:
+            self.init(mode: mode, keyIdentifier: nil, key: nil)
         case .rowEncryption, .fullDatabase:
             self.init(
                 mode: mode,
@@ -54,6 +36,8 @@ public struct EstateEncryptionConfig: Sendable {
 
     /// The default, zero-change configuration: plaintext at rest.
     public static let plaintext = EstateEncryptionConfig(.plaintext)
+
+    public static let off = EstateEncryptionConfig(.off)
 
     /// Build a FullDatabase config from a caller-supplied 256-bit key — the
     /// per-install key loaded from the Keychain (Secure-Enclave-wrapped on

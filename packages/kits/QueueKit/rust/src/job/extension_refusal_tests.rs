@@ -1,3 +1,4 @@
+// codechi:test zit
 // Tests of decode_job's refusal of a missing or non-object `extensions` (QUEUEKIT_SPEC I-6).
 
 use super::*;

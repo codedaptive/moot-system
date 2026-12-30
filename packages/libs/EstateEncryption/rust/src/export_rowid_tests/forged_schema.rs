@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Vectors 11 to 14 and `af2`: sources whose rows break their own forged schema are
 //! refused or copied as they stand.
 

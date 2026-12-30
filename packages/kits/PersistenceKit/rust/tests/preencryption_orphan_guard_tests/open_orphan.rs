@@ -1,3 +1,4 @@
+// codechi:test rit
 //! V1 to V5: the estate open paths with an absent estate beside its aside.
 
 use crate::common;

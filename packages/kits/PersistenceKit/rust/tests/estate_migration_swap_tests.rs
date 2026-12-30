@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Tests for `estate_migration::swap_in_encrypted_copy`: the kit's swap reports
 //! the plaintext original it retained AND every sidelined `-wal` / `-shm`
 //! sibling, each where it still sits.

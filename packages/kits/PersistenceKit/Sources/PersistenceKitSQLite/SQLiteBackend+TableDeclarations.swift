@@ -14,7 +14,7 @@ extension SQLiteBackend {
     /// under the same SQLite table name must fail before DDL or data access.
     /// The same kit publishes each committed hop's layout, then its full layout
     /// after application succeeds.
-    func validateTableDeclarations(from schema: SchemaDeclaration) throws {
+    package func validateTableDeclarations(from schema: SchemaDeclaration) throws {
         for table in schema.tables {
             if let previous = tableDeclarations[table.name], previous.kitID != schema.kitID {
                 guard tableLayoutsMatch(previous.table, table) else {
@@ -37,7 +37,7 @@ extension SQLiteBackend {
     /// registrations must not join another task's undo log. Each undo retains
     /// the written registration's identity, so it cannot overwrite a subsequent
     /// openExisting registration, including one with an identical layout.
-    func registerTableDeclarations(
+    package func registerTableDeclarations(
         from schema: SchemaDeclaration,
         recordTransactionUndo: Bool
     ) {

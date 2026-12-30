@@ -1,6 +1,3 @@
-// ForeignWriteGateTests+DatasetDDL.swift
-// ForeignWriteGateTests: dataset batches and DDL take the gate.
-
 import Testing
 import Foundation
 import SubstrateTypes
@@ -11,11 +8,7 @@ import PersistenceKitTestSupport
 
 extension ForeignWriteGateTests {
 
-    // MARK: - Dataset batches and DDL take the gate
 
-    /// A dataset batch is one transaction of its own. From another task while
-    /// A's transaction is open it waits for A to end and then commits on its
-    /// own, so A's rollback cannot take it.
     @Test("a dataset batch from another task waits for an open transaction and survives its rollback",
           arguments: GateBackend.allCases)
     func foreignDatasetBatchWaitsAndSurvives(_ backend: GateBackend) async throws {
@@ -44,9 +37,6 @@ extension ForeignWriteGateTests {
         #expect(rows.count == 2, "B's batch must survive A's rollback")
     }
 
-    /// The transaction's own task may append a dataset batch inside its block:
-    /// the batch is a nested level of that transaction (SQLite: a SAVEPOINT),
-    /// committing and rolling back with it.
     @Test("an owner's dataset batch inside its block commits and rolls back with the block",
           arguments: GateBackend.allCases)
     func ownerDatasetBatchJoinsBlock(_ backend: GateBackend) async throws {
@@ -69,10 +59,6 @@ extension ForeignWriteGateTests {
         #expect(rows.map { $0["name"] } == [.text("kept")], "only the committed block's batch remains")
     }
 
-    /// Schema and dataset DDL are writes. From another task during an open
-    /// transaction they wait for it to end; a DDL write that joined A would
-    /// vanish with A's rollback (InMemory restores the whole snapshot,
-    /// schema included; SQLite DDL is transactional).
     @Test("foreign schema and dataset DDL during a rolled-back transaction waits and survives",
           arguments: GateBackend.allCases)
     func foreignDDLWaitsAndSurvives(_ backend: GateBackend) async throws {
@@ -115,13 +101,11 @@ extension ForeignWriteGateTests {
         let second = SchemaDeclaration(kitID: kit, version: 1,
             tables: [TableDeclaration(name: "ddl_items",
                 columns: [.uuid("id"), .text("val", nullable: true)], primaryKey: ["id"])])
-        // Preconditions the call acts on, made before A opens.
         switch call {
-        case .renameSchemaKit, .replayLadder: try await storage.migrate(to: second)
+        case .renameSchemaKit: try await storage.migrate(to: second)
         case .dropDataset: try await datasets.createDataset(id: datasetID, schema: datasetSchema, indexes: [])
         case .open, .migrate, .createDataset, .mergeShard: break
         }
-        // mergeShard: a plaintext shard file holding one `items` row to copy in.
         let shardRowID = UUID()
         var shardURL: URL?
         if call == .mergeShard, let dir {
@@ -142,9 +126,6 @@ extension ForeignWriteGateTests {
             case .open: try await storage.open(schema: second)
             case .migrate: try await storage.migrate(to: second)
             case .renameSchemaKit: _ = try await storage.renameSchemaKit(from: kit, to: kit + "-renamed")
-            case .replayLadder:
-                guard let sqlite = storage as? SQLiteStorage else { return }
-                try await sqlite.replayLadder(schema: second, fromVersion: 0)
             case .createDataset: try await datasets.createDataset(id: datasetID, schema: datasetSchema, indexes: [])
             case .dropDataset: try await datasets.dropDataset(id: datasetID)
             case .mergeShard:
@@ -167,8 +148,6 @@ extension ForeignWriteGateTests {
         case .renameSchemaKit:
             #expect(try await storage.currentSchemaVersion(for: kit + "-renamed") == 1,
                     "the rename must survive A's rollback")
-        case .replayLadder:
-            #expect(try await storage.currentSchemaVersion(for: kit) == 1)
         case .createDataset:
             try await datasets.appendRows(id: datasetID, rows: [["name": .text("after")]])
         case .mergeShard:
@@ -181,10 +160,6 @@ extension ForeignWriteGateTests {
         }
     }
 
-    /// An owner's dataset batch that fails mid-way inside a block that then
-    /// commits: the batch is a nested level (SQLite: SAVEPOINT), so its first
-    /// row is undone with it, and its notifications are dropped; the block's
-    /// own row commits and notifies once.
     @Test("an owner's failing dataset batch inside a committing block leaves only the block's own row",
           arguments: GateBackend.allCases)
     func ownerFailingBatchInsideCommittingBracket(_ backend: GateBackend) async throws {
@@ -198,9 +173,6 @@ extension ForeignWriteGateTests {
         let outerID = UUID()
         try await storage.transaction(isolation: .serializable) { txn in
             _ = try await txn.rowStore.insert(table: "items", values: ["id": .uuid(outerID), "val": .text("outer")])
-            // The second row repeats the primary key: the batch fails after its first insert.
-            // Only the batch's own duplicate-key failure is accepted: a backend
-            // that refused the nested batch outright would fail here.
             do {
                 try await datasets.appendRows(id: datasetID, rows: [["name": .text("dup")], ["name": .text("dup")]])
                 Issue.record("the duplicate-key batch must fail")

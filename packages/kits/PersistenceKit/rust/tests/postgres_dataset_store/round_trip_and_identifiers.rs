@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Dataset round trips with synthetic and declared keys; injected identifiers are refused.
 
 use std::collections::BTreeMap;

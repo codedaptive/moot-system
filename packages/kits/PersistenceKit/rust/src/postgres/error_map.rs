@@ -2,25 +2,9 @@
 
 use super::*;
 
-/// tokio-postgres `Error`'s Display is only the error *kind* ("db error");
-/// the server's message lives on the DbError. Extract it for the
-/// append-only test in `typed_pg_error` and for the `BackendError` text.
-///
-/// Data-exception (SQLSTATE class 22) and integrity (class 23) messages can
-/// quote the offending row value (`invalid input syntax for type uuid:
-/// "<value>"`, `value too long ...`), so for those classes the text is the
-/// SQLSTATE alone and no value reaches a log. The server's DETAIL is never
-/// included.
-pub(super) fn pg_err_text(e: &postgres::Error) -> String {
+pub fn pg_err_text(e: &postgres::Error) -> String {
     match e.as_db_error() {
-        Some(db) => {
-            let code = db.code().code();
-            if code.starts_with("22") || code.starts_with("23") {
-                format!("SQLSTATE {code} (message withheld: it can quote row values)")
-            } else {
-                db.message().to_string()
-            }
-        }
+        Some(db) => server_error_text(db.code().code(), db.message()),
         None => e.to_string(),
     }
 }

@@ -12,7 +12,7 @@ fn create_snapshot_stores_created_at_as_iso8601() {
     let storage = storage();
     create_snapshot(storage.row_store().as_ref(), HLC::new(1_000, 1, 0), None, 1_700_000_000, &[])
         .expect("create");
-    let db = rusqlite::Connection::open(storage.scratch().file("estate.sqlite")).expect("open SQLite");
+    let db = persistence_kit::sqlite_open_v2(storage.scratch().file("estate.sqlite"), rusqlite::OpenFlags::default()).unwrap().expect("open SQLite");
     let created_at: String = db.query_row("SELECT created_at FROM snapshot_registry", [], |row| row.get(0))
         .expect("read created_at");
     assert_eq!(created_at, "2023-11-14T22:13:20.000Z");

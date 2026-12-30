@@ -1,3 +1,5 @@
+import PersistenceKitConformance
+import PersistenceKitSQLiteTestSupport
 // OpenExistingWrapperTests.swift
 // The forwarding wrappers hand openExisting to the inner store.
 
@@ -17,13 +19,13 @@ struct OpenExistingWrapperTests {
     @Test func faultingStorageForwardsOpenExisting() async throws {
         let url = PersistenceScratchDirectory.url("estate.sqlite")
         let setup = try makePlaintextSQLiteStorage(url)
-        try await setup.open(schema: openExistingLegacySetup(version: 3))
+        try await setup.seedLegacy(version: 3)
         await setup.close()
 
         let inner = try makePlaintextSQLiteStorage(url)
         let wrapped = FaultingStorage(wrapping: inner, cell: FaultCell(table: "none"))
         let refusal = await thrownStorageError { try await wrapped.openExisting(schema: openExistingLegacySchema(version: 2)) }
-        #expect(refusal == StorageError.constraintViolation(detail: "frozen schema requires migration: legacy"))
+        #expect(refusal == StorageError.schemaMismatch(expected: 2, actual: 3))
         try await wrapped.openExisting(schema: openExistingLegacySchema(version: 3))
         let present = try await wrapped.tableExists("legacy")
         #expect(present)
@@ -33,13 +35,13 @@ struct OpenExistingWrapperTests {
     @Test func blockHandleOnlyStorageForwardsOpenExisting() async throws {
         let url = PersistenceScratchDirectory.url("estate.sqlite")
         let setup = try makePlaintextSQLiteStorage(url)
-        try await setup.open(schema: openExistingLegacySetup(version: 3))
+        try await setup.seedLegacy(version: 3)
         await setup.close()
 
         let inner = try makePlaintextSQLiteStorage(url)
         let wrapped = BlockHandleOnlyStorage(wrapping: inner)
         let refusal = await thrownStorageError { try await wrapped.openExisting(schema: openExistingLegacySchema(version: 2)) }
-        #expect(refusal == StorageError.constraintViolation(detail: "frozen schema requires migration: legacy"))
+        #expect(refusal == StorageError.schemaMismatch(expected: 2, actual: 3))
         try await wrapped.openExisting(schema: openExistingLegacySchema(version: 3))
         let present = try await wrapped.tableExists("legacy")
         #expect(present)

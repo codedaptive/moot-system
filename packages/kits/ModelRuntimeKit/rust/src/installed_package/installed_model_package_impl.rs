@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use serde_json::Value;
-use super::{INSTALLED_PACKAGE_FILE, INSTALLED_PACKAGE_MAXIMUM_BYTES, INSTALLED_PACKAGE_SCHEMA_VERSION, InstalledModelPackage, PinnedFile, is_digest, is_model_package_id, is_package_path, is_valid_weights_id, json_integer_literal, parse_first_wins_json, regular_files_under, verify_pinned_file};
+use crate::is_digest::is_digest;
+use super::{INSTALLED_PACKAGE_FILE, INSTALLED_PACKAGE_MAXIMUM_BYTES, INSTALLED_PACKAGE_SCHEMA_VERSION, InstalledModelPackage, PinnedFile, is_model_package_id, is_package_path, is_valid_weights_id, json_integer_literal, parse_first_wins_json, regular_files_under, verify_pinned_file};
 
 impl InstalledModelPackage {
     /// A record from its values, validated as `from_slice` validates. The error

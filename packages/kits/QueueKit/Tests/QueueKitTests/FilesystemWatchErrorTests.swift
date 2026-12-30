@@ -26,9 +26,8 @@
 import Testing
 import Foundation
 import SubstrateTypes
-import PersistenceKit
-import PersistenceKitInMemory
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 /// Upper bound for every wait in this file. A correct watch ends far sooner.
 private let watchErrorUpperBound: Duration = .seconds(10)
@@ -39,10 +38,7 @@ final class FilesystemWatchErrorTests {
     let root: URL
 
     init() throws {
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queuekit-watcherr-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        root = tmp
+        root = try makeQueueRoot()
     }
 
     deinit {
@@ -53,19 +49,6 @@ final class FilesystemWatchErrorTests {
     }
 
     private var claimDir: URL { root.appendingPathComponent("claim") }
-
-    private func makeBackend() throws -> FilesystemBackend {
-        try FilesystemBackend(root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-    }
-
-    private func makeJob(_ tag: String) -> Job {
-        Job(
-            id: JobID.generate(),
-            streamID: StreamID(rawValue: "encode"),
-            submittedAt: HLC(physicalTime: 1, logicalCount: 0, nodeID: 1),
-            priority: 50,
-            payload: Data(tag.utf8))
-    }
 
     /// Makes the claim rename fail: `new/` → `claim/` needs write access to `claim/`.
     private func lockClaimDirectory() throws {
@@ -87,8 +70,8 @@ final class FilesystemWatchErrorTests {
     @Test(.enabled(if: FilesystemWatchErrorTests.permissionSeamWorks,
                    "the 0o000 claim/ seam does not fail as root"))
     func watchThrowsWhenTheInitialDrainFails() async throws {
-        let backend = try makeBackend()
-        try await backend.write(makeJob("a"))
+        let backend = try makeFilesystemBackend(root: root)
+        try await backend.write(taggedJob("a"))
         try lockClaimDirectory()
 
         let end = WatchEnd()
@@ -112,9 +95,9 @@ final class FilesystemWatchErrorTests {
     @Test(.enabled(if: FilesystemWatchErrorTests.permissionSeamWorks,
                    "the 0o000 claim/ seam does not fail as root"))
     func watchThrowsWhenALaterDrainFails() async throws {
-        let backend = try makeBackend()
-        try await backend.write(makeJob("a"))
-        let jobB = makeJob("b")
+        let backend = try makeFilesystemBackend(root: root)
+        try await backend.write(taggedJob("a"))
+        let jobB = taggedJob("b")
         let claim = claimDir
 
         let end = WatchEnd()
@@ -138,10 +121,9 @@ final class FilesystemWatchErrorTests {
         #expect(await calls.count == 1, "job B must not reach the handler")
     }
 
-    // (c) The handler throws: `watch` rethrows that same error.
     @Test func watchRethrowsTheHandlerError() async throws {
-        let backend = try makeBackend()
-        try await backend.write(makeJob("a"))
+        let backend = try makeFilesystemBackend(root: root)
+        try await backend.write(taggedJob("a"))
 
         let end = WatchEnd()
         let task = startWatch(end) {
@@ -156,10 +138,8 @@ final class FilesystemWatchErrorTests {
         #expect(error as? HandlerFailure == .boom, "expected the handler's error, got \(String(describing: error))")
     }
 
-    // (c) for a job written after `watch` started: whether the initial drain or
-    // a later wake claims it, the handler's error ends the watch.
     @Test func watchRethrowsAHandlerErrorRaisedOnALaterWake() async throws {
-        let backend = try makeBackend()
+        let backend = try makeFilesystemBackend(root: root)
 
         let end = WatchEnd()
         let task = startWatch(end) {
@@ -167,7 +147,7 @@ final class FilesystemWatchErrorTests {
         }
         defer { task.cancel() }
 
-        try await backend.write(makeJob("late"))
+        try await backend.write(taggedJob("late"))
 
         guard let error = await end.wait(timeout: watchErrorUpperBound) else {
             Issue.record("watch kept running after its handler threw on a later job")
@@ -176,13 +156,9 @@ final class FilesystemWatchErrorTests {
         #expect(error as? HandlerFailure == .boom, "expected the handler's error, got \(String(describing: error))")
     }
 
-    // (d) Cancellation while the handler is running: the handler signals that it
-    // was entered, then awaits a long sleep. Cancelling the watch Task makes the
-    // sleep throw CancellationError while the Task is cancelled, which is a
-    // normal end of the watch, not an error.
     @Test func watchReturnsNormallyWhenCancelledDuringTheHandler() async throws {
-        let backend = try makeBackend()
-        try await backend.write(makeJob("a"))
+        let backend = try makeFilesystemBackend(root: root)
+        try await backend.write(taggedJob("a"))
 
         let end = WatchEnd()
         let entered = Signal()
@@ -208,11 +184,9 @@ final class FilesystemWatchErrorTests {
                 "a cancelled watch must return normally, got \(String(describing: outcome))")
     }
 
-    // (e) A CancellationError the handler throws while the Task is NOT cancelled
-    // is an ordinary handler error: `watch` rethrows it.
     @Test func watchRethrowsACancellationErrorWhenTheTaskIsNotCancelled() async throws {
-        let backend = try makeBackend()
-        try await backend.write(makeJob("a"))
+        let backend = try makeFilesystemBackend(root: root)
+        try await backend.write(taggedJob("a"))
 
         let end = WatchEnd()
         let task = startWatch(end) {
@@ -232,27 +206,9 @@ final class FilesystemWatchErrorTests {
 @Suite("PersistenceKitBackend.watch — cancellation (SPEC B-3)")
 struct PersistenceKitWatchCancellationTests {
 
-    private func makeBackend() async throws -> PersistenceKitBackend {
-        let storage = InMemoryStorage(
-            configuration: EstateConfiguration(estateID: UUID(), backend: .inMemory))
-        try await PersistenceKitBackend.openSchema(on: storage)
-        return PersistenceKitBackend(storage: storage)
-    }
-
-    private func makeJob(_ tag: String) -> Job {
-        Job(
-            id: JobID.generate(),
-            streamID: StreamID(rawValue: "encode"),
-            submittedAt: HLC(physicalTime: 1, logicalCount: 0, nodeID: 1),
-            priority: 50,
-            payload: Data(tag.utf8))
-    }
-
-    // (d) on the PersistenceKit backend: cancellation while the handler is
-    // running ends the watch normally.
     @Test func watchReturnsNormallyWhenCancelledDuringTheHandler() async throws {
-        let backend = try await makeBackend()
-        try await backend.write(makeJob("a"))
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        try await backend.write(taggedJob("a"))
 
         let end = WatchEnd()
         let entered = Signal()
@@ -278,11 +234,9 @@ struct PersistenceKitWatchCancellationTests {
                 "a cancelled watch must return normally, got \(String(describing: outcome))")
     }
 
-    // (e) on the PersistenceKit backend: a CancellationError the handler throws
-    // while the Task is NOT cancelled is rethrown.
     @Test func watchRethrowsACancellationErrorWhenTheTaskIsNotCancelled() async throws {
-        let backend = try await makeBackend()
-        try await backend.write(makeJob("a"))
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        try await backend.write(taggedJob("a"))
 
         let end = WatchEnd()
         let task = startWatch(end) {

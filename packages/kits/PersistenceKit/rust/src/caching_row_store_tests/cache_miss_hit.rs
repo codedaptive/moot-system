@@ -1,3 +1,4 @@
+// codechi:test zit
 //! CachingRowStore tests: cache miss and hit.
 
 use super::support::{make_storage, make_caching, id_predicate, row};
@@ -68,4 +69,20 @@ fn cache_hit_matches_backing_result() {
 
     assert_eq!(from_backing.len(), from_cache.len());
     assert_eq!(from_backing[0].get("name"), from_cache[0].get("name"));
+}
+
+#[test]
+fn caching_count_grouped_forwards_to_backing() {
+    use crate::{GroupKey, RowGroupCount};
+
+    let storage = make_storage();
+    let backing = storage.row_store();
+    let caching = make_caching(backing.clone(), 10_000_000, 2);
+    backing.insert("things", row(uuid::Uuid::new_v4(), "A")).unwrap();
+    backing.insert("things", row(uuid::Uuid::new_v4(), "a")).unwrap();
+
+    let group_by = GroupKey::AsciiLowercased("name".to_string());
+    let expected = vec![RowGroupCount { key: Some("a".to_string()), count: 2 }];
+    assert_eq!(backing.count_grouped("things", &group_by, None).unwrap(), expected);
+    assert_eq!(caching.count_grouped("things", &group_by, None).unwrap(), expected);
 }

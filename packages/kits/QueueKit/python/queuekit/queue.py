@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 from typing import Callable, Iterable
 
+from .claim_gate import QueueClaimGate
 from .errors import InvalidTerminalStatus
 from .filesystem_backend import FilesystemBackend
 from .job import Job, ObservationStatus, ArtifactRef
@@ -14,8 +15,10 @@ from .job import Job, ObservationStatus, ArtifactRef
 class QueueKit:
     """Public facade over FilesystemBackend."""
 
-    def __init__(self, root: str | os.PathLike, node_id: int = 1):
-        self.backend = FilesystemBackend(root, node_id=node_id)
+    def __init__(self, root: str | os.PathLike, node_id: int = 1,
+                 claim_gate: QueueClaimGate | None = None):
+        self.backend = FilesystemBackend(root, node_id=node_id,
+                                         claim_gate=claim_gate)
 
     def send(self, job: Job) -> None:
         self.backend.write(job)
@@ -32,6 +35,9 @@ class QueueKit:
         if not status.is_terminal():
             raise InvalidTerminalStatus(status)
         self.backend.complete(job_id, status, artifacts)
+
+    def release(self, job_id: str, session_id: str) -> None:
+        self.backend.release(job_id, session_id)
 
     def in_flight(self) -> list[Job]:
         return self.backend.in_flight()

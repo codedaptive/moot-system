@@ -15,8 +15,16 @@
 
 #![allow(dead_code)] // shared suites and feature selections use subsets of these helpers
 
+pub mod add_ghost_column;
+pub mod fixture_sql;
 pub mod in_list;
-pub mod vendored_engine_version;
+pub mod items_schema;
+pub mod pairs;
+pub mod postgres_storage;
+pub mod raw_sqlite;
+pub mod rows;
+pub mod sqlite_at;
+pub mod sqlite_estate;
 
 // Each suite, and the lib unit test that includes this file by path, uses a
 // different subset of these re-exports.

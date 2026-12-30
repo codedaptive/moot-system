@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: key forms.
 
 //! `attach_shard` writes the key into the ATTACH statement, so a key in

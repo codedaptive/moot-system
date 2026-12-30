@@ -6,7 +6,7 @@ import Testing
 
 /// A child left pending past its reap deadline: memory reads do not wait for
 /// it, the backend maps its refusal, and a start launches once it is reaped.
-@Suite("MootAIChild pending reap")
+@Suite("MootAIChild pending reap", .processQuiet(.shared))
 struct MootAIChildPendingReapTests: MootAIChildFixtures {
 
 /// G4 (S-196): while a reap is held, the previous child stays pending and a memory
@@ -18,7 +18,7 @@ func aHeldReapKeepsTheChildPendingAndMemoryReadsPromptly() async throws {
     defer { timing.report("aHeldReapKeepsTheChildPendingAndMemoryReadsPromptly") }
     try await withHeldReap(limits: MootAIChildLimits(idleSeconds: 0.2), timing: timing) { held in
         timing.mark("pending-observation-call")
-        let pending = await unreapedWithin(held.child, seconds: 2)
+        let pending = await unreapedWithin(held.model, seconds: 2)
         timing.mark("pending-observation-return")
         #expect(pending == held.pid, "the previous child is not pending during its held reap: \(String(describing: pending))")
         timing.mark("memory-read-call")
@@ -42,7 +42,7 @@ func aStartAfterAHeldReapEndsLaunchesExactlyOneChild() async throws {
     try await withHeldReap(timing: timing) { held in
         let p = try descriptor("p")
         timing.mark("unload-call")
-        await held.child.unload(packageID: "p")
+        await held.model.unload(packageID: "p")
         timing.mark("unload-return")
         var refusal: Error?
         timing.mark("refused-backend-call")
@@ -53,7 +53,7 @@ func aStartAfterAHeldReapEndsLaunchesExactlyOneChild() async throws {
         timing.mark("reap-release")
         held.hold.release()
         // S-360: Rust's 5 s SETTLE ceiling; this returns as soon as pending clears.
-        #expect(await pendingClears(held.child, within: 5), "the pending state did not clear after the reap ended")
+        #expect(await pendingClears(held.model, within: 5), "the pending state did not clear after the reap ended")
         timing.mark("pending-clear-checked")
         let launchesBefore = await held.child.childLaunches()
         timing.mark("post-reap-backend-call")
@@ -74,7 +74,7 @@ func aStartAfterAHeldReapEndsLaunchesExactlyOneChild() async throws {
 func aStartAfterAHeldReapEndsDoesNotWaitOnTheBackgroundReap() async throws {
     try await withHeldReap { held in
         let p = try descriptor("p")
-        await held.child.unload(packageID: "p")
+        await held.model.unload(packageID: "p")
         let parked = Mutex(false)
         let leave = DispatchSemaphore(value: 0)
         held.hold.onNextObservation {
@@ -99,7 +99,7 @@ func aStartAfterAHeldReapEndsDoesNotWaitOnTheBackgroundReap() async throws {
             _ = try await held.child.backend(descriptor: p, judgeTemplateSHA256: nil)
         }
         #expect(await held.child.childLaunches() == launchesBefore + 1, "the start did not launch exactly one child")
-        #expect(await held.child.unreapedProcessID() == nil)
+        #expect(await held.model.unreapedProcessID() == nil)
     }
 }
 
@@ -109,15 +109,10 @@ func aStartAfterAHeldReapEndsDoesNotWaitOnTheBackgroundReap() async throws {
 /// clauses (`MootAIBackend.classify` and `MootAIBackend.generate`), so each is
 /// driven and asserted on its own, as the Rust twin
 /// (`s196_mapping_runtime_entries_report_the_live_refusal_as_unavailable`) does.
-/// A hosting change restarts the running child at the next start: the
-/// classification's start stops that child inside itself, and under S-196 that
-/// start is the refusal. The backend keeps `p` registered, so the classification
-/// reaches the refusal rather than `unsupportedPackage`. The generation then
-/// meets the same unreaped child, still held, and is refused in the same way.
 @Test("a classification refused by a held reap reaches its caller as unavailableBackend")
 func aClassificationRefusedByAHeldReapIsUnavailable() async throws {
     try await withHeldReap { held in
-        await held.child.host { $0.spanEncoder = URL(fileURLWithPath: "/fact-reap-deadline/span-encoder") }
+        await held.model.host(MootAIHosting(spanEncoder: URL(fileURLWithPath: "/fact-reap-deadline/span-encoder")))
         let text = String(describing: MootAIFailure.previousChildNotExited(processID: 42, waitedSeconds: 0.3))
         #expect(text == "mootai: the previous child 42 has not exited 0.3 s after its kill",
                 "the refusal's text is not the Rust Display text: \(text)")
@@ -160,7 +155,7 @@ func aWatchdogKilledChildWithAHeldReapRefusesAStartUntilReaped() async throws {
         // watchdog (0.3 s) + reap deadline (0.3 s) + 1 s margin: the actor was released at the deadline.
         #expect(began.duration(to: ContinuousClock.now) < .seconds(1.6), "the watchdog's kill held the actor past its reap deadline")
         timing.mark("watchdog-timeout-checked")
-        #expect(await held.child.unreapedProcessID() == held.pid, "the killed child is not pending while its reap is held")
+        #expect(await held.model.unreapedProcessID() == held.pid, "the killed child is not pending while its reap is held")
         var refusal: Error?
         timing.mark("refused-backend-call")
         do { _ = try await held.child.backend(descriptor: p, judgeTemplateSHA256: nil) } catch { refusal = error }
@@ -171,7 +166,7 @@ func aWatchdogKilledChildWithAHeldReapRefusesAStartUntilReaped() async throws {
         timing.mark("reap-release")
         held.hold.release()
         // S-360: Rust's 5 s SETTLE ceiling; this returns as soon as pending clears.
-        #expect(await pendingClears(held.child, within: 5), "the pending state did not clear after the reap ended")
+        #expect(await pendingClears(held.model, within: 5), "the pending state did not clear after the reap ended")
         timing.mark("pending-clear-checked")
         // The watchdog's request took id 2, so the next child's load carries id 3.
         try frames([ack(3)], in: held.root, "ack2.bin")

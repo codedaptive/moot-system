@@ -31,10 +31,7 @@ mod signal_file;
 mod base64url_encode;
 mod base64url_decode;
 
-// -------------------------------------------------------------
-// Filename encoding (SPEC I-4, C-7)
-// -------------------------------------------------------------
-
+mod hlc_key;
 mod sortable_hlc;
 mod filename_for_job;
 
@@ -67,6 +64,7 @@ pub use signal_file::SignalFile;
 pub use sortable_hlc::sortable_hlc;
 pub use stream_id::StreamId;
 pub use tool_name::ToolName;
+pub(crate) use hlc_key::hlc_key;
 use hlc_value::hlc_value;
 use sort_map_alpha::sort_map_alpha;
 

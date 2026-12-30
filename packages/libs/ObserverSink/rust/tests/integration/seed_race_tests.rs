@@ -6,9 +6,6 @@
 //! `BEGIN IMMEDIATE` transaction, so the transaction's re-check finds the row and the
 //! seed's insert is skipped.
 //!
-//! The contract (SPEC §4.3): a seed that loses the race keeps the winner's row and
-//! does not fail `open()`. The estate is then classified by the migration arms in
-//! `open()`. Each test asserts that outcome for one control key.
 use observer_sink::StatsStore;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -86,10 +83,6 @@ fn racing_store(
     (store, fired)
 }
 
-/// R1: another writer inserts "monitoring" = "1" between the existence check and
-/// the insert. `open()` must succeed. The row is present at the transaction's re-check, so
-/// `is_new_monitoring_seed` is false and migration arm (c) runs: source "default".
-/// retention_cutoff is seeded normally.
 #[test]
 fn seed_race_r1_monitoring_lost_to_raw_insert_open_succeeds() {
     let db = TempDb::new();
@@ -102,10 +95,7 @@ fn seed_race_r1_monitoring_lost_to_raw_insert_open_succeeds() {
 
     assert_eq!(fired.load(Ordering::SeqCst), 1, "the race window must be hit once");
     assert_eq!(read_raw_control(&db.path, "monitoring").as_deref(), Some("1"));
-    assert_eq!(
-        read_raw_control(&db.path, "monitoring_source").as_deref(),
-        Some("default")
-    );
+    assert_eq!(read_raw_control(&db.path, "monitoring_source"), None);
     assert_eq!(
         read_raw_control(&db.path, "retention_cutoff").as_deref(),
         Some("1970-01-01T00:00:00.000Z")
@@ -137,11 +127,8 @@ fn seed_race_r2_retention_cutoff_lost_keeps_winner_value() {
     );
 }
 
-/// R3: another writer inserts "monitoring" = "0" in the window. The winner's
-/// opt-out must survive, and with no source row migration arm (b) marks the source
-/// "unknown", as it does for any existing "0" with no source.
 #[test]
-fn seed_race_r3_monitoring_lost_to_off_row_keeps_off_and_marks_unknown() {
+fn seed_race_r3_monitoring_lost_to_off_row_keeps_off_and_source_absent() {
     let db = TempDb::new();
     let (store, fired) = racing_store(&db, "monitoring", "0");
 
@@ -152,10 +139,7 @@ fn seed_race_r3_monitoring_lost_to_off_row_keeps_off_and_marks_unknown() {
 
     assert_eq!(fired.load(Ordering::SeqCst), 1, "the race window must be hit once");
     assert_eq!(read_raw_control(&db.path, "monitoring").as_deref(), Some("0"));
-    assert_eq!(
-        read_raw_control(&db.path, "monitoring_source").as_deref(),
-        Some("unknown")
-    );
+    assert_eq!(read_raw_control(&db.path, "monitoring_source"), None);
     assert_eq!(
         read_raw_control(&db.path, "retention_cutoff").as_deref(),
         Some("1970-01-01T00:00:00.000Z")

@@ -10,10 +10,10 @@ import Logging
 
 // MARK: - Backend actor
 
-actor PostgreSQLBackend {
+package actor PostgreSQLBackend {
     let pool: PostgreSQLPool
-    let logger = Logger(label: "storagekit.postgres.backend")
-    var schemaDeclaration: SchemaDeclaration?
+    package let logger = Logger(label: "storagekit.postgres.backend")
+    package var schemaDeclaration: SchemaDeclaration?
     // Snapshot-test observation seam. It changes only after PostgreSQL has
     // yielded a full row to the strict decoder.
     var inventorySnapshotFullRowMaterializations: Int = 0
@@ -24,6 +24,7 @@ actor PostgreSQLBackend {
     /// `datasetColumnStats` to decode row values with the correct column types.
     /// Actor isolation serializes reads and writes without additional locking.
     var datasetSchemas: [String: DatasetSchema] = [:]
+    var skipSummarySink: LenientScanSkipSink?
     /// At-rest encryption config for this estate. `nonisolated` so the row
     /// stores can read it synchronously when applying the per-row content seam
     /// (it is immutable and `Sendable`). Mode 2 (RowEncryption) is the only
@@ -66,11 +67,4 @@ actor PostgreSQLBackend {
     /// FUNCTION` races ("tuple concurrently updated"), and two migration
     /// runners would both read the old version and apply the same hop.
     static let estateOpenLockKey: Int64 = 0x6D6F_6F74_6F70_656E
-
-    /// The refusal an audit table with the hlc_packed layout gets at open
-    /// from every kit except the audit-layout ladder (ruling R-35,
-    /// PERSISTENCEKIT_SPEC B-10).
-    static let auditPackedLayoutRefusal =
-        "the PostgreSQL audit table _storagekit_audit has the hlc_packed audit layout; "
-        + "run `mootx01 upgrade` to convert it (PERSISTENCEKIT_SPEC B-10)"
 }

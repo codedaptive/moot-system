@@ -1,5 +1,7 @@
+// codechi:test zit
 //! Inserts, upserts, updates, deletes and column backfill keep the declared index exact.
 
+use crate::schema_migrations_seam::inmemory_run_admitted_ladder;
 use super::scan_helpers::{all_rows, count_counted, hop, query_counted, query_rows, scan};
 use super::support::{ITEMS, ab_index, col, eq, item, items_store, source_index, text};
 use crate::inmemory::InMemoryStorage;
@@ -94,8 +96,7 @@ fn add_column_backfill_under_a_declared_index_is_findable() {
     // The index is registered by the hop, before the backfill; the schema's
     // own index list does not name it, so only the backfill's rebuild can
     // make the backfilled values findable.
-    storage
-        .migrate(&hop(
+    inmemory_run_admitted_ladder(&storage, &hop(
             1,
             vec![
                 SchemaOperation::AddIndex(origin_index),

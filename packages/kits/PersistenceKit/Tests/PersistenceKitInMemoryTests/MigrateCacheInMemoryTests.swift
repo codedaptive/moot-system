@@ -1,17 +1,3 @@
-// MigrateCacheInMemoryTests.swift
-//
-// InMemory twin of MigrateCacheTests.swift (PERSISTENCEKIT_SPEC B-13 and B-14). The
-// evolution paths (`migrate(to:)`, and the open-time migration, which is a second
-// `open(schema:)` at a higher version on the same instance) must evict the storage's
-// own row-store cache, on success and on failure. A migration that drops a column
-// emits no TableChange, so before the fix a warm present entry keeps the dropped column.
-//
-// The in-memory estate has one handle, so its CacheInvalidator would be running when
-// the seed write notifies it. The invalidator is cancelled before the seed write, and a
-// cancelled invalidator drops every event, so no seed invalidation can evict the warm
-// entry after the warm-up read. The seam is the internal `cacheInvalidator` field,
-// reached through `@testable import`.
-
 import Foundation
 import Testing
 import PersistenceKit
@@ -24,7 +10,6 @@ struct MigrateCacheInMemoryTests {
         enabled: true, ceilingBytes: 1_000_000, sensitivityThreshold: 2
     )
 
-    /// The `things` table at version 2 and later: `legacy` is gone.
     private static let thingsWithoutLegacy: [TableDeclaration] = [
         TableDeclaration(
             name: "things",
@@ -33,7 +18,6 @@ struct MigrateCacheInMemoryTests {
         )
     ]
 
-    /// Version 1: `things` carries `legacy`, the column version 2 drops.
     private static let v1 = SchemaDeclaration(
         kitID: "MigrateCacheInMemory",
         version: 1,
@@ -46,7 +30,6 @@ struct MigrateCacheInMemoryTests {
         ]
     )
 
-    /// Version 2: the 1 to 2 hop drops `legacy`.
     private static let v2 = SchemaDeclaration(
         kitID: "MigrateCacheInMemory",
         version: 2,
@@ -58,8 +41,6 @@ struct MigrateCacheInMemoryTests {
         ]
     )
 
-    /// Version 3 for the failure test. The 1 to 2 hop drops `legacy` and commits. The
-    /// 2 to 3 hop adds a column to `no_such_table`, which does not exist, so it throws.
     private static let v3Failing = SchemaDeclaration(
         kitID: "MigrateCacheInMemory",
         version: 3,
@@ -78,16 +59,12 @@ struct MigrateCacheInMemoryTests {
         .eq(Column(table: "things", name: "id"), .uuid(id))
     }
 
-    /// The `things` row `id` as `storage` reads it, or nil when the row is absent.
     private func row(_ storage: any Storage, _ id: UUID) async throws -> StorageRow? {
         try await storage.rowStore.query(
             table: "things", where: predicate(id), orderBy: [], limit: 1, offset: nil
         ).first
     }
 
-    /// An in-memory estate with caching enabled, opened with `v1` and holding one `things`
-    /// row carrying `legacy`. The row is read once through the caching handle, and the
-    /// read must leave it in the hot tier before the caller evolves the schema.
     private func makeWarmEstate(id: UUID) async throws -> InMemoryStorage {
         let storage = InMemoryStorage(configuration: EstateConfiguration(
             estateID: UUID(), backend: .inMemory, cacheConfig: Self.cacheConfig
@@ -107,14 +84,12 @@ struct MigrateCacheInMemoryTests {
         return storage
     }
 
-    /// A migration that drops a column must reach the next read. The warm entry still
-    /// carries `legacy`, so before the fix the read after `migrate(to:)` returns it.
     @Test("migrate that drops a column evicts the warm cached row")
     func migrateDropColumnEvictsCachedRow() async throws {
         let id = UUID()
         let estate = try await makeWarmEstate(id: id)
 
-        try await estate.migrate(to: Self.v2)
+        try await estate.runAdmittedLadder(Self.v2)
 
         let after = try await row(estate, id)
         #expect(Set(try #require(after).values.keys) == Set(["id", "name"]),
@@ -126,9 +101,6 @@ struct MigrateCacheInMemoryTests {
         await estate.close()
     }
 
-    /// The 1 to 2 hop has no rollback snapshot, so it persists when the 2 to 3 hop throws.
-    /// The read afterwards must not return `legacy` from the warm entry. No fault injection:
-    /// the failing hop is ADD COLUMN on a missing table, which throws `invalidQuery`.
     @Test("migrate that throws after a committed hop evicts the warm cached row")
     func migrateFailureAfterCommittedHopEvictsCachedRow() async throws {
         let id = UUID()
@@ -136,7 +108,7 @@ struct MigrateCacheInMemoryTests {
 
         await #expect(throws: (any Error).self,
                       "the 2 to 3 hop adds a column to a table that does not exist, so migrate must throw") {
-            try await estate.migrate(to: Self.v3Failing)
+            try await estate.runAdmittedLadder(Self.v3Failing)
         }
 
         let after = try await row(estate, id)
@@ -148,22 +120,18 @@ struct MigrateCacheInMemoryTests {
         await estate.close()
     }
 
-    /// The open-time migration: a second `open(schema:)` at version 2 on the same
-    /// instance runs the 1 to 2 hop. The warm entry must not outlive the dropped column.
-    @Test("open at a higher version evicts the warm cached row")
-    func openSchemaMigrationEvictsCachedRow() async throws {
+    @Test(arguments: [false, true])
+    func refusedHopEvictsCacheAndKeepsLegacyColumn(migrate: Bool) async throws {
         let id = UUID()
         let estate = try await makeWarmEstate(id: id)
-
-        try await estate.open(schema: Self.v2)
-
-        let after = try await row(estate, id)
-        #expect(Set(try #require(after).values.keys) == Set(["id", "name"]),
-                "the row must have exactly the surviving table columns")
-        let shown = String(describing: after?["legacy"])
-        #expect(after?["name"] == .text("a"), "the row survives the open-time migration")
-        #expect(after?["legacy"] == nil,
-                "the open-time migration dropped legacy, so the next read must not return it (the read returned \(shown))")
+        let cache = try #require(estate.rowStore as? CachingRowStore)
+        await #expect(throws: StorageError.frozenSchemaRequiresMigration(kitID: "MigrateCacheInMemory", storedVersion: 1, declaredVersion: 2)) {
+            if migrate { try await estate.migrate(to: Self.v2) }
+            else { try await estate.open(schema: Self.v2) }
+        }
+        #expect(await cache.isCached(table: "things", key: id) == false)
+        #expect(try await row(estate, id)?["legacy"] == .text("x"))
+        #expect(try await estate.currentSchemaVersion(for: "MigrateCacheInMemory") == 1)
         await estate.close()
     }
 }

@@ -21,6 +21,7 @@ import Foundation
 import SubstrateTypes
 import IntellectusLib
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 /// A QueueBackend stub whose `pendingCount()` either returns a fixed value or
 /// throws `QueueError.backendUnavailable`, depending on `failPending`. All
@@ -198,5 +199,35 @@ struct QueueKitTelemetryFailClosedTests {
             emissionTimes == [1000.0, 1030.1],
             "only t=1000 and t=1030.1 may emit; got \(emissionTimes)"
         )
+    }
+
+    @Test("a drain the claim gate refused emits no drain telemetry; the next open pass does")
+    func refusedDrainEmitsNoTelemetry() async throws {
+        let sink = RecentWindowSink(capacity: 64)
+        Intellectus.install(sink: sink)
+        Intellectus.setEnabled(true)
+        defer {
+            Intellectus.setEnabled(false)
+            Intellectus.install(sink: NoOpSink.shared)
+        }
+        let gate = StandInClaimGate(open: false)
+        let kit = QueueKit(backend: try await makeInMemoryPersistenceKitBackend(claimGate: gate))
+        kit.estateTag = "test-estate-\(UUID().uuidString)"
+        try await kit.send(gateJob("j1", StreamID(rawValue: "encode"), 100))
+        let drainCounts = {
+            sink.snapshot().filter { sample in
+                if case let .metric(name, _, tags, _) = sample {
+                    return name == "queue.drain_count" && tags["estate"] == kit.estateTag
+                }
+                return false
+            }.count
+        }
+
+        #expect(try await kit.drain(limit: 10).isEmpty)
+        #expect(drainCounts() == 0)
+
+        gate.setOpen(true)
+        #expect(try await kit.drain(limit: 10).count == 1)
+        #expect(drainCounts() == 1)
     }
 }

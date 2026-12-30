@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use crate::parse_first_wins_json;
-use super::{read_bytes, ModelPackageReceipt, ModelPackageReceiptError, FILE_NAME, SCHEMA_VERSION};
+use super::{read_bytes, receipt_name_beside, ModelPackageReceipt, ModelPackageReceiptError, FILE_NAME, SCHEMA_VERSION};
 
 impl ModelPackageReceipt {
     /// The receipt location for a package or member directory.
@@ -8,22 +8,14 @@ impl ModelPackageReceipt {
         directory.join(FILE_NAME)
     }
 
-    /// The receipt location for a backend configured by its model asset's own
-    /// path (the GLiClass classifier, LLMLingua-2) or whose package directory
-    /// holds both ports' assets (the standalone Arctic selector): beside the
-    /// asset, named `<asset file name>.export-receipt.json`, so one directory
-    /// can hold several assets each with its own receipt. None when the path
-    /// is relative, has a `.` or `..` component, or has no file name (`/`):
-    /// the receipt is looked up in exactly the directory the configuration
-    /// names, never in one a path rewrite would reach. The receipt names no
-    /// asset, so it is bound to the asset by this location only.
     pub fn path_beside(asset: &Path) -> Option<PathBuf> {
-        let text = asset.to_str()?;
-        if !text.starts_with('/') || text.split('/').any(|part| part == ".." || part == ".") {
+        let dotted = asset.as_os_str().as_encoded_bytes()
+            .split(|byte| std::path::is_separator(char::from(*byte)))
+            .any(|segment| segment == b"." || segment == b"..");
+        if !asset.is_absolute() || dotted {
             return None;
         }
-        let name = asset.file_name()?.to_str()?;
-        Some(asset.with_file_name(format!("{name}.{FILE_NAME}")))
+        Some(asset.with_file_name(receipt_name_beside(asset.file_name()?)))
     }
 
     /// Read and validate the receipt in `directory`.

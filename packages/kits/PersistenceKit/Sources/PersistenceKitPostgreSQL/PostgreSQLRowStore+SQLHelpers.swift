@@ -64,8 +64,9 @@ extension PostgreSQLRowStore {
         startIndex: Int,
         bindings: inout [TypedValue]
     ) throws -> String {
-        // Compile and then renumber parameters. The compiler validates each
-        // predicate column name before interpolating it into SQL.
+        try validateTextPredicateColumns(table: table, predicate: predicate) {
+            declaredColumnType(schema: schema?.tables.first { $0.name == table }, columnName: $0)
+        }
         let compiled = try PostgreSQLPredicateCompiler.compile(predicate) { column in
             declaredTextColumn(schema: schema, table: table, column: column)
         }

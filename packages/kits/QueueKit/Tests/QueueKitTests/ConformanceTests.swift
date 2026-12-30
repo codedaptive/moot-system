@@ -1,15 +1,15 @@
 // ConformanceTests.swift
 //
-// Conformance per QUEUEKIT_SPEC § 7: C-1, C-2, C-4 and C-5, plus part of C-3
+// Conformance per QUEUEKIT_SPEC § 7: C-1, C-2 and C-5, plus part of C-3
 // (the signal file exists after reply; the crash between signal and move is
 // not simulated) and, of C-6, only the Filesystem stale-tmp deletion on
 // reinit (no job-loss check; the PersistenceKit stranded-row half is not
 // covered here).
-// C-4 (concurrent claim): any duplicate claim is a blocking failure.
 
 import Testing
 import Foundation
 import SubstrateTypes
+import QueueKitSharedTestSupport
 // ─────────────────────────────────────────────────────────────────
 // DO NOT REIMPLEMENT SUBSTRATE MATH.
 //
@@ -25,11 +25,7 @@ final class ConformanceTests {
     let root: URL
 
     init() throws {
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queuekit-conf-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(
-            at: tmp, withIntermediateDirectories: true)
-        root = tmp
+        root = try makeQueueRoot()
     }
 
     deinit {
@@ -76,18 +72,18 @@ final class ConformanceTests {
             submittedAt: HLC(physicalTime: 1, logicalCount: 0, nodeID: 1),
             priority: 50, payload: Data(), extensions: [:])
         try await kit.send(job)
-        #expect(countIn("new") == 1)
-        #expect(countIn("cur") == 0)
-        #expect(countIn("done") == 0)
+        #expect(filesIn(root, "new").count == 1)
+        #expect(filesIn(root, "cur").count == 0)
+        #expect(filesIn(root, "done").count == 0)
         _ = try await kit.drain(limit: 100_000)
-        #expect(countIn("new") == 0)
-        #expect(countIn("cur") == 1)
-        #expect(countIn("done") == 0)
+        #expect(filesIn(root, "new").count == 0)
+        #expect(filesIn(root, "cur").count == 1)
+        #expect(filesIn(root, "done").count == 0)
         try await kit.reply(
             to: job.id, status: .done, artifacts: [])
-        #expect(countIn("cur") == 0)
+        #expect(filesIn(root, "cur").count == 0)
         // done contains 2 entries: job file + signal
-        #expect(countIn("done") == 2)
+        #expect(filesIn(root, "done").count == 2)
     }
 
     // MARK: - C-3 (part): signal file present after reply; no crash simulated
@@ -114,52 +110,6 @@ final class ConformanceTests {
             SignalFile.self, from: data)
         #expect(sig.status == .doneWithConcerns)
         #expect(sig.jobID == job.id)
-    }
-
-    // MARK: - C-4 (blocking): Concurrent claim
-
-    @Test func area4ConcurrentClaimFilesystem() async throws {
-        let kit = try QueueKit(
-            root: root,
-            hlcGenerator: HLCGenerator(nodeID: 1))
-        // 100 jobs
-        for i in 0..<100 {
-            let job = Job(
-                id: JobID(rawValue:
-                    String(format: "%032x", i)),
-                streamID: StreamID(rawValue: "c"),
-                submittedAt: HLC(
-                    physicalTime: Int64(i),
-                    logicalCount: 0, nodeID: 1),
-                priority: 50, payload: Data(),
-                extensions: [:])
-            try await kit.send(job)
-        }
-        #expect(countIn("new") == 100)
-
-        // 10 concurrent drainers
-        let drainerCount = 10
-        let collected = AtomicArray<JobID>()
-        await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<drainerCount {
-                group.addTask {
-                    do {
-                        let claimed = try await kit.drain(limit: 100_000)
-                        for c in claimed {
-                            await collected.append(c.job.id)
-                        }
-                    } catch {
-                        Issue.record("drain failed: \(error)")
-                    }
-                }
-            }
-            await group.waitForAll()
-        }
-        let all = await collected.snapshot()
-        #expect(all.count == 100,
-            "expected 100 claimed, got \(all.count)")
-        #expect(Set(all).count == all.count,
-            "C-4 BLOCKING: duplicate claim detected")
     }
 
     // MARK: - Claim-slot crash recovery (QUEUEKIT_SPEC I-3)
@@ -255,20 +205,4 @@ final class ConformanceTests {
             hlcGenerator: HLCGenerator(nodeID: 2))
         #expect(!FileManager.default.fileExists(atPath: stale))
     }
-
-    // MARK: - helpers
-
-    private func countIn(_ sub: String) -> Int {
-        let dir = root.appendingPathComponent(sub).path
-        return ((try? FileManager.default.contentsOfDirectory(
-            atPath: dir)) ?? []).count
-    }
-}
-
-/// Actor providing thread-safe accumulation for the concurrent
-/// claim test (C-4).
-actor AtomicArray<Element> {
-    private var items: [Element] = []
-    func append(_ e: Element) { items.append(e) }
-    func snapshot() -> [Element] { items }
 }

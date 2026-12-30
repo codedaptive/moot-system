@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Kit-ID validation on PostgreSQL (live only; see the module header).
 
 use super::*;

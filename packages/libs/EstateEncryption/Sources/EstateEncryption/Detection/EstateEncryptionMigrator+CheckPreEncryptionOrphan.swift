@@ -75,33 +75,7 @@ extension EstateEncryptionMigrator {
         throw MigrationError.preEncryptionOrphan(recovery: aside)
     }
 
-    /// Builds the aside path that `checkPreEncryptionOrphan(at:)` probes: the path's last
-    /// entry name with `.pre-encryption` appended, in the same directory. This is a
-    /// guard-only builder, and nothing else reads its result.
-    ///
-    /// Rules, applied in this order:
-    /// - An empty path builds nothing.
-    /// - A relative path is joined to the process's working directory first, so the text
-    ///   names the file the open would reach from that directory. If `getcwd` fails or
-    ///   returns an empty string, the path is used as given, and the aside stays relative.
-    /// - Empty components (from `//` or a trailing `/`) and `.` components are dropped.
-    ///   A `.` left in place would become the last name, and the suffix would be glued
-    ///   onto it as `..pre-encryption`.
-    /// - `..` components are kept exactly as written. The kernel resolves them when the
-    ///   aside is probed with `lstat`, so a symbolic link to a directory that sits before
-    ///   a `..` is followed to its real location, which is where the open would look.
-    ///   Standardizing the text would resolve `..` against the link's name instead and
-    ///   find a different aside. For that reason Foundation's `standardizedFileURL` is not
-    ///   used here.
-    /// - Nothing is built when no entry name is left, or when the last name is `..`.
-    ///   Such a path names a directory, not an estate file, so there is no name to put
-    ///   the suffix on.
-    ///
-    /// Otherwise the result is the remaining components joined by `/`, with the leading
-    /// `/` of an absolute path kept. The input is the path text Foundation gives
-    /// (`URL.path`). There is no Swift vector for a non-UTF-8 name: APFS cannot name
-    /// such a file, and a `String` path cannot carry its bytes.
-    static func preEncryptionAsidePath(for path: String) -> String? {
+    public static func preEncryptionAsidePath(for path: String) -> String? {
         guard !path.isEmpty else { return nil }
         let absolute: String
         if path.hasPrefix("/") {

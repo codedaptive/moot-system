@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Table names from `sqlite_master` are quoted as identifiers and compared by bytes.
 
 use crate::*;

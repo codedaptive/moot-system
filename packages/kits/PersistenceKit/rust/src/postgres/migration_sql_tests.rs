@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The SQL each declared migration operation issues on PostgreSQL, against the shared fixture.
 
 use super::*;

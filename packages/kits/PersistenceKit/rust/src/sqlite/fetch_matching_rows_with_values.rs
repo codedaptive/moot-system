@@ -33,7 +33,7 @@ pub(super) fn fetch_matching_rows_with_values(
     let mut result = Vec::new();
     while let Some(row) = rows_q.next().map_err(|e| map_sql_err(e, table))? {
         let col_names = col_names.get_or_insert_with(|| {
-            row.as_ref().column_names().iter().map(|s| s.to_string()).collect()
+            row.as_ref().column_names().map(|s| s.to_string()).collect()
         });
         let mut row_map: BTreeMap<String, TypedValue> = BTreeMap::new();
         let mut row_key: Option<RowKey> = None;

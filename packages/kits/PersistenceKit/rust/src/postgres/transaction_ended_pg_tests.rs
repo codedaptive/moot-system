@@ -1,3 +1,4 @@
+// codechi:test zit
 //! PERSISTENCEKIT_SPEC B-2c on PostgreSQL: a failed statement ends the transaction block, without a server.
 
 use super::*;
@@ -17,6 +18,8 @@ fn context() -> (Arc<Pool>, PgTransactionContext) {
         schema: Arc::new(Mutex::new(SharedSchema { schema: None })),
         observers: Arc::new(ObserverRegistry::default()),
         encryption_config: EstateEncryptionConfig::plaintext(),
+        skip_summary_sink: Arc::new(Mutex::new(None)),
+        forms: pool.secret_forms.clone(),
     };
     (pool, ctx)
 }

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Incremental replication tests: blob puts and deletes, live blob events, and blob abort-then-retry.
 
 use super::support::{item_row, make_storage, synthetic_schema};

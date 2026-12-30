@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Classification of the estate path: directories, unreadable paths, links, FIFOs,
 //! hard-linked siblings, and the header open flags.
 

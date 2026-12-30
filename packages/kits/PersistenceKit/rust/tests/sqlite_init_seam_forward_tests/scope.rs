@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Vectors 4-6: a seam scope is removed on exit, restores the outer seam, and stays on its thread.
 
 use persistence_kit::test_support::{with_sqlite_initialize_override, SqliteInitializeOverride};

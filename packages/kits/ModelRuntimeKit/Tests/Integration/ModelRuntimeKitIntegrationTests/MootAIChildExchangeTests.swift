@@ -7,7 +7,7 @@ private typealias W = MootAIProtocol
 
 /// Requests on the pipe: matched by id, paced by slot, resent after `noSlot`,
 /// and left in the child when their caller is cancelled.
-@Suite("MootAIChild exchange")
+@Suite("MootAIChild exchange", .processQuiet(.shared))
 struct MootAIChildExchangeTests: MootAIChildFixtures {
 
 /// A cancellation never ends the shared child. A request cancelled before it
@@ -122,21 +122,22 @@ func aRequestWaitsForAFreeSlot() async throws {
     try await releasingHeldChild(mootai, release: go) {
         defer { FileManager.default.createFile(atPath: go.path, contents: nil) }
         let backend = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
+        let model = try #require(mootai.modelChild("p"))
         let first = Task { try await backend.classify(request()) }
         defer { first.cancel() }
         try #require(await appears(root.appendingPathComponent("held"), within: 10))
         let second = Task { try await backend.classify(request()) }
         defer { second.cancel() }
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        while await mootai.requestsWaitingForSlot() != 1 {
+        while await model.requestsWaitingForSlot() != 1 {
             try #require(ContinuousClock.now < deadline, "the second request did not reach the slot wait")
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(await mootai.requestsInFlight() == 1)
+        #expect(await model.requestsInFlight() == 1)
         FileManager.default.createFile(atPath: go.path, contents: nil)
         _ = try await first.value
         _ = try await second.value
-        #expect(await mootai.requestsInFlight() == 0)
+        #expect(await model.requestsInFlight() == 0)
     }
 }
 

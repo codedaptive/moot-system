@@ -17,6 +17,6 @@ func fencePredicateBindings(_ predicate: StoragePredicate?) -> [TypedValue] {
         return [.text(pattern)] + (escape.map { [.text(String($0))] } ?? [])
     case .bitmaskAll(_, let mask), .bitmaskAny(_, let mask), .bitmaskNone(_, let mask): return [.int(mask)]
     case .bitwiseEq(_, let expected, let mask): return [.int(mask), .int(expected)]
-    case .isTrue, .isFalse, .isNull, .isNotNull: return []
+    case .isTrue, .isFalse, .isNull, .isNotNull, .isText: return []
     }
 }

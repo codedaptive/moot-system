@@ -8,10 +8,11 @@ use super::*;
 ///
 /// At-rest posture: the estate file is covered by SQLCipher; no custom
 /// crypto is applied to the key bytes at this layer.
-///
-/// Returns `Err(String)` on storage failure; callers should surface the error.
-pub fn load_or_mint_identity(storage: &dyn Storage) -> Result<LocalIdentity, String> {
-    ensure_fed_sync_meta_table(storage)?;
+pub fn load_or_mint_identity(storage: &dyn Storage) -> Result<LocalIdentity, SyncError> {
+    ensure_fed_sync_meta_table(storage).map_err(|e| {
+        SyncError::schema_refusal(&e, "ensure _fed_sync_meta")
+            .unwrap_or_else(|| SyncError::TransportFailure { detail: format!("ensure _fed_sync_meta: {}", e) })
+    })?;
     let predicate = StoragePredicate::Eq(
         Column::new(FED_IDENTITY_TABLE.to_string(), "key_id".to_string()),
         TypedValue::Text("local".to_string()),
@@ -19,7 +20,7 @@ pub fn load_or_mint_identity(storage: &dyn Storage) -> Result<LocalIdentity, Str
     let rows = storage
         .row_store()
         .query(FED_IDENTITY_TABLE, Some(&predicate), &[], None, None)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| SyncError::TransportFailure { detail: e.to_string() })?;
     if let Some(row) = rows.into_iter().next() {
         if let Some(TypedValue::Blob(secret_bytes)) = row.get("secret_key") {
             if secret_bytes.len() == SECRET_KEY_LENGTH {
@@ -29,7 +30,6 @@ pub fn load_or_mint_identity(storage: &dyn Storage) -> Result<LocalIdentity, Str
             }
         }
     }
-    // No existing row — mint a fresh identity and persist it.
     let identity = LocalIdentity::generate();
     let secret = identity.secret_bytes().to_vec();
     let pubkey = identity.public_key_bytes().to_vec();
@@ -42,6 +42,6 @@ pub fn load_or_mint_identity(storage: &dyn Storage) -> Result<LocalIdentity, Str
     storage
         .row_store()
         .upsert(FED_IDENTITY_TABLE, values, &["key_id".to_string()])
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| SyncError::TransportFailure { detail: e.to_string() })?;
     Ok(identity)
 }

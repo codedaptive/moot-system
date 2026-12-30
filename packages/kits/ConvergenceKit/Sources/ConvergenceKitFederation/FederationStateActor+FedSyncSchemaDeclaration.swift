@@ -20,11 +20,7 @@ extension FederationStateActor {
     ///       physicalTime to 40 bits, so a stale write could win against a
     ///       lossless HLC (ColumnHLCStore.swift header). v7 has no backfill step.
     /// - v8: `_fed_outbound_fence` permanent outbound fences
-    ///
-    /// `ensureFedSyncMetaTable(storage:)` migrates to this declaration; each
-    /// kit test asserts its ladder ends at its version (PERSISTENCEKIT_SPEC
-    /// I-7).
-    static var fedSyncSchemaDeclaration: SchemaDeclaration {
+    package static var fedSyncSchemaDeclaration: SchemaDeclaration {
         // Rows from before v7 read NULL here until their next write, which
         // readFedSyncHLC treats as not yet observed.
         let syncHLCWireDecl = ColumnDeclaration(name: "sync_hlc_wire", type: .blob, nullable: true)

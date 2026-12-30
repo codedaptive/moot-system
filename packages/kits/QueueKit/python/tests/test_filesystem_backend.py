@@ -287,8 +287,6 @@ def at_widest_hlc(stream_id: str, job_id: str) -> Job:
 
 
 def test_bound_is_the_claim_name_budget():
-    # 177 is what `claim/<32 hex>-<HLC>-<stream>-<job id>` leaves of NAME_MAX
-    # (255) at the widest HLC; the Swift and Rust lease bound is one less.
     from queuekit import MAX_CLAIM_IDENTIFIER_UTF8_BYTES, MAX_STREAM_ID_UTF8_BYTES, sortable_hlc
     assert MAX_CLAIM_IDENTIFIER_UTF8_BYTES == 177
     assert MAX_STREAM_ID_UTF8_BYTES == 176

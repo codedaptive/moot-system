@@ -3,7 +3,7 @@
 // Kept over 150 lines only for its inline test module, which reaches the
 // module's private items through `super::*`; its items are in `src/wire_read/`.
 //
-// serde_json alone differs from the wire rule in five ways this module closes:
+// serde_json alone differs from the wire rule in four ways this module closes:
 // - It takes the LAST of duplicate keys; the wire rule takes the first. Every
 //   object read here keeps the first and skips a later duplicate with
 //   `IgnoredAny`, which only checks its syntax.
@@ -12,9 +12,6 @@
 //   `submitted_at` members are therefore kept as `RawValue` and parsed only
 //   when read, so a lone surrogate or a 400-digit integer in an unknown key
 //   reads without error.
-// - It reads an integer field through f64 or truncates it; the integer
-//   fields here are read from their source text (`read_int`), by the rule
-//   pinned by Tests/QueueKitTests/Fixtures/integer_field_number_forms.tsv.
 // - It visits an integer-written `-0` as the Double -0.0; the wire rule reads
 //   it as the integer 0. `scan` records where each such `-0` sits and
 //   the extensions reader writes integer 0 there (SPEC C-9).
@@ -46,7 +43,6 @@ mod raw_object_impl;
 mod deserialize_for_raw_object;
 mod read_str;
 mod read_int;
-mod int_from_number_text;
 mod read_extensions;
 mod extensions_from_text;
 mod push_members;
@@ -66,28 +62,12 @@ pub(crate) use scan::scan;
 pub(crate) use wire_scan::WireScan;
 use decode_key::decode_key;
 use ext_seed::ExtSeed;
-use int_from_number_text::int_from_number_text;
 use push_members::push_members;
 use string_body::string_body;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn number_text_reads_by_the_shared_rule() {
-        for (text, want) in [
-            ("50", Some(50i128)), ("-0", Some(0)), ("1.0", Some(1)), ("1e2", Some(100)),
-            ("100E-2", Some(1)), ("-0.0", Some(0)), ("1.5e1", Some(15)), ("0e5", Some(0)),
-            ("9007199254740991.0", Some(9_007_199_254_740_991)),
-            ("9007199254740992.0", None), ("1e16", None), ("1.5", None), ("1e-1", None),
-            ("1e99999999999999999999", None), ("1e000000000000000002", Some(100)),
-            ("100e-0000000000000000002", Some(1)), ("0e-99999999999999999999", Some(0)), ("1e-99999999999999999999", None),
-            ("0.99999999999999999999", None), ("\"9\"", None), ("true", None),
-        ] {
-            assert_eq!(int_from_number_text(text).ok(), want, "{text}");
-        }
-    }
 
     #[test]
     fn stored_extensions_count_the_path_from_the_object() {

@@ -1,7 +1,3 @@
-// InMemoryDeclaredIndexTests+MigrationHops.swift
-//
-// InMemoryDeclaredIndexTests: migration hops and reopening keep the index exact. The suite and its fixtures are in InMemoryDeclaredIndexTests.swift.
-
 import Testing
 import Foundation
 import SubstrateTypes
@@ -10,8 +6,6 @@ import PersistenceKit
 
 extension InMemoryDeclaredIndexTests {
 
-    /// An addColumn hop backfills a column a declared index covers; the
-    /// backfilled value and a later update of it are both found through the index.
     @Test func addColumnBackfillOfIndexedColumnIsFindable() async throws {
         let storage = try await docsStore(indices: [])
         let tagged = TableDeclaration(
@@ -19,7 +13,7 @@ extension InMemoryDeclaredIndexTests {
             columns: docsTable().columns + [.text("tag")],
             primaryKey: ["id"]
         )
-        try await storage.migrate(to: SchemaDeclaration(
+        try await storage.runAdmittedLadder(SchemaDeclaration(
             kitID: kit, version: 2, tables: [tagged],
             indices: [IndexDeclaration(name: "ix_docs_tag", table: "docs", columns: ["tag"])],
             migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [
@@ -39,14 +33,10 @@ extension InMemoryDeclaredIndexTests {
         #expect(visited == 1, "the backfilled column is indexed; visited \(visited)")
     }
 
-    /// The hop registers an index on a column, then adds that column with a
-    /// default. The target schema's index list does not name the index, so the
-    /// registration after the ladder cannot build it: only the backfill's own
-    /// rebuild makes the backfilled values findable.
     @Test func addColumnBackfillUnderHopRegisteredIndexIsFindable() async throws {
         let storage = try await docsStore()
         let originIndex = IndexDeclaration(name: "ix_docs_origin", table: "docs", columns: ["origin"])
-        try await storage.migrate(to: SchemaDeclaration(
+        try await storage.runAdmittedLadder(SchemaDeclaration(
             kitID: kit, version: 2, tables: [docsTable()], indices: [sourceIndex, abIndex],
             migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [
                 .addIndex(originIndex),
@@ -66,10 +56,9 @@ extension InMemoryDeclaredIndexTests {
         #expect(absentVisited == 0, "a value no row holds visits nothing; visited \(absentVisited)")
     }
 
-    /// Dropping an indexed column leaves nothing findable through it, as the scan.
     @Test func dropColumnOfIndexedColumnFindsNothing() async throws {
         let storage = try await docsStore()
-        try await storage.migrate(to: SchemaDeclaration(
+        try await storage.runAdmittedLadder(SchemaDeclaration(
             kitID: kit, version: 2, tables: [docsTable()], indices: [sourceIndex, abIndex],
             migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [
                 .dropColumn(table: "docs", columnName: "source_id"),
@@ -82,13 +71,11 @@ extension InMemoryDeclaredIndexTests {
         #expect(try await storage.rowStore.count(table: "docs", where: nil) == 8)
     }
 
-    /// An addIndex hop indexes a populated table. The target schema declares no
-    /// index, so only the hop can have registered it.
     @Test func addIndexHopIndexesAPopulatedTable() async throws {
         let storage = try await docsStore(indices: [])
         let (_, before) = try await queryVisits(storage, source("s1"))
         #expect(before == 8)
-        try await storage.migrate(to: SchemaDeclaration(
+        try await storage.runAdmittedLadder(SchemaDeclaration(
             kitID: kit, version: 2, tables: [docsTable()],
             migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [.addIndex(sourceIndex)])]
         ))
@@ -101,7 +88,7 @@ extension InMemoryDeclaredIndexTests {
         let storage = try await docsStore(indices: [sourceIndex])
         let (indexed, before) = try await queryVisits(storage, source("s1"))
         #expect(before == 2)
-        try await storage.migrate(to: SchemaDeclaration(
+        try await storage.runAdmittedLadder(SchemaDeclaration(
             kitID: kit, version: 2, tables: [docsTable()], indices: [abIndex],
             migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [.dropIndex(name: "ix_docs_source")])]
         ))
@@ -110,15 +97,12 @@ extension InMemoryDeclaredIndexTests {
         #expect(after == 8, "after the dropIndex hop the query should scan; visited \(after)")
     }
 
-    /// A hop registers an index, then fails on a NOT NULL column with no
-    /// default over a populated table. The failed hop restores its start: the
-    /// index it registered is gone and the declared index still answers.
     @Test func failedHopDoesNotRegisterItsIndex() async throws {
         let storage = try await docsStore()
         let noteIndex = IndexDeclaration(name: "ix_docs_note", table: "docs", columns: ["note"])
         var failedVersion: Int?
         do {
-            try await storage.migrate(to: SchemaDeclaration(
+            try await storage.runAdmittedLadder(SchemaDeclaration(
                 kitID: kit, version: 2, tables: [docsTable()], indices: [sourceIndex, abIndex, noteIndex],
                 migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [
                     .addIndex(noteIndex),
@@ -136,11 +120,11 @@ extension InMemoryDeclaredIndexTests {
         #expect(sourceVisited == 2, "the declared index is restored; visited \(sourceVisited)")
     }
 
-    /// Opening again at the current version skips the ladder and still
-    /// registers a newly declared index.
-    @Test func reopenAtCurrentVersionRegistersNewIndex() async throws {
+    @Test func ladderRegistersNewIndexOnPopulatedTable() async throws {
         let storage = try await docsStore(indices: [])
-        try await openDocs(storage, indices: [sourceIndex])
+        try await storage.runAdmittedLadder(SchemaDeclaration(
+            kitID: kit, version: 2, tables: [docsTable()], indices: [sourceIndex],
+            migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [])]))
         let (rows, visited) = try await queryVisits(storage, source("s1"))
         #expect(ids(rows) == ["d2", "d3"])
         #expect(visited == 2)

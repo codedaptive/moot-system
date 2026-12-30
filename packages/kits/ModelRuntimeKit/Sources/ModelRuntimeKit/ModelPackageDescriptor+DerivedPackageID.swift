@@ -19,11 +19,12 @@ extension ModelPackageDescriptor {
             let supportedTaskKinds: [String]; let languages: [String]
             let inputLimit: Int; let outputLimit: Int; let installedBytes: Int64; let estimatedPeakBytes: Int64
         }
-        let body = Body(checkpointRevision: checkpointRevision, assets: assets.sorted { $0.name < $1.name }
+        let body = Body(checkpointRevision: checkpointRevision, assets: assets.sorted { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }
             .map { Body.AssetIdentity(name: $0.name, sha256: $0.sha256, bytes: $0.bytes) },
             tokenizerHash: tokenizerHash, architecture: architecture, precision: precision,
             backendABI: backendABI, adapterVersion: adapterVersion,
-            supportedTaskKinds: supportedTaskKinds.sorted(), languages: languages.sorted(),
+            supportedTaskKinds: supportedTaskKinds.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) },
+            languages: languages.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) },
             inputLimit: inputLimit, outputLimit: outputLimit, installedBytes: installedBytes,
             estimatedPeakBytes: estimatedPeakBytes)
         let encoded = try JSONEncoder().encode(body)

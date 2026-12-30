@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Column HLCs persist at full width, with no 40-bit truncation.
 
 use super::*;

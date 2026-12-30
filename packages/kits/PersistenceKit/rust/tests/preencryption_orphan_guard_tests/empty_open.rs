@@ -1,3 +1,4 @@
+// codechi:test rit
 //! V12 to V15 and V18 to V20: the open paths with a zero-length estate, with and without an aside.
 
 use crate::common;

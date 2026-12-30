@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: TEXT primary-key row keys.
 
 use super::*;

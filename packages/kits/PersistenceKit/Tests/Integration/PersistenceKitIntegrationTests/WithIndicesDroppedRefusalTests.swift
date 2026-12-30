@@ -1,3 +1,4 @@
+import PersistenceKitSchemaMigrations
 // The withIndicesDropped refusals (undeclared, UNIQUE, not activated) and the
 // basic window: dropped inside the block, recreated after it succeeds or fails.
 
@@ -60,7 +61,7 @@ struct WithIndicesDroppedRefusalTests: WithIndicesDroppedFixture {
         #expect(try Self.indexSQL("A", at: url).isEmpty)
         try await admitted.activate()
         #expect(try Self.indexSQL("A", at: url).isEmpty)
-        try await admitted.open(schema: Self.schema)
+        try await migrateSchema(of: admitted, to: Self.schemaV2, admission: mintSchemaUpgradeAdmission())
         #expect(try Self.indexSQL("A", at: url) == ["CREATE INDEX \"A\" ON \"items\" (\"value\")"])
         await admitted.close()
     }

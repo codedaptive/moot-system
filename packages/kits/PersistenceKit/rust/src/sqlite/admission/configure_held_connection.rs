@@ -1,19 +1,15 @@
 use rusqlite::config::DbConfig;
 use rusqlite::Connection;
 
-use crate::sqlite::{busy_timeout_of, disable_double_quoted_strings, map_sql_err};
+use crate::sqlite::{busy_timeout_failure, busy_timeout_of, disable_double_quoted_strings, map_sql_err};
 use crate::StorageResult;
 
-/// The connection settings admission applies before the first read, all through
-/// the C API so `PRAGMA key` stays the first SQL: double-quoted strings off,
-/// no checkpoint on close (the close of a refused admission must leave the
-/// main file and any `-wal` as they were), and the busy timeout.
 pub(super) fn configure_held_connection(conn: &Connection, busy_secs: f64) -> StorageResult<()> {
     disable_double_quoted_strings(conn)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
         .map_err(|e| map_sql_err(e, "<sqlite config>"))?;
     conn.busy_timeout(busy_timeout_of(busy_secs))
-        .map_err(|e| map_sql_err(e, "<sqlite config>"))
+        .map_err(busy_timeout_failure)
 }
 
 #[cfg(test)]

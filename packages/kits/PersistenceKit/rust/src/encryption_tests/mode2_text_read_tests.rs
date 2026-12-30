@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Mode 2 reads of a protected text column stored in PostgreSQL's hex form.
 
 // ─────────────────────────────────────────────────────────────────────────────

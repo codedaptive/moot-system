@@ -1,3 +1,4 @@
+// codechi:test zut
 //! The directory guard's refusal text (contract vector T4, shared with the Swift port):
 //! the Display of `MigrationError::EncryptingPathIsDirectory` for a fixed path, which
 //! touches no file. The rest of the guard's vectors (T1 to T11, W1 to W3, the R-243

@@ -106,7 +106,7 @@ struct JSONFormsTests {
 
     @Test func everyRowReadsAsTheFixtureSays() throws {
         let rows = try Self.rows()
-        #expect(rows.count == 126)
+        #expect(rows.count == 128)
         // The encoding placeholders produce the bytes they name.
         let utf16 = try #require(rows.first { $0.name == "utf16le_bom" }).data
         #expect(Array(utf16.prefix(4)) == [0xFF, 0xFE, 0x7B, 0x00])

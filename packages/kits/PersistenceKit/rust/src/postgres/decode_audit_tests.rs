@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `parse_audit_uuid` and schema-version parsing fail loud on corrupt stored values, without a server.
 
 use super::*;

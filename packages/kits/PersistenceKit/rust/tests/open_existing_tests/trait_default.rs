@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A conformer that implements no open_existing gets the trait default.
 
 use crate::table_exists_tests::MinimalConformer;

@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Keying gate for `open_raw` (request openraw-keyhex).
 //!
 //! `open_raw` refuses a `Some(key)` whose length is not 32 bytes before

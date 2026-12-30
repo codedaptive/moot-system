@@ -9,11 +9,15 @@ impl PostgresStorage {
     }
 
     pub(super) fn base_row_store(&self) -> Arc<dyn RowStore> {
-        Arc::new(PgRowStore {
-            pool: self.pool.clone(),
-            schema: self.schema.clone(),
-            observers: self.observers.clone(),
-            encryption_config: self.config.encryption_config.clone(),
+        Arc::new(RedactingRowStore {
+            inner: Arc::new(PgRowStore {
+                pool: self.pool.clone(),
+                schema: self.schema.clone(),
+                observers: self.observers.clone(),
+                encryption_config: self.config.encryption_config.clone(),
+                skip_summary_sink: self.skip_summary_sink.clone(),
+            }),
+            forms: self.pool.secret_forms.clone(),
         })
     }
 
@@ -61,6 +65,7 @@ impl PostgresStorage {
             dataset_schemas: Arc::new(Mutex::new(HashMap::new())),
             cache: None,
             invalidator: None,
+            skip_summary_sink: Arc::new(Mutex::new(None)),
         };
         if storage.config.cache_config.enabled {
             let cache = Arc::new(CachingRowStore::new(storage.base_row_store(), storage.config.cache_config.clone()));

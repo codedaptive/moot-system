@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Incremental replication tests: cross-backend re-scan, unresolvable changes, and updates that carry their row.
 
 use super::support::{item_row, make_sqlite_storage, make_storage, pk_less_schema, synthetic_schema};

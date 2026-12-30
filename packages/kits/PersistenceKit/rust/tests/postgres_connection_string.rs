@@ -1,3 +1,4 @@
+// codechi:test zit
 //! How the PostgreSQL backend treats the credentials in a `postgres://` URL.
 //!
 //! - A URL the parser refuses raises `StorageError::InvalidConfiguration`
@@ -19,6 +20,7 @@ use persistence_kit::schema::SchemaDeclaration;
 use persistence_kit::{
     BackendConfiguration, EstateConfiguration, PostgresStorage, Storage, StorageError,
 };
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// The password every refused vector carries; it must not appear in the error.
@@ -123,4 +125,22 @@ fn percent_encoded_credentials_authenticate() {
         .batch_execute(&format!("DROP OWNED BY \"{role}\"; DROP ROLE \"{role}\";"))
         .expect("drop the role");
     opened.expect("open with percent-encoded credentials");
+}
+
+#[test]
+fn query_error_carries_no_connection_secret() {
+    let s = storage("postgres://moot_user:s3cretPW@db.example:5432/estate");
+    let err = s
+        .row_store()
+        .insert("s3cretPW table", BTreeMap::new())
+        .expect_err("insert must refuse the table name");
+    assert!(
+        err == StorageError::InvalidIdentifier { name: "[REDACTED] table".into() },
+        "query error is not the redacted InvalidIdentifier"
+    );
+    for text in [format!("{err}"), format!("{err:?}")] {
+        assert!(!text.contains(REFUSED_PASSWORD), "query error text carries the password");
+        assert!(text.contains("[REDACTED]"), "query error text does not carry [REDACTED]");
+    }
+    let _ = s.close();
 }

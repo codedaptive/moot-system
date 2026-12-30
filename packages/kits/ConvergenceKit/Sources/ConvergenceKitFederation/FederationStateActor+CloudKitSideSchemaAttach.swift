@@ -24,17 +24,18 @@ extension FederationStateActor {
         }
     }
 
-    /// Attaches `CKSideSchema` on `storage` with `openExisting(schema:)`.
-    /// The permanent refusals are classified before any wrapping, because
-    /// `InboundApplyRead` would turn them into `transportFailure`; any other
-    /// error is a `transportFailure`.
     static func openCloudKitSideSchema(storage: any Storage) async throws -> CloudKitOutboxAttachOutcome {
         do {
             try await storage.openExisting(schema: CKSideSchema.declaration)
-        } catch StorageError.constraintViolation, StorageError.featureGated {
-            return .cannotAttach
         } catch {
-            throw SyncError.transportFailure(detail: "read \(CKSideSchema.outboxTable): \(error)")
+            let context = "read \(CKSideSchema.outboxTable)"
+            if let refusal = SyncError.schemaUpgradeRefusal(error, context: context) { throw refusal }
+            switch error {
+            case StorageError.constraintViolation, StorageError.featureGated:
+                return .cannotAttach
+            default:
+                throw SyncError.transportFailure(detail: "\(context): \(error)")
+            }
         }
         return .attached
     }

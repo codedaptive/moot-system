@@ -1,44 +1,10 @@
-//! `rename_schema_kit` moves the ledger row on SQLite and InMemory, and a second call is a no-op.
+// codechi:test zit
 
 use persistence_kit::inmemory::InMemoryStorage;
-use persistence_kit::{SchemaDeclaration, SchemaKitRenameOutcome, Storage};
+use persistence_kit::{SchemaDeclaration, SchemaKitRenameOutcome, SchemaLedgerVersion, Storage};
 use uuid::Uuid;
 
 use super::support::*;
-
-#[test]
-fn sqlite_row_moves_with_its_version_and_second_call_is_no_op() {
-    let storage = sqlite_storage();
-    storage.open(&ladder("OldKit")).expect("open");
-    assert_eq!(storage.current_schema_version_for("OldKit").unwrap(), 3);
-    assert_eq!(probe_rows(&*storage), 1);
-
-    let first = storage.rename_schema_kit("OldKit", "NewKit").expect("rename");
-    assert_eq!(first, SchemaKitRenameOutcome::Renamed { version: 3 });
-    assert_eq!(storage.current_schema_version_for("NewKit").unwrap(), 3);
-    assert_eq!(storage.current_schema_version_for("OldKit").unwrap(), 0);
-
-    let second = storage.rename_schema_kit("OldKit", "NewKit").expect("rename again");
-    assert_eq!(second, SchemaKitRenameOutcome::NoRow);
-    assert_eq!(storage.current_schema_version_for("NewKit").unwrap(), 3);
-}
-
-#[test]
-fn sqlite_store_opened_under_the_new_id_does_not_replay_its_ladder() {
-    let storage = sqlite_storage();
-    storage.open(&ladder("OldKit")).expect("open");
-    assert_eq!(probe_rows(&*storage), 1);
-    storage.rename_schema_kit("OldKit", "NewKit").expect("rename");
-
-    // The renamed store finds its row and runs nothing.
-    storage.open(&ladder("NewKit")).expect("open under new id");
-    assert_eq!(probe_rows(&*storage), 1);
-    assert_eq!(storage.current_schema_version_for("NewKit").unwrap(), 3);
-
-    // Control: an id with no row replays from version 0.
-    storage.open(&ladder("UnrenamedKit")).expect("open under a third id");
-    assert_eq!(probe_rows(&*storage), 2);
-}
 
 #[test]
 fn sqlite_both_ids_present_is_a_conflict_that_changes_nothing() {
@@ -104,4 +70,13 @@ fn inmemory_other_entries_and_the_global_maximum_are_untouched() {
     assert_eq!(storage.current_schema_version_for("Bystander").unwrap(), 7);
     assert_eq!(storage.current_schema_version_for("NewKit").unwrap(), 4);
     assert_eq!(storage.current_schema_version().unwrap(), 7);
+}
+
+#[test]
+fn rename_on_absent_ledger_returns_no_row() {
+    let storage = InMemoryStorage::with_estate(Uuid::new_v4());
+    assert_eq!(storage.rename_schema_kit("OldKit", "NewKit"), Ok(SchemaKitRenameOutcome::NoRow));
+    assert_eq!(storage.schema_ledger_version_for("OldKit"), Ok(SchemaLedgerVersion::Absent));
+    assert_eq!(storage.schema_ledger_version_for("NewKit"), Ok(SchemaLedgerVersion::Absent));
+    assert_eq!(storage.has_no_tables(), Ok(true));
 }

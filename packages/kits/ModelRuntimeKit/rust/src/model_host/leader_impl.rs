@@ -11,6 +11,7 @@ impl<T: Clone> Leader<'_, T> {
             let mut state = self.host.state();
             let settled = settle(&mut state, self.epoch);
             (self.flights)(&mut *state).remove(self.model);
+            state.forget_landed_unless_loading(self.model);
             settled
         };
         if let Some(mut backend) = orphan { backend.unload(); }

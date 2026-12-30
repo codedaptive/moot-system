@@ -25,19 +25,21 @@ struct EstateConfigurationQueueSiblingTests {
         let config = EstateConfiguration(
             estateID: UUID(),
             backend: .sqlite(url: URL(fileURLWithPath: "/tmp/e/estate.sqlite")),
-            sqliteCacheSize: -8192, sqliteTempStore: .memory)
+            sqliteCacheSize: -8192, sqliteTempStore: .memory, sqliteSynchronous: .full)
         let sibling = try config.queueSibling(filename: "queue.sqlite")
         #expect(sibling.sqliteCacheSize == -8192)
         #expect(sibling.sqliteTempStore == .memory)
+        #expect(sibling.sqliteSynchronous == .full)
     }
 
     @Test func inMemorySiblingPreservesCacheAndTempStore() throws {
         let config = EstateConfiguration(
             estateID: UUID(), backend: .inMemory,
-            sqliteCacheSize: 1234, sqliteTempStore: .memory)
+            sqliteCacheSize: 1234, sqliteTempStore: .memory, sqliteSynchronous: .full)
         let sibling = try config.queueSibling(filename: "queue.sqlite")
         #expect(sibling.sqliteCacheSize == 1234)
         #expect(sibling.sqliteTempStore == .memory)
+        #expect(sibling.sqliteSynchronous == .full)
     }
 
     @Test func replacingEncryptionPreservesCacheAndTempStore() {

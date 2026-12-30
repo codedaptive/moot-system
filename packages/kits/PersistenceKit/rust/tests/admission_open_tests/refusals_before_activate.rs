@@ -1,14 +1,7 @@
-//! G8: schema, maintenance, bracket and maintenance-write refusals before `activate`.
-
+// codechi:test zit
 use super::*;
 
-// ─────────────────────────────────────────────────────────────────
-// G8: refusals before activate
-// ─────────────────────────────────────────────────────────────────
 
-/// G8 (schema), on a rollback-journal estate: before `activate`, `open` (of
-/// the estate's own kit and of a new kit) and `migrate` are `BackendError`,
-/// and the file is byte-identical with no sidecar.
 fn assert_open_and_migrate_refused_before_activate() {
     let scratch = ScratchDir::new("adm_g8");
     let (path, backup) = plaintext_rollback_fixture(&scratch);
@@ -27,12 +20,6 @@ fn assert_open_and_migrate_refused_before_activate() {
     assert_no_sidecars(&path);
 }
 
-/// G8 (maintenance): on the crashed writer's WAL fixture, `perform_maintenance`
-/// before `activate` is `BackendFailure` naming the missing activation, and
-/// the main file and the `-wal` (which holds frames the main file lacks) are
-/// byte-identical both while the storage is open and after its close: no
-/// checkpoint or VACUUM ran. The bytes are compared before the error kind, so
-/// a maintenance pass that checkpoints and only then fails still fails here.
 fn assert_maintenance_refused_before_activate() {
     let scratch = ScratchDir::new("adm_g8_maint");
     let (path, backup) = crashed_writer_wal_fixture(&scratch);
@@ -57,19 +44,12 @@ fn assert_maintenance_refused_before_activate() {
     }
 }
 
-/// G8 (schema and maintenance): before `activate`, `open`, `migrate` and
-/// `perform_maintenance` are refused and leave the estate unchanged. The
-/// Swift twin also refuses `normalizeGeometry()`, which this port does not
-/// have.
 #[test]
 fn g8_admitted_storage_refuses_schema_and_maintenance_before_activate() {
     assert_open_and_migrate_refused_before_activate();
     assert_maintenance_refused_before_activate();
 }
 
-/// G8 (brackets): `with_bulk_writes` and `with_deferred_checkpoints` before
-/// `activate` are refused BEFORE their body runs, naming the missing
-/// activation; the file is byte-identical with no sidecar.
 fn assert_brackets_refused_before_their_body_on_a_rollback_estate() {
     let scratch = ScratchDir::new("adm_g8_brackets");
     let (path, backup) = plaintext_rollback_fixture(&scratch);
@@ -105,11 +85,7 @@ fn assert_brackets_refused_before_their_body_on_a_rollback_estate() {
     assert_no_sidecars(&path);
 }
 
-/// G8 (the other writing entry points): `rename_schema_kit`, `replay_ladder`,
-/// `repair_audit_chronology` and `merge_shard` before `activate` are refused
-/// naming the missing activation; the file is byte-identical with no sidecar
-/// and the shard path is never created (nothing was attached).
-fn assert_rename_replay_repair_and_merge_refused_on_a_rollback_estate() {
+fn assert_rename_and_merge_refused_on_a_rollback_estate() {
     let scratch = ScratchDir::new("adm_g8_writers");
     let (path, backup) = plaintext_rollback_fixture(&scratch);
     let shard = scratch.path().join("shard.sqlite");
@@ -118,10 +94,6 @@ fn assert_rename_replay_repair_and_merge_refused_on_a_rollback_estate() {
     let storage = admitted(config(&path, &backup, EstateEncryptionConfig::plaintext()));
     let renamed = storage.rename_schema_kit(KIT, "admission_renamed");
     assert!(is_not_activated(&renamed), "rename_schema_kit before activate is refused: {renamed:?}");
-    let replayed = storage.replay_ladder(&schema_next(), KIT_VERSION);
-    assert!(is_not_activated(&replayed), "replay_ladder before activate is refused: {replayed:?}");
-    let repaired = storage.repair_audit_chronology(REPAIR_NOW_MS);
-    assert!(is_not_activated(&repaired), "repair_audit_chronology before activate is refused: {repaired:?}");
     let merged = storage.merge_shard(&shard.to_string_lossy(), &[]);
     assert!(is_not_activated(&merged), "merge_shard before activate is refused: {merged:?}");
     drop(storage);
@@ -131,14 +103,6 @@ fn assert_rename_replay_repair_and_merge_refused_on_a_rollback_estate() {
     assert!(!exists(&shard), "merge_shard attached nothing (the shard was not created)");
 }
 
-/// G8 (the Swift twin's WAL shape): on the crashed writer's WAL estate (the
-/// `-wal` holds frames the main file lacks) with an EXISTING shard, the bulk
-/// and deferred-checkpoint brackets are refused before their body, and
-/// `rename_schema_kit`, `replay_ladder`, `repair_audit_chronology` and
-/// `merge_shard` are refused naming the missing activation. Closing a bulk
-/// bracket would checkpoint and an attached merge would write, so the main
-/// file, the `-wal` and the shard stay byte-identical, and the storage still
-/// reads its ledger and rows.
 fn assert_brackets_and_maintenance_writes_refused_on_a_wal_estate() {
     let scratch = ScratchDir::new("adm_g8_wal_writers");
     let (path, backup) = crashed_writer_wal_fixture(&scratch);
@@ -168,8 +132,6 @@ fn assert_brackets_and_maintenance_writes_refused_on_a_wal_estate() {
         ("with_bulk_writes", bulk),
         ("with_deferred_checkpoints", deferred),
         ("rename_schema_kit", storage.rename_schema_kit(KIT, "admission_renamed").map(|_| ())),
-        ("replay_ladder", storage.replay_ladder(&schema_next(), KIT_VERSION)),
-        ("repair_audit_chronology", storage.repair_audit_chronology(REPAIR_NOW_MS).map(|_| ())),
         ("merge_shard", storage.merge_shard(&shard.to_string_lossy(), &copy_sql)),
     ]);
     assert!(!body_ran, "a refused bracket never runs its body");
@@ -184,14 +146,9 @@ fn assert_brackets_and_maintenance_writes_refused_on_a_wal_estate() {
     assert_eq!(failures, Vec::<String>::new(), "every bracket and maintenance write names the missing activation");
 }
 
-/// G8 (brackets and maintenance writes): before `activate`, the bulk and
-/// deferred-checkpoint brackets are refused before their body, and the
-/// ledger rename, ladder replay, audit repair and shard merge are refused
-/// naming the missing activation, on a rollback-journal estate and on a
-/// crashed writer's WAL estate, each left byte-identical.
 #[test]
 fn g8_admitted_storage_refuses_brackets_and_maintenance_writes_before_activate() {
     assert_brackets_refused_before_their_body_on_a_rollback_estate();
-    assert_rename_replay_repair_and_merge_refused_on_a_rollback_estate();
+    assert_rename_and_merge_refused_on_a_rollback_estate();
     assert_brackets_and_maintenance_writes_refused_on_a_wal_estate();
 }

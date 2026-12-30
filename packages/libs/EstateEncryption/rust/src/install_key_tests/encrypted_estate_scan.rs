@@ -1,3 +1,4 @@
+// codechi:test zut
 //! R-78: the order of the create's checks, and what the key-directory scan reads.
 
 use crate::*;

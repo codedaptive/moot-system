@@ -12,56 +12,22 @@
 import Testing
 import Foundation
 import SubstrateTypes
-// ─────────────────────────────────────────────────────────────────
-// DO NOT REIMPLEMENT SUBSTRATE MATH.
-//
-// Substrate primitives (SimHash, Hamming, HLC, and the rest) live in
-// SubstrateTypes, SubstrateKernel, and SubstrateML. The inventory is in
-// docs/engineering/HARNESS_REFERENCE.md.
-// ─────────────────────────────────────────────────────────────────
-import PersistenceKit
-import PersistenceKitInMemory
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 // MARK: - PersistenceKitBackend stream-scoped drain
 
 @Suite("Stream-scoped drain — PersistenceKitBackend")
 struct StreamScopedDrainPKTests {
 
-    func makeBackend() async throws -> PersistenceKitBackend {
-        let storage = InMemoryStorage(
-            configuration: EstateConfiguration(
-                estateID: UUID(),
-                backend: .inMemory))
-        try await PersistenceKitBackend.openSchema(on: storage)
-        return PersistenceKitBackend(storage: storage)
-    }
-
-    private func job(
-        _ i: Int,
-        stream: String
-    ) -> Job {
-        Job(
-            id: JobID.generate(),
-            streamID: StreamID(rawValue: stream),
-            submittedAt: HLC(
-                physicalTime: 1_700_000_000_000 + Int64(i),
-                logicalCount: 0, nodeID: 1),
-            priority: 50,
-            payload: Data(),
-            extensions: [:])
-    }
-
     // ── Isolation ───────────────────────────────────────────────────────────
 
-    /// drainAvailable(stream:"a") returns ONLY stream-a jobs and leaves
-    /// stream-b jobs unclaimed (claimable by a subsequent drain for "b").
     @Test func pkStreamIsolationDrain() async throws {
-        let backend = try await makeBackend()
-        let a1 = job(1, stream: "a")
-        let a2 = job(2, stream: "a")
-        let b1 = job(3, stream: "b")
-        let b2 = job(4, stream: "b")
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        let a1 = indexedJob(1, stream: "a")
+        let a2 = indexedJob(2, stream: "a")
+        let b1 = indexedJob(3, stream: "b")
+        let b2 = indexedJob(4, stream: "b")
 
         try await backend.write(a1)
         try await backend.write(b1)
@@ -83,27 +49,24 @@ struct StreamScopedDrainPKTests {
         #expect(idsB.contains(b2.id))
     }
 
-    /// Draining "a" leaves "b" pendingCount unchanged.
     @Test func pkStreamIsolationPendingCount() async throws {
-        let backend = try await makeBackend()
-        try await backend.write(job(1, stream: "a"))
-        try await backend.write(job(2, stream: "a"))
-        try await backend.write(job(3, stream: "b"))
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        try await backend.write(indexedJob(1, stream: "a"))
+        try await backend.write(indexedJob(2, stream: "a"))
+        try await backend.write(indexedJob(3, stream: "b"))
 
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "a")) == 2)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "b")) == 1)
 
-        // Drain "a" — "b" pending count must remain 1.
         _ = try await backend.drainAvailable(stream: StreamID(rawValue: "a"), limit: 100_000)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "a")) == 0)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "b")) == 1)
     }
 
-    /// pendingCount(stream:) returns only that stream's count, never the total.
     @Test func pkPendingCountIsPerStream() async throws {
-        let backend = try await makeBackend()
-        for i in 0..<3 { try await backend.write(job(i, stream: "encode")) }
-        for i in 3..<7 { try await backend.write(job(i, stream: "dreaming")) }
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        for i in 0..<3 { try await backend.write(indexedJob(i, stream: "encode")) }
+        for i in 3..<7 { try await backend.write(indexedJob(i, stream: "dreaming")) }
 
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "encode")) == 3)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "dreaming")) == 4)
@@ -112,22 +75,20 @@ struct StreamScopedDrainPKTests {
 
     // ── All-streams paths ───────────────────────────────────────────────────
 
-    /// The all-streams drain() claims every stream's jobs.
     @Test func pkBackCompatAllStreamsDrain() async throws {
-        let backend = try await makeBackend()
-        try await backend.write(job(1, stream: "a"))
-        try await backend.write(job(2, stream: "b"))
-        try await backend.write(job(3, stream: "c"))
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        try await backend.write(indexedJob(1, stream: "a"))
+        try await backend.write(indexedJob(2, stream: "b"))
+        try await backend.write(indexedJob(3, stream: "c"))
 
         let all = try await backend.drainAvailable(limit: 100_000)
         #expect(all.count == 3, "all-streams drain must return all 3 jobs")
     }
 
-    /// The all-streams pendingCount() counts every stream's jobs.
     @Test func pkBackCompatPendingCount() async throws {
-        let backend = try await makeBackend()
-        try await backend.write(job(1, stream: "a"))
-        try await backend.write(job(2, stream: "b"))
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        try await backend.write(indexedJob(1, stream: "a"))
+        try await backend.write(indexedJob(2, stream: "b"))
 
         #expect(try await backend.pendingCount() == 2)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "a")) == 1)
@@ -136,15 +97,15 @@ struct StreamScopedDrainPKTests {
     // ── Empty streams ────────────────────────────────────────────────────────
 
     @Test func pkDrainEmptyStream() async throws {
-        let backend = try await makeBackend()
-        try await backend.write(job(1, stream: "other"))
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        try await backend.write(indexedJob(1, stream: "other"))
 
         let result = try await backend.drainAvailable(stream: StreamID(rawValue: "nojobs"), limit: 100_000)
         #expect(result.isEmpty)
     }
 
     @Test func pkPendingCountEmptyStream() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let count = try await backend.pendingCount(stream: StreamID(rawValue: "nojobs"))
         #expect(count == 0)
     }
@@ -158,43 +119,21 @@ final class StreamScopedDrainFSTests {
     let root: URL
 
     init() throws {
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queuekit-stream-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(
-            at: tmp, withIntermediateDirectories: true)
-        root = tmp
+        root = try makeQueueRoot()
     }
 
     deinit {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func makeBackend() throws -> FilesystemBackend {
-        try FilesystemBackend(root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-    }
-
-    private func job(_ i: Int, stream: String) -> Job {
-        Job(
-            id: JobID.generate(),
-            streamID: StreamID(rawValue: stream),
-            submittedAt: HLC(
-                physicalTime: 1_700_000_000_000 + Int64(i),
-                logicalCount: 0, nodeID: 1),
-            priority: 50,
-            payload: Data(),
-            extensions: [:])
-    }
-
     // ── Isolation ───────────────────────────────────────────────────────────
 
-    /// drainAvailable(stream:"a") returns ONLY "a" jobs; "b" jobs remain
-    /// claimable in new/ and are returned by a subsequent drain for "b".
     @Test func fsStreamIsolationDrain() async throws {
-        let backend = try makeBackend()
-        let a1 = job(1, stream: "a")
-        let a2 = job(2, stream: "a")
-        let b1 = job(3, stream: "b")
-        let b2 = job(4, stream: "b")
+        let backend = try makeFilesystemBackend(root: root)
+        let a1 = indexedJob(1, stream: "a")
+        let a2 = indexedJob(2, stream: "a")
+        let b1 = indexedJob(3, stream: "b")
+        let b2 = indexedJob(4, stream: "b")
 
         try await backend.write(a1)
         try await backend.write(b1)
@@ -216,17 +155,15 @@ final class StreamScopedDrainFSTests {
         #expect(idsB.contains(b2.id))
     }
 
-    /// pendingCount(stream:) counts only that stream's pending files (new/ and claim/).
     @Test func fsStreamIsolationPendingCount() async throws {
-        let backend = try makeBackend()
-        try await backend.write(job(1, stream: "encode"))
-        try await backend.write(job(2, stream: "encode"))
-        try await backend.write(job(3, stream: "dreaming"))
+        let backend = try makeFilesystemBackend(root: root)
+        try await backend.write(indexedJob(1, stream: "encode"))
+        try await backend.write(indexedJob(2, stream: "encode"))
+        try await backend.write(indexedJob(3, stream: "dreaming"))
 
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "encode")) == 2)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "dreaming")) == 1)
 
-        // Drain "encode" — "dreaming" pending count must remain 1.
         _ = try await backend.drainAvailable(stream: StreamID(rawValue: "encode"), limit: 100_000)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "encode")) == 0)
         #expect(try await backend.pendingCount(stream: StreamID(rawValue: "dreaming")) == 1)
@@ -234,11 +171,10 @@ final class StreamScopedDrainFSTests {
 
     // ── All-streams paths ───────────────────────────────────────────────────
 
-    /// The all-streams drain() claims every stream's jobs.
     @Test func fsBackCompatAllStreamsDrain() async throws {
-        let backend = try makeBackend()
-        try await backend.write(job(1, stream: "a"))
-        try await backend.write(job(2, stream: "b"))
+        let backend = try makeFilesystemBackend(root: root)
+        try await backend.write(indexedJob(1, stream: "a"))
+        try await backend.write(indexedJob(2, stream: "b"))
 
         let all = try await backend.drainAvailable(limit: 100_000)
         #expect(all.count == 2)
@@ -251,28 +187,13 @@ final class StreamScopedDrainFSTests {
 struct StreamScopedDrainFacadeTests {
 
     func makeKit() async throws -> QueueKit {
-        let storage = InMemoryStorage(
-            configuration: EstateConfiguration(
-                estateID: UUID(),
-                backend: .inMemory))
-        let backend = PersistenceKitBackend(storage: storage)
-        try await PersistenceKitBackend.openSchema(on: storage)
-        return QueueKit(backend: backend)
-    }
-
-    private func job(_ i: Int, stream: String) -> Job {
-        Job(
-            id: JobID.generate(),
-            streamID: StreamID(rawValue: stream),
-            submittedAt: HLC(physicalTime: 1_700_000_000_000 + Int64(i),
-                             logicalCount: 0, nodeID: 1),
-            priority: 50, payload: Data(), extensions: [:])
+        QueueKit(backend: try await makeInMemoryPersistenceKitBackend())
     }
 
     @Test func facadeDrainStreamPassthrough() async throws {
         let kit = try await makeKit()
-        try await kit.send(job(1, stream: "encode"))
-        try await kit.send(job(2, stream: "dreaming"))
+        try await kit.send(indexedJob(1, stream: "encode"))
+        try await kit.send(indexedJob(2, stream: "dreaming"))
 
         let encoded = try await kit.drain(stream: StreamID(rawValue: "encode"), limit: 100_000)
         #expect(encoded.count == 1)
@@ -284,9 +205,9 @@ struct StreamScopedDrainFacadeTests {
 
     @Test func facadePendingCountStreamPassthrough() async throws {
         let kit = try await makeKit()
-        try await kit.send(job(1, stream: "encode"))
-        try await kit.send(job(2, stream: "encode"))
-        try await kit.send(job(3, stream: "dreaming"))
+        try await kit.send(indexedJob(1, stream: "encode"))
+        try await kit.send(indexedJob(2, stream: "encode"))
+        try await kit.send(indexedJob(3, stream: "dreaming"))
 
         #expect(try await kit.pendingCount(stream: StreamID(rawValue: "encode")) == 2)
         #expect(try await kit.pendingCount(stream: StreamID(rawValue: "dreaming")) == 1)

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The information_schema data_type to `ColumnType` mapping (`pg_type_to_column_type`), without a server.
 
 use super::pg_type_to_column_type;

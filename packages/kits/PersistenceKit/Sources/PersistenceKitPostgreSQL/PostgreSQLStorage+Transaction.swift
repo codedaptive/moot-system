@@ -14,20 +14,25 @@ extension PostgreSQLStorage {
         isolation: IsolationLevel,
         _ block: @Sendable (any StorageTransaction) async throws -> T
     ) async throws -> T {
-        // Decorators (PERSISTENCEKIT_SPEC B-2a): when the public row store is a
-        // `CachingRowStore`, the block receives its transaction view over the
-        // transaction's own row store (its connection), and every present
-        // cache entry is evicted when the block ends, committed or rolled back.
         let caching = rowStore as? CachingRowStore
+        let forms = pool.secretForms
         do {
             let result = try await backend.transaction(isolation: isolation) { txn in
-                try await block(caching?.transactionView(of: txn) ?? txn)
+                let redacting = PostgreSQLRedactingTransaction(inner: txn, forms: forms)
+                do {
+                    return try await block(caching?.transactionView(of: redacting) ?? redacting)
+                } catch {
+                    throw PostgreSQLTransactionBlockFailure(underlying: error)
+                }
             }
             await caching?.invalidateAllPresent()
             return result
+        } catch let failure as PostgreSQLTransactionBlockFailure {
+            await caching?.invalidateAllPresent()
+            throw failure.underlying
         } catch {
             await caching?.invalidateAllPresent()
-            throw error
+            throw postgresRedacted(error, forms)
         }
     }
 }

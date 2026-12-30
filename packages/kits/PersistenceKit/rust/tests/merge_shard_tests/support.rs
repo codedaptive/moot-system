@@ -45,18 +45,19 @@ impl Drop for TempDir {
     }
 }
 
+pub(super) fn key_backup(dir: &Path) -> InstallKeyBackup {
+    InstallKeyBackup::Directory(dir.join("key-backup"))
+}
+
 pub(super) fn sqlite_at(path: &str) -> SqliteStorage {
-    // A keyed open keeps the install key's backup record beside the estate,
-    // inside the test's directory, never in `$HOME`.
-    let backup = InstallKeyBackup::Directory(
-        Path::new(path).parent().expect("an estate path inside a test directory").join("key-backup"),
-    );
     let storage = SqliteStorage::new(
         EstateConfiguration::new(
             Uuid::new_v4(),
             BackendConfiguration::Sqlite { path: path.to_string(), busy_timeout_secs: 5.0 },
         )
-        .with_install_key_backup(backup),
+        .with_install_key_backup(key_backup(
+            Path::new(path).parent().expect("an estate path inside a test directory"),
+        )),
     )
     .expect("open sqlite storage");
     storage.open(&schema()).expect("open schema");

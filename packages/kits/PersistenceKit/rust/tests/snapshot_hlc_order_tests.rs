@@ -1,4 +1,6 @@
+// codechi:test rit
 // Snapshot ordering and pinning regressions; the separate legacy migration needs its own setup.
+use persistence_kit::schema_migrations_seam::inmemory_run_admitted_ladder;
 use persistence_kit::{
     gc_pin::{is_pinned, minimum_retainable_hlc},
     inmemory::InMemoryStorage,
@@ -94,7 +96,7 @@ fn pre_change_registry_row_reads_as_zero_and_pins() {
     }).collect();
     let schema = SchemaDeclaration::new("LegacySnapshotKit", 2, vec![registry_table_declaration()])
         .with_migrations(vec![Migration { from_version: 1, to_version: 2, operations }]);
-    storage.migrate(&schema).expect("migrate legacy row");
+    inmemory_run_admitted_ladder(&storage, &schema).expect("migrate legacy row");
     assert_eq!(list_snapshots(rs.as_ref()).expect("list")[0].hlc, HLC::new(0, 0, 0));
     assert_eq!(minimum_retainable_hlc(rs.as_ref()).expect("minimum"), Some(HLC::new(0, 0, 0)));
     assert!(is_pinned(rs.as_ref(), HLC::new(1, 0, 0)).expect("pin"));

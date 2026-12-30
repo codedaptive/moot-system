@@ -9,39 +9,6 @@ import PersistenceKit
 import SQLCipher
 
 extension SQLiteConnection {
-    /// Classifies the entry at `url` for `SQLiteStorage.init(configuration:)` into
-    /// the classes `EstateEncryptionMigrator.detectEstateFileState(at:)` gives,
-    /// without a descriptor of its own: closing any descriptor on a file drops every
-    /// POSIX lock this process holds on it, another live connection's included.
-    ///
-    /// From the `lstat` record: `ENOENT` is `.absent`, any other failure
-    /// `.ciphertext`; a directory is `.absent`; a symbolic link or any other entry
-    /// that is not a regular file is `.ciphertext` and is never opened or read.
-    ///
-    /// A regular file is opened through `openHandle` (R-261, double-quoted strings
-    /// off) with the flags `init(url:busyTimeout:keyHex:cacheSize:tempStore:openedHandle:)` uses (`SQLITE_OPEN_READWRITE |
-    /// SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX`), so the kept connection is configured
-    /// as that init's own open leaves it: an `ATTACH` on it creates an absent file. CREATE
-    /// acts only on a file that vanished after the `lstat`, which that init's open would
-    /// create too. The head is read through that handle's own VFS file
-    /// (`mainFileHead(of:)`): 16 or more bytes are
-    /// `.plaintext` when they are the SQLite magic, else `.ciphertext`; 1 to 15 bytes
-    /// (or a failed VFS read) are `.ciphertext`; zero bytes are `.empty` only when the
-    /// `lstat` record is a zero-length file with one link and both `-wal` and
-    /// `-journal` are absent or zero-length single-link regular files. No SQL and no
-    /// key run on the handle, which is returned for `init(url:busyTimeout:keyHex:cacheSize:tempStore:openedHandle:)`
-    /// to take; the caller closes it with `sqlite3_close` if it refuses first.
-    ///
-    /// An error from that open is not thrown here: the handle is nil, and the
-    /// connection's own open raises the error at its usual point. The class then
-    /// depends on the error:
-    /// - The process-initialisation refusal (`StorageError.sqliteInitializeFailed`):
-    ///   SQLite caches that result and opens no connection in this process, so no
-    ///   SQLite lock exists here to lose, and the class is
-    ///   `EstateEncryptionMigrator.detectEstateFileState(at:)`'s own.
-    /// - Any other failure: the entry is `lstat`ed again; `ENOENT` is `.absent`,
-    ///   anything else `.ciphertext`, as EstateEncryption answers for a file it cannot
-    ///   open (SQLite has already retried read-only).
     static func classifyForOrdinaryOpen(
         at url: URL
     ) -> (state: EstateEncryptionMigrator.EstateFileState, handle: OpaquePointer?) {

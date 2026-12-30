@@ -84,7 +84,7 @@ pub(super) fn row(id: Uuid, val: &str) -> BTreeMap<String, TypedValue> {
     ])
 }
 
-pub(super) fn val(storage: &Arc<dyn Storage>, id: Uuid) -> Option<String> {
+pub(super) fn val<T: std::ops::Deref>(storage: &T, id: Uuid) -> Option<String> where T::Target: Storage {
     let rows = storage
         .row_store()
         .query(

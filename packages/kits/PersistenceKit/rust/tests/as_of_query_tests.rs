@@ -1,3 +1,4 @@
+// codechi:test rit
 // As-of temporal query tests for the InMemory backend.
 // Gate is on: .AsOf returns FeatureGated; .Present and
 // None behave identically to the standard query.

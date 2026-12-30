@@ -1,3 +1,4 @@
+// codechi:test rit
 // watch_evented.rs — Contract tests for `FilesystemBackend::watch()` via the
 // `notify`-backed evented path, and for `poll_watch_loop` called directly as
 // the forced-fallback path.
@@ -31,34 +32,12 @@
 
 #[cfg(feature = "watch")]
 mod evented_tests {
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use queuekit::{FilesystemBackend, HLC, Job, JobId, QueueBackend, QueueError, StreamId};
-    use serde_json::Map;
+    use queuekit::{FilesystemBackend, QueueBackend, QueueError};
 
-    fn make_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("qk-evented-{}-{}", tag, uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn make_job(tag: &str) -> Job {
-        Job {
-            id: JobId(uuid::Uuid::new_v4().to_string().replace('-', "")),
-            stream_id: StreamId("evented-test".to_string()),
-            submitted_at: HLC {
-                physical_time: 1_700_000_000_000,
-                logical_count: 0,
-                node_id: 1,
-            },
-            priority: 50,
-            payload: tag.as_bytes().to_vec(),
-            extensions: Map::new(),
-        }
-    }
+    use crate::filesystem_support::{make_dir, watch_job};
 
     // --- TEST 1 ---
     // watch() is NOT BackendUnavailable with the `watch` feature enabled.
@@ -69,7 +48,7 @@ mod evented_tests {
         let dir = make_dir("notunav");
         let backend = Arc::new(FilesystemBackend::new(&dir, 1).unwrap());
 
-        backend.write(&make_job("preload-evented")).unwrap();
+        backend.write(&watch_job("preload-evented", "evented-test")).unwrap();
 
         let collected: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
         let collected2 = Arc::clone(&collected);
@@ -139,7 +118,7 @@ mod evented_tests {
         // Stagger: let the watcher enter its event-wait loop before the write.
         std::thread::sleep(Duration::from_millis(300));
 
-        backend.write(&make_job("evented-after-start")).unwrap();
+        backend.write(&watch_job("evented-after-start", "evented-test")).unwrap();
 
         // 50 × WATCH_POLL_INTERVAL (200 ms, filesystem/watch_poll_interval.rs) = 10 s watchdog.
         // Evented delivery is normally < 10 ms; a polled fallback delivers within
@@ -179,7 +158,7 @@ mod evented_tests {
         let dir = make_dir("claim-check");
         let backend = Arc::new(FilesystemBackend::new(&dir, 3).unwrap());
 
-        backend.write(&make_job("evented-claim-me")).unwrap();
+        backend.write(&watch_job("evented-claim-me", "evented-test")).unwrap();
 
         assert_eq!(backend.pending_count().unwrap(), 1);
 
@@ -206,7 +185,7 @@ mod evented_tests {
         let dir = make_dir("fail-closed");
         let backend = FilesystemBackend::new(&dir, 4).unwrap();
 
-        backend.write(&make_job("evented-fail-me")).unwrap();
+        backend.write(&watch_job("evented-fail-me", "evented-test")).unwrap();
 
         let result = backend.watch(Box::new(|_job, _session| {
             Err(QueueError::BackendUnavailable("injected-failure".to_string()))
@@ -250,7 +229,7 @@ mod evented_tests {
         // Stagger past the initial drain pass and the first poll sleep.
         std::thread::sleep(Duration::from_millis(300));
 
-        backend.write(&make_job("poll-fallback-job")).unwrap();
+        backend.write(&watch_job("poll-fallback-job", "evented-test")).unwrap();
 
         // 10 × WATCH_POLL_INTERVAL (200 ms, filesystem/watch_poll_interval.rs) = 2 s watchdog.
         // The poll loop sleeps WATCH_POLL_INTERVAL between scans; a job written
@@ -285,7 +264,7 @@ mod evented_tests {
         let dir = make_dir("poll-preload");
         let backend = FilesystemBackend::new(&dir, 6).unwrap();
 
-        backend.write(&make_job("pre-existing")).unwrap();
+        backend.write(&watch_job("pre-existing", "evented-test")).unwrap();
 
         let collected: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
         let collected2 = Arc::clone(&collected);

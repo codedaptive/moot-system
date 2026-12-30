@@ -13,7 +13,7 @@ import SubstrateTypes
 
 // MARK: - FederationStateActor
 
-actor FederationStateActor {
+package actor FederationStateActor {
     // Placeholder until enable() runs loadOrMintIdentity(storage:). Its key is
     // ephemeral and does not match the persisted estate identity (I-8).
     var localIdentity: LocalIdentity = LocalIdentity()
@@ -44,15 +44,12 @@ actor FederationStateActor {
         case attaching(Task<CloudKitOutboxAttachOutcome, any Error>)
         /// `openExisting` accepted `CKSideSchema`'s declaration; the purge runs.
         case attached
-        /// The ledger is at another version, or the storage refused the
-        /// attach permanently; the purge is skipped until the next enable.
         case cannotAttach
     }
 
     /// What one `openExisting` of `CKSideSchema` concluded.
     enum CloudKitOutboxAttachOutcome: Sendable {
         case attached
-        /// `openExisting` threw `constraintViolation` or `featureGated`.
         case cannotAttach
     }
 

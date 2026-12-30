@@ -28,6 +28,12 @@ extension HashingRowStore {
         try await backing.count(table: table, where: predicate)
     }
 
+    public func countGrouped(
+        table: String, groupBy: GroupKey, where predicate: StoragePredicate?
+    ) async throws -> [RowGroupCount] {
+        try await backing.countGrouped(table: table, groupBy: groupBy, where: predicate)
+    }
+
     public func querySkipCorrupt(
         table: String,
         where predicate: StoragePredicate?,

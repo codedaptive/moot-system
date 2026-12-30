@@ -1,6 +1,6 @@
 //! `EstateConfiguration`: everything one estate's storage is opened with.
 
-use super::{BackendConfiguration, NovelTokenTaggerChoice, ResidencyHint, SqliteTempStore};
+use super::{BackendConfiguration, NovelTokenTaggerChoice, ResidencyHint, SqliteSynchronous, SqliteTempStore};
 use crate::cache_config::EstateCacheConfig;
 use crate::encryption::EstateEncryptionConfig;
 
@@ -51,4 +51,5 @@ pub struct EstateConfiguration {
     /// temporary tables and indexes (`SqliteTempStore`). `SqliteDefault`
     /// issues no PRAGMA. SQLite backend only; the other backends ignore it.
     pub sqlite_temp_store: SqliteTempStore,
+    pub(crate) sqlite_synchronous: SqliteSynchronous,
 }

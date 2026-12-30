@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The backend-agnostic conformance suite, and the empty projection, on SQLite.
 
 use crate::common;

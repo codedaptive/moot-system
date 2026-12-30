@@ -1,3 +1,4 @@
+// codechi:test zut
 // Win32 registry open statuses distinguish a missing key from other errors.
 use super::registry_open_outcome::registry_open_outcome;
 

@@ -1,3 +1,4 @@
+// codechi:test zit
 use super::*;
 use crate::{HostedPlacement, HostedSpanEncoder, ModelComputeUnit, ModelHostError, ModelHostLoaders, ModelLoadState};
 use std::sync::{Arc, Mutex};
@@ -46,7 +47,8 @@ fn the_classifier_passes_its_judge_template_digest_to_the_load() {
         })),
         ..Default::default()
     });
-    let descriptor: crate::ModelPackageDescriptor = serde_json::from_str(r#"{"packageID":"p","checkpointRevision":"r","assets":[],"tokenizerHash":"","architecture":"a","precision":"fp16","backendABI":"b","adapterVersion":"v","supportedTaskKinds":["classification"],"languages":["en"],"inputLimit":1,"outputLimit":0,"installedBytes":0,"estimatedPeakBytes":1}"#).unwrap();
+    let mut descriptor: crate::ModelPackageDescriptor = serde_json::from_str(r#"{"packageID":"p","checkpointRevision":"r","assets":[],"tokenizerHash":"","architecture":"a","precision":"fp16","backendABI":"b","adapterVersion":"v","supportedTaskKinds":["classification"],"languages":["en"],"inputLimit":1,"outputLimit":0,"installedBytes":0,"estimatedPeakBytes":1}"#).unwrap();
+    descriptor.package_id = descriptor.derived_package_id().unwrap();
     let request = crate::ClassificationRequest { request_id: uuid::Uuid::nil(), text: "t".into(),
         labels: vec![crate::RuntimeLabel { id: "a".into(), text: "a".into() }], multi_label: false, task_recipe: "r".into(),
         limit: 1, deadline_millis: 0 };
@@ -60,7 +62,6 @@ fn the_classifier_passes_its_judge_template_digest_to_the_load() {
     assert_eq!(report.failures, 0);
 }
 
-/// Checks timing and failures with a clock that advances 10 ms per reading.
 #[test]
 fn a_run_times_the_load_then_every_item_and_counts_the_failures() {
     let mut loaders = ModelHostLoaders::default();
@@ -80,14 +81,11 @@ fn a_run_times_the_load_then_every_item_and_counts_the_failures() {
     let absent = encoder(&host, "absent", &texts[..1], BenchPlan::repeats(3), &now, &mut || loaded += 1);
     assert_eq!(loaded, 1, "no load, no sample");
     assert_eq!((absent.load_seconds, absent.items, absent.failures, absent.ms_per_item_median), (None, 0, 1, None));
-    // A minimum duration keeps the items running past the planned count: 10 ms per reading, 2 readings per item.
     let longer = encoder(&host, "m", &texts[..1], BenchPlan { repeats: 1, minimum_seconds: 0.1 }, &now, &mut || {});
     assert!(longer.items > 1 && longer.failures == 0, "{longer:?}");
-    // No inputs is one failure, never an index past the end.
     let none = encoder(&host, "m", &[], BenchPlan::repeats(3), &now, &mut || {});
     assert_eq!(none.first_failure.as_deref(), Some("no inputs"));
     assert_eq!(none.items, 0);
-    // The pair and classifier workloads run through the host the same way.
     struct Scorer;
     impl crate::HostedPairScorer for Scorer {
         fn score(&self, _: &str, passages: &[String]) -> Result<Vec<f32>, ModelHostError> { Ok(vec![1.0; passages.len()]) }
@@ -99,12 +97,13 @@ fn a_run_times_the_load_then_every_item_and_counts_the_failures() {
     assert_eq!((pairs.kind.as_str(), pairs.items, pairs.failures), ("pair", 3, 0));
     let backed = ModelHost::new(ModelHostLoaders { backends: Some(Box::new(|_, _| Ok((Box::new(Labeller) as Box<dyn crate::ModelRuntimeBackend>,
         Some(HostedPlacement { unit: ModelComputeUnit::Gpu, fallback_reason: None }))))), ..Default::default() });
-    let descriptor: crate::ModelPackageDescriptor = serde_json::from_str(r#"{"packageID":"p","checkpointRevision":"r","assets":[],"tokenizerHash":"","architecture":"a","precision":"fp16","backendABI":"b","adapterVersion":"v","supportedTaskKinds":["classification"],"languages":["en"],"inputLimit":1,"outputLimit":0,"installedBytes":0,"estimatedPeakBytes":1}"#).unwrap();
+    let mut descriptor: crate::ModelPackageDescriptor = serde_json::from_str(r#"{"packageID":"p","checkpointRevision":"r","assets":[],"tokenizerHash":"","architecture":"a","precision":"fp16","backendABI":"b","adapterVersion":"v","supportedTaskKinds":["classification"],"languages":["en"],"inputLimit":1,"outputLimit":0,"installedBytes":0,"estimatedPeakBytes":1}"#).unwrap();
+    descriptor.package_id = descriptor.derived_package_id().unwrap();
     let request = crate::ClassificationRequest { request_id: uuid::Uuid::new_v4(), text: "t".into(),
         labels: vec![crate::RuntimeLabel { id: "a".into(), text: "a".into() }], multi_label: false, task_recipe: "r".into(),
         limit: 1, deadline_millis: 0 };
     let classified = classifier(&backed, &descriptor, None, &[request], BenchPlan::repeats(2), &now, &mut || {});
-    assert_eq!((classified.kind.as_str(), classified.model.as_str(), classified.items, classified.failures), ("classifier", "p", 2, 0));
+    assert_eq!((classified.kind.as_str(), classified.model.as_str(), classified.items, classified.failures), ("classifier", descriptor.package_id.as_str(), 2, 0));
     assert_eq!(classified.load_state[0].unit, Some(ModelComputeUnit::Gpu));
     let json = serde_json::to_value(&report).unwrap();
     assert!(json.get("msPerItemP95").is_some() && json.get("loadSeconds").is_some());

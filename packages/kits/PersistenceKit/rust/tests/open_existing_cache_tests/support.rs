@@ -1,6 +1,6 @@
 //! Shared fixtures for the open_existing cache tests: kit names, the row values, the declarations.
 
-use persistence_kit::schema::{Migration, SchemaDeclaration, SchemaOperation};
+use persistence_kit::schema::SchemaDeclaration;
 use persistence_kit::types::{Column, StorageRow, TypedValue};
 use persistence_kit::{EstateCacheConfig, RowStore, StoragePredicate};
 use uuid::Uuid;
@@ -30,21 +30,6 @@ pub(super) const REWRITTEN_N: i64 = 8;
 /// sensitivity gate does not apply).
 pub(super) fn cache_on() -> EstateCacheConfig {
     EstateCacheConfig::new(true, 10_000_000, 2)
-}
-
-/// A `Custom` operation that runs `sql` on SQLite and on PostgreSQL.
-fn both(sql: &str) -> SchemaOperation {
-    SchemaOperation::Custom { sqlite: Some(sql.to_string()), postgresql: Some(sql.to_string()) }
-}
-
-/// Kit `setup` at version 1: its one hop creates and seeds `legacy` with raw SQL.
-/// No declaration names the table.
-pub(super) fn setup_creating(ddl: &str, seed: &str) -> SchemaDeclaration {
-    SchemaDeclaration::new(SETUP_KIT, 1, vec![]).with_migrations(vec![Migration {
-        from_version: 0,
-        to_version: 1,
-        operations: vec![both(ddl), both(seed)],
-    }])
 }
 
 /// Kit `legacy` stamped at version 3 with no declared table.

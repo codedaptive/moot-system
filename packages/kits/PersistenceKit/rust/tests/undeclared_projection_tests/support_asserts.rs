@@ -5,6 +5,8 @@ use persistence_kit::{
     Column, IsolationLevel, OrderClause, RowStore, Storage, StorageRow, TypedValue,
 };
 
+use crate::common::pairs::PAIRS;
+
 use super::support::*;
 
 // ---------------------------------------------------------------------------

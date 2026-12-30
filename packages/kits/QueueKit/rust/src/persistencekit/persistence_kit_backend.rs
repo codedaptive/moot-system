@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use persistence_kit::storage::Storage;
 
+use crate::backend::QueueClaimGate;
+
 /// PersistenceKit-backed QueueBackend.
 ///
 /// Stores jobs durably in a PersistenceKit `Storage` instance.
@@ -68,4 +70,5 @@ use persistence_kit::storage::Storage;
 #[derive(Clone)]
 pub struct PersistenceKitBackend {
     pub(crate) storage: Arc<dyn Storage>,
+    pub(crate) claim_gate: Option<Arc<dyn QueueClaimGate>>,
 }

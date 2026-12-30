@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests of the foreign-write gate: owner re-entry, foreign writes and brackets waiting.
 
 use super::*;

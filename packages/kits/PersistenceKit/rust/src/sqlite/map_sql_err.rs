@@ -1,8 +1,6 @@
-//! A rusqlite error mapped to the `StorageError` callers see.
-
 use super::*;
 
-pub(super) fn map_sql_err(e: rusqlite::Error, table: &str) -> StorageError {
+pub fn map_sql_err(e: rusqlite::Error, table: &str) -> StorageError {
     let msg = e.to_string();
     if msg.contains("append-only") {
         StorageError::AppendOnlyViolation {

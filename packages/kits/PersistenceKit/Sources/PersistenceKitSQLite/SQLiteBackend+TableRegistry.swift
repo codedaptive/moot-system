@@ -19,9 +19,9 @@ extension SQLiteBackend {
     /// `TypedValue` cases. A single retained `SchemaDeclaration` is insufficient:
     /// opening the application schema and later migrating ConvergenceKit's side
     /// schema would otherwise leave `_ck_outbox.id` decoded as `.text`.
-    struct RegisteredTableDeclaration {
-        var kitID: String
-        let table: TableDeclaration
+    package struct RegisteredTableDeclaration {
+        package internal(set) var kitID: String
+        package let table: TableDeclaration
         // Copies in the undo log retain this identity. Every registration gets
         // a new one, even when its layout is identical, so rollback can distinguish
         // its own write from a subsequent ungated openExisting registration.

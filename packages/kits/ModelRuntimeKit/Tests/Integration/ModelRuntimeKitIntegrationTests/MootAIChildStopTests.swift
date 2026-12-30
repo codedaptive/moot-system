@@ -6,7 +6,7 @@ import Testing
 /// A graceful stop that the child holds open: a memory sample does not wait
 /// for it, and no next child starts before the old one exits. And the
 /// graceful-stop budget seam.
-@Suite("MootAIChild stop")
+@Suite("MootAIChild stop", .processQuiet(.shared))
 struct MootAIChildStopTests: MootAIChildFixtures {
 
 /// The idle exit's graceful stop holds the actor for as long as the child runs
@@ -28,8 +28,7 @@ func aSampleDuringAHeldGracefulStopReturnsBeforeTheStopEnds() async throws {
     let mootai = try child(#"next; /bin/cat "$0/ack.bin"; while read -r line; do :; done; : > "$0/eof"; "#
         + #"while [ ! -e "$0/release" ]; do /bin/sleep 0.02; done"#, in: root,
                            limits: MootAIChildLimits(idleSeconds: 0.2))
-    // A backstop: a stop this test never releases is killed 2 s after its stdin closes.
-    await mootai.setGracefulExitSeconds(2)
+    await mootai.modelChild(creating: "p").setGracefulExitSeconds(2)
     try await releasingHeldChild(mootai, release: release) {
         timing.mark("backend-call")
         let backend = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
@@ -91,7 +90,8 @@ func aRequestDuringAHeldStopStartsItsChildOnlyAfterTheOldChildExits() async thro
         + #"/bin/ps -p $$ -o lstart= > "$0/birth.one"; next; /bin/cat "$0/ack.bin"; while read -r line; do :; done; : > "$0/eof"; "#
         + #"while [ ! -e "$0/release" ]; do /bin/sleep 0.02; done"#, in: root,
                            limits: MootAIChildLimits(idleSeconds: 0.2))
-    await mootai.setGracefulExitSeconds(2)
+    let model = mootai.modelChild(creating: "p")
+    await model.setGracefulExitSeconds(2)
     try await releasingHeldChild(mootai, release: release) {
         timing.mark("backend-call")
         let backend = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
@@ -102,7 +102,7 @@ func aRequestDuringAHeldStopStartsItsChildOnlyAfterTheOldChildExits() async thro
         let firstPID = try #require(Int32(try String(contentsOf: root.appendingPathComponent("one"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)))
         let firstIdentity = try #require(processIdentity(firstPID))
-        let arrivals = mootai.classificationRequestsArrived()
+        let arrivals = model.classificationRequestsArrived()
         try await withThrowingTaskGroup(of: RuntimeClassification?.self) { tasks in
             // Release before the group's implicit join, including on a thrown
             // requirement; cancelAll cancels BOTH classification and watchdog.
@@ -116,7 +116,7 @@ func aRequestDuringAHeldStopStartsItsChildOnlyAfterTheOldChildExits() async thro
                 timing.mark("classification-return")
                 return answer
             }
-            try #require(await classificationArrives(at: mootai, after: arrivals, within: 1))
+            try #require(await classificationArrives(at: model, after: arrivals, within: 1))
             timing.mark("classification-arrival-observed")
             let held = try startFiles(in: root)
             #expect(held.count == 1, "\(held)")
@@ -148,16 +148,16 @@ func aRequestDuringAHeldStopStartsItsChildOnlyAfterTheOldChildExits() async thro
 /// must never reach Duration's potentially trapping floating-point conversion.
 @Test("invalid graceful-stop budgets reset to the default", arguments: [Double.nan, .infinity, -.infinity, -1, 3601, .greatestFiniteMagnitude])
 func invalidGracefulStopBudgetsUseTheDefault(_ seconds: Double) async throws {
-    let mootai = try MootAIChild(executableURL: URL(fileURLWithPath: "/bin/sh"))
-    await mootai.setGracefulExitSeconds(0.3)
-    #expect(await mootai.setGracefulExitSeconds(seconds) == MootAIProcess.gracefulExitSeconds)
+    let model = try MootAIChild(executableURL: URL(fileURLWithPath: "/bin/sh")).modelChild(creating: "p")
+    await model.setGracefulExitSeconds(0.3)
+    #expect(await model.setGracefulExitSeconds(seconds) == MootAIProcess.gracefulExitSeconds)
 }
 
 /// Finite budgets inside the documented interval are applied exactly, endpoints included.
 @Test("valid graceful-stop budgets are retained", arguments: [0.0, 0.3, 3600.0])
 func validGracefulStopBudgetsAreRetained(_ seconds: Double) async throws {
-    let mootai = try MootAIChild(executableURL: URL(fileURLWithPath: "/bin/sh"))
-    #expect(await mootai.setGracefulExitSeconds(seconds) == seconds)
+    let model = try MootAIChild(executableURL: URL(fileURLWithPath: "/bin/sh")).modelChild(creating: "p")
+    #expect(await model.setGracefulExitSeconds(seconds) == seconds)
 }
 }
 #endif

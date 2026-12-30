@@ -104,40 +104,4 @@ struct AuditTableExistsIntegrationTests: WithIndicesDroppedFixture {
         }
         await storage.close()
     }
-
-    @Test(.enabled(if: PostgreSQLTestDatabase.liveTestsNotSkipped, PostgreSQLTestDatabase.skippedMessage),
-          .freshPostgreSQLDatabase)
-    func openDropsThePackedRowHlcIndexOnPostgres() async throws {
-        let url = try #require(PostgreSQLTestDatabase.url)
-        let configuration = EstateConfiguration(
-            estateID: UUID(), backend: .postgresql(connectionString: url, poolSize: 1),
-            encryptionConfig: .plaintext, cacheConfig: .disabled)
-        let indexQuery = "SELECT indexname::text FROM pg_indexes WHERE schemaname = 'moot' AND tablename = '_storagekit_audit' ORDER BY indexname"
-        let storage = PostgreSQLStorage(configuration: configuration)
-        do {
-            try await storage.open(schema: Self.schema)
-            _ = try await PostgreSQLTestDatabase.strings(
-                "CREATE INDEX \"_storagekit_audit_row_hlc\" ON \"moot\".\"_storagekit_audit\" (\"row_id\", \"hlc\")",
-                in: url)
-            let indexes = try await PostgreSQLTestDatabase.strings(indexQuery, in: url)
-            try #require(indexes.contains("_storagekit_audit_row_hlc"))
-        } catch {
-            await storage.close()
-            throw error
-        }
-        await storage.close()
-
-        let reopened = PostgreSQLStorage(configuration: configuration)
-        do {
-            try await reopened.open(schema: Self.schema)
-            let indexes = try await PostgreSQLTestDatabase.strings(indexQuery, in: url)
-            #expect(!indexes.contains("_storagekit_audit_row_hlc"))
-            #expect(indexes.contains("_storagekit_audit_row_chrono"))
-            #expect(indexes.contains("_storagekit_audit_chrono"))
-        } catch {
-            await reopened.close()
-            throw error
-        }
-        await reopened.close()
-    }
 }

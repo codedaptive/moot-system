@@ -6,7 +6,6 @@
 use std::path::Path;
 
 use rusqlite::config::DbConfig;
-use rusqlite::DatabaseName;
 
 use super::file_backend_of::backend_path;
 use super::lift_admission_hold::lift_admission_hold;
@@ -38,39 +37,32 @@ impl SqliteStorage {
     /// The file state the admission open found: `Some` for a storage from
     /// `admit` (before and after `activate`), `None` for a storage from `new`.
     pub fn admitted_file_state(&self) -> Option<SqliteEstateFileState> {
-        // A poisoned lock still holds a whole phase: it is Copy and written
-        // only after a successful lift (`activate`), so the guard is recovered.
         match self.inner.lock().unwrap_or_else(|p| p.into_inner()).phase {
-            OpenPhase::Admitted(state) | OpenPhase::Activated(state) => Some(state),
+            OpenPhase::Admitted(state) | OpenPhase::Activated(state) | OpenPhase::Frozen(state) => Some(state),
             OpenPhase::Ordinary => None,
         }
     }
 
-    /// Complete an admitted open: writes are allowed again
-    /// (`PRAGMA query_only = 0`), the close checkpoints again
-    /// (`SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE = 0`), and the setup the ordinary
-    /// constructor runs at open follows: `journal_mode=WAL`,
-    /// `synchronous=NORMAL`, `journal_size_limit`, `foreign_keys=ON`,
-    /// `mmap_size`, then the configured `cache_size` and `temp_store` PRAGMAs
-    /// (`EstateConfiguration::sqlite_cache_size`, `sqlite_temp_store`). No chmod: this
-    /// port chmods only a file its constructor created. Afterwards the storage
-    /// behaves as one from `SqliteStorage::new`.
-    ///
-    /// A connection SQLite opened read-only (the file is not writable at the
-    /// OS level, e.g. mode 0444) is `BackendError`, and the storage stays
-    /// admitted. A no-op on an ordinary or already activated storage.
     pub fn activate(&self) -> StorageResult<()> {
         let _turn = self.tx_coord.write_turn();
         let mut inner = self.inner.lock().map_err(|_| StorageError::BackendError {
             underlying: "activate: the connection lock is poisoned".into(),
         })?;
         let state = match inner.phase {
-            OpenPhase::Admitted(state) => state,
+            OpenPhase::Admitted(state) => {
+                inner.refuse_inside_read_snapshot("activate")?;
+                state
+            }
+            OpenPhase::Frozen(_) => {
+                return Err(StorageError::BackendError {
+                    underlying: "activate: a frozen storage stays read-only".into(),
+                });
+            }
             OpenPhase::Ordinary | OpenPhase::Activated(_) => return Ok(()),
         };
         let read_only = inner
             .conn
-            .is_readonly(DatabaseName::Main)
+            .is_readonly("main")
             .map_err(|e| map_sql_err(e, "<activate>"))?;
         if read_only {
             return Err(StorageError::BackendError {
@@ -87,8 +79,6 @@ impl SqliteStorage {
                 Ok(())
             }
             Err(error) => {
-                // Put the hold back, so the storage stays as admitted as its
-                // phase says it is.
                 let _ = inner.conn.execute_batch("PRAGMA query_only = 1");
                 let _ = inner.conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true);
                 Err(error)

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `open_existing` evicts the present-read cache on SQLite, on success and on refusal.
 
 use persistence_kit::types::TypedValue;

@@ -13,6 +13,7 @@ extension SQLiteBackend {
         // SQL-identifier injection guard: validate the table
         // name before it is interpolated into the COUNT query.
         try validateSQLIdentifier(table)
+        try validateTextPredicate(table: table, predicate: predicate)
         var sql = "SELECT COUNT(*) FROM \(SQLQuoting.identifier(table))"
         var bindings: [TypedValue] = []
         if let predicate {

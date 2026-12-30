@@ -1,16 +1,14 @@
-//! `Inner::require_activated`: the activation gate on every operation.
-
 use super::*;
 
 impl Inner {
-    /// Refuse `step` on an admitted storage that is not activated, with
-    /// `BackendError`. In every other phase, retry a pending synchronous
-    /// restore (`retry_pending_synchronous_restore`) and refuse `step` with
-    /// `BackendError` if it fails; with nothing pending `step` passes.
     pub(super) fn require_activated(&mut self, step: &str) -> StorageResult<()> {
+        self.refuse_inside_read_snapshot(step)?;
         match self.phase {
             OpenPhase::Admitted(_) => Err(StorageError::BackendError {
                 underlying: format!("{step}: admitted storage is not activated; call activate()"),
+            }),
+            OpenPhase::Frozen(_) => Err(StorageError::BackendError {
+                underlying: format!("{step}: frozen storage refuses writes"),
             }),
             OpenPhase::Ordinary | OpenPhase::Activated(_) => self.retry_pending_synchronous_restore(step),
         }

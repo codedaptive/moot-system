@@ -58,7 +58,7 @@ extension ConformanceRunner {
         )
 
         try await storage.open(schema: schemaA_v1)
-        try await storage.migrate(to: schemaA_v2)
+        try await migrate(storage, schemaA_v2)
         try await storage.open(schema: schemaB_v1)
 
         let vA = try await storage.currentSchemaVersion(for: "ConformanceKitA")

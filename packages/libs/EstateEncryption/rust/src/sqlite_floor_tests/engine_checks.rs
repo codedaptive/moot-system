@@ -1,3 +1,4 @@
+// codechi:test zut
 //! F1 to F6: the pure checks, the SQLite floor and the cipher decision.
 
 use crate::*;

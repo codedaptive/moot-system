@@ -1,3 +1,4 @@
+// codechi:test zut
 //! V1 to V3 and gates 2 and 3: a destination that names the source, by its own path, a
 //! link, one of its siblings or a dot-segment spelling, is the same-file refusal.
 

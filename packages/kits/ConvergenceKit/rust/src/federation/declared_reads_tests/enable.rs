@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A side-table read that fails during `enable` fails it and leaves nothing behind.
 
 use super::support::*;
@@ -36,12 +37,12 @@ fn enable_fails_when_peer_reload_is_unreadable() {
 
 /// An engine whose `enable` failed keeps no storage, inbox or observer,
 /// so a later `pair` registers the peer in memory and writes nothing to
-/// `_fed_peers`. Two failure points: the side-table migrate, before any
+/// `_fed_peers`. Two failure points: the side-table open, before any
 /// side table is declared, and the peer reload, after.
 #[test]
 fn failed_enable_leaves_no_storage_for_pairing() {
     let failures = [
-        ("migrate refused", Probe { refuse_migrate: true, ..Probe::default() }),
+        ("open refused", Probe { refuse_open: true, ..Probe::default() }),
         ("peer reload refused", Probe { refuse: vec![(FED_PEERS_TABLE, Op::Query)], ..Probe::default() }),
     ];
     for (label, probe) in failures {

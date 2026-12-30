@@ -61,6 +61,8 @@ impl Storage for MinimalConformer {
     fn migrate(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         self.inner.migrate(schema)
     }
+
+
     fn transaction(
         &self,
         isolation: IsolationLevel,

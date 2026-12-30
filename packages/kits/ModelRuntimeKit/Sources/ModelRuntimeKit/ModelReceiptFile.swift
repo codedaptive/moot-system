@@ -13,34 +13,12 @@ public enum ModelReceiptFile {
     /// A receipt is a few dozen bytes; anything past this is refused unread.
     public static let maximumBytes = 64 * 1024
 
-    /// The receipt's bytes at `url`: a regular file, not a symlink, at most
-    /// `maximumBytes`, read with that bound. The file is opened once without
-    /// following a link or blocking on a FIFO (`O_NOFOLLOW | O_NONBLOCK`), and
-    /// its type and size are checked on that open descriptor, so nothing can
-    /// be swapped in between the check and the read.
-    ///
-    /// - Throws: `ModelPackageReceiptError.unavailable` when the file is
-    ///   missing or a read fails, `invalid` for a symlink, another file type
-    ///   or an oversized file.
     public static func readBytes(at url: URL) throws -> Data {
-        let missing = ModelPackageReceiptError.unavailable("export receipt is missing beside the model")
-        let bounded = ModelPackageReceiptError.invalid(
-            "export receipt is not a regular file within the size bound")
-        guard url.isFileURL else { throw missing }
-        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else { throw errno == ELOOP ? bounded : missing }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        var status = stat()
-        guard fstat(descriptor, &status) == 0, (status.st_mode & S_IFMT) == S_IFREG,
-              status.st_size <= off_t(maximumBytes) else { throw bounded }
-        // nil is end of file (an empty receipt, refused by the parser); a thrown
-        // read error is unavailable, as in the Rust twin.
-        let data: Data
-        do { data = try handle.read(upToCount: maximumBytes + 1) ?? Data() } catch {
-            throw ModelPackageReceiptError.unavailable("export receipt could not be read")
+        switch read(at: url) {
+        case .success(let data): data
+        case .failure(.absent): throw ModelPackageReceiptError.unavailable("export receipt is missing beside the model")
+        case .failure(.refused(let refusal)): throw refusal
         }
-        guard data.count <= maximumBytes else { throw bounded }
-        return data
     }
 
     /// Strict JSON spelling, as serde reads it in the Rust twin:

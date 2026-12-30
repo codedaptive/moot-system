@@ -38,7 +38,8 @@ extension SQLiteStorage {
         // nothing and runs no SQL, so `PRAGMA key` stays the first statement.
         guard let connection = try SQLiteConnection(
             existingFileAt: url, busyTimeout: busyTimeout,
-            cacheSize: configuration.sqliteCacheSize, tempStore: configuration.sqliteTempStore)
+            cacheSize: configuration.sqliteCacheSize, tempStore: configuration.sqliteTempStore,
+            synchronous: configuration.sqliteSynchronous)
         else { return .absent }
         let before = fileStateThrough(connection, url: url)
         if before == .absent {

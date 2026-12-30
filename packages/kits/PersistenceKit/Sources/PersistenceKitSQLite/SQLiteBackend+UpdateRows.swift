@@ -16,6 +16,7 @@ extension SQLiteBackend {
         // `validateSQLIdentifier` seam in PersistenceKit core with every other backend.
         try validateSQLIdentifier(table)
         for name in values.keys { try validateSQLIdentifier(name) }
+        try validateTextPredicate(table: table, predicate: predicate)
         // At-rest encryption seam (mode 2): UPDATE is a protected-text write
         // path since ssc_facts joined the protected column set (an SSC-facts
         // write is an UPDATE carrying "ssc_facts" text, and a subjecting

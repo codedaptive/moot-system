@@ -1,3 +1,4 @@
+// codechi:test zut
 //! A count that fails after a successful export exits 1 and removes the destination.
 
 use std::path::{Path, PathBuf};

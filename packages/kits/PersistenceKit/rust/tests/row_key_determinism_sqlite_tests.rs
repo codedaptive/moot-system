@@ -1,3 +1,4 @@
+// codechi:test zit
 // row_key_determinism_sqlite_tests.rs
 //
 // Single-column text primary-key resolution: sqlite/extract_row_key.rs::extract_row_key.

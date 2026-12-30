@@ -10,7 +10,7 @@ import Logging
 
 extension PostgreSQLBackend {
 
-    func applyOperation(_ op: SchemaOperation, schema: SchemaDeclaration, connection: PostgresConnection) async throws {
+    package func applyOperation(_ op: SchemaOperation, schema: SchemaDeclaration, connection: PostgresConnection) async throws {
         for statement in try Self.operationSQL(op, schema: schema) {
             try await connection.executeSimple(statement, logger: logger)
         }

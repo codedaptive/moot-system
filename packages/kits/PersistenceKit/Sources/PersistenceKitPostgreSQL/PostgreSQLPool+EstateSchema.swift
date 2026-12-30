@@ -24,6 +24,9 @@ extension PostgreSQLPool {
     ///   the outcome wanted, so both are tolerated.
     static func ensureEstateSchema(_ name: String, on connection: PostgresConnection, logger: Logger) async throws {
         let existsQuery: PostgresQuery = "SELECT 1 FROM pg_namespace WHERE nspname = \(name)"
+        #if DEBUG
+        SQLStatementRecorder.current?.record(existsQuery.sql)
+        #endif
         var exists = false
         for try await _ in try await connection.query(existsQuery, logger: logger) { exists = true }
         if exists { return }
@@ -33,6 +36,9 @@ extension PostgreSQLPool {
             // `query` is used rather than `executeSimple` so the server's
             // SQLSTATE reaches the check below unmapped.
             let create = PostgresQuery(unsafeSQL: "CREATE SCHEMA IF NOT EXISTS \(SQLQuoting.identifier(name))")
+            #if DEBUG
+            SQLStatementRecorder.current?.record(create.sql)
+            #endif
             for try await _ in try await connection.query(create, logger: logger) {}
         } catch {
             if Self.isConcurrentSchemaCreation(error) { return }

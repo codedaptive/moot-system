@@ -1,6 +1,8 @@
 //! A SQLite dataset whose schema discovery fails: its table replaced by a view over a dropped table.
 
 use crate::common;
+use common::items_schema::items_schema;
+use common::raw_sqlite::raw_sqlite;
 use common::{ScratchDir, Scratched};
 use persistence_kit::dataset_store::{dataset_table_name, DatasetSchema};
 use persistence_kit::{
@@ -8,8 +10,6 @@ use persistence_kit::{
     Storage,
 };
 use uuid::Uuid;
-
-use super::support::*;
 
 /// A SQLite estate holding one dataset whose schema discovery fails.
 pub(super) struct BrokenDiscovery {

@@ -1,3 +1,4 @@
+// codechi:test rit
 //! A storage refusal on an undeclared table surfaces as a `QueueError`, never as an empty
 //! queue, a zero count or a `None` (QUEUEKIT_SPEC B-9 and § 6).
 //!

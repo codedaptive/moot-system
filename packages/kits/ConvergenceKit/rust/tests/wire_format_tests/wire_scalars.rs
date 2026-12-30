@@ -1,3 +1,4 @@
+// codechi:test rit
 use substrate_types::fingerprint256::Fingerprint256;
 use substrate_types::hlc::HLC;
 use convergence_kit::{ConflictPolicy, FingerprintWire, PackedHLC, SyncEventKind};

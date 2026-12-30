@@ -1,3 +1,4 @@
+// codechi:test rit
 //! A refused inbound record writes one log line naming its table and key,
 //! with no values. The lines are also kept on the
 //! pulling thread so the test can read them.

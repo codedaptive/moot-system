@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A fence committed before a push, or between two peer handoffs.
 
 use super::fixtures::*;

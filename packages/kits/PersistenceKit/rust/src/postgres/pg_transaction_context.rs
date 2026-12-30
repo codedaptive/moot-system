@@ -21,6 +21,8 @@ pub(super) struct PgTransactionContext {
     pub(super) schema: Arc<Mutex<SharedSchema>>,
     pub(super) observers: Arc<ObserverRegistry>,
     pub(super) encryption_config: EstateEncryptionConfig,
+    pub(super) skip_summary_sink: SharedSkipSummarySink,
+    pub(super) forms: Arc<PostgresSecretForms>,
 }
 
 impl StorageTransaction for PgTransactionContext {
@@ -28,20 +30,20 @@ impl StorageTransaction for PgTransactionContext {
     /// Reads never admit uncommitted rows to the storage's shared cache; the
     /// storage evicts every present entry when the transaction ends.
     fn row_store(&self) -> Arc<dyn RowStore> {
-        Arc::new(TxRowStore {
-            conn: self.conn.clone(),
-            schema: self.schema.clone(),
-            encryption_config: self.encryption_config.clone(),
+        Arc::new(RedactingRowStore {
+            inner: Arc::new(TxRowStore {
+                conn: self.conn.clone(),
+                schema: self.schema.clone(),
+                encryption_config: self.encryption_config.clone(),
+                skip_summary_sink: self.skip_summary_sink.clone(),
+            }),
+            forms: self.forms.clone(),
         })
     }
     fn blob_store(&self) -> Arc<dyn BlobStore> {
-        Arc::new(TxBlobStore {
-            conn: self.conn.clone(),
-        })
+        Arc::new(RedactingBlobStore { inner: Arc::new(TxBlobStore { conn: self.conn.clone() }), forms: self.forms.clone() })
     }
     fn audit_log(&self) -> Arc<dyn AuditLog> {
-        Arc::new(TxAuditLog {
-            conn: self.conn.clone(),
-        })
+        Arc::new(RedactingAuditLog { inner: Arc::new(TxAuditLog { conn: self.conn.clone() }), forms: self.forms.clone() })
     }
 }

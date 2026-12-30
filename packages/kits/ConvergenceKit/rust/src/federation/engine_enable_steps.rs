@@ -10,10 +10,10 @@ impl FederationSyncEngine {
     /// silently stop sync. The caller stops any observer this started when it
     /// returns an error.
     pub(super) fn enable_steps(&mut self, manifest: &SyncManifest, storage: &Arc<dyn Storage>) -> SyncResult<usize> {
-        // Ensure the _fed_sync_meta side tables exist before any apply. This
-        // also creates _fed_pending_skew and _fed_peers.
-        ensure_fed_sync_meta_table(&**storage)
-            .map_err(|e| SyncError::TransportFailure { detail: format!("ensure _fed_sync_meta: {}", e) })?;
+        ensure_fed_sync_meta_table(&**storage).map_err(|e| {
+            SyncError::schema_refusal(&e, "ensure _fed_sync_meta")
+                .unwrap_or_else(|| SyncError::TransportFailure { detail: format!("ensure _fed_sync_meta: {}", e) })
+        })?;
         let row_store = storage.row_store();
 
         // Schema-skew replay: drain the _fed_pending_skew records whose

@@ -112,13 +112,13 @@ pub(super) fn assert_cross_kit_registration_follows_the_backend_rule(
 
 /// After `open_existing` the table is present. A later hop under kit `legacy` at
 /// version 4 that drops it leaves it absent.
-pub(super) fn assert_later_hop_drops_the_registered_table(storage: &dyn Storage) {
+pub(super) fn assert_later_hop_drops_the_registered_table<S: Storage>(storage: &S, migrate: fn(&S, &SchemaDeclaration) -> persistence_kit::StorageResult<()>) {
     assert_eq!(storage.table_exists("legacy"), Ok(true), "the registered table is present");
     let drop_legacy = SchemaDeclaration::new(KIT, 4, vec![]).with_migrations(vec![Migration {
         from_version: 3,
         to_version: 4,
         operations: vec![SchemaOperation::DropTable { name: "legacy".to_string() }],
     }]);
-    storage.migrate(&drop_legacy).expect("kit legacy drops its own table at 4");
+    migrate(storage, &drop_legacy).expect("kit legacy drops its own table at 4");
     assert_eq!(storage.table_exists("legacy"), Ok(false), "a dropped table is absent");
 }

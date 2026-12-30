@@ -39,25 +39,26 @@ extension PostgreSQLBackend {
         }
     }
 
-    /// Probe every user schema, not only the pool's search_path. The regex uses
-    /// literal underscores so similarly spelled user schemas are not excluded.
-    /// Acquiring a connection may create `moot` (I-9a); this probe only reads.
+    package func hasNoTables(connection conn: PostgresConnection) async throws -> Bool {
+        let rows = try await conn.executeParameterized("""
+            SELECT NOT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relkind IN ('r', 'p', 'f')
+                  AND n.nspname = $1
+            ) AS no_tables
+            """, bindings: [.text(PostgreSQLStorage.estateSchemaName)], logger: logger)
+        var noTables = false
+        for try await row in rows {
+            noTables = try row.makeRandomAccess()["no_tables"].decode(Bool.self, context: .default)
+        }
+        return noTables
+    }
+
     func hasNoTables() async throws -> Bool {
         let conn = try await pool.acquire()
         do {
-            let rows = try await conn.executeParameterized("""
-                SELECT NOT EXISTS (
-                    SELECT 1 FROM pg_catalog.pg_class c
-                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-                    WHERE c.relkind IN ('r', 'p', 'f')
-                      AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-                      AND n.nspname !~ '^pg_(toast|temp)'
-                ) AS no_tables
-                """, bindings: [], logger: logger)
-            var noTables = false
-            for try await row in rows {
-                noTables = try row.makeRandomAccess()["no_tables"].decode(Bool.self, context: .default)
-            }
+            let noTables = try await hasNoTables(connection: conn)
             await pool.release(conn)
             return noTables
         } catch {

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The content/keyID guard refuses plaintext whatever the keyID state.
 
 // ─────────────────────────────────────────────────────────────────────────────

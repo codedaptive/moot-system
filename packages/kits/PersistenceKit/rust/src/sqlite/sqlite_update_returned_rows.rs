@@ -23,7 +23,7 @@ pub(super) fn sqlite_update_returned_rows(
         // Stepping can reprepare the statement after DDL; use the row's names.
         let mut cells = BTreeMap::new();
         let mut key = None;
-        for (index, name) in row.as_ref().column_names().iter().enumerate() {
+        for (index, name) in row.as_ref().column_names().enumerate() {
             let cell = row.get_ref(index).map_err(|error| map_sql_err(error, table))?;
             if name.eq_ignore_ascii_case(key_column) {
                 key = sqlite_raw_row_key(cell, single_pk, integer_pk).map_err(|error| map_sql_err(error, table))?;

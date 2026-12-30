@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Atomic key-file create (K7-K9): a stale create temp, and repair's recreate.
 
 use crate::*;

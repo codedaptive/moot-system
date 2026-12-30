@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Vector 7: the suite reaches the seam only through `persistence_kit::test_support`.
 
 /// Vector 7: this suite's files (the root and each file under it) reach the seam only

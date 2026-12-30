@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import ModelRuntimeKit
 
-@Suite("MootAI backend refusal through the manager")
+@Suite("MootAI backend refusal through the manager", .processQuiet(.shared))
 struct MootAIBackendRefusalDropTests: MootAIChildFixtures {
     @Test("a proxy waiting refusal drops the backend", arguments: ["classify", "generate"])
     func aProxyWaitingRefusalIsDropped(_ operation: String) async throws {

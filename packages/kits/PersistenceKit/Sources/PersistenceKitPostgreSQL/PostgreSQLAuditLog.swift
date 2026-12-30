@@ -1,14 +1,9 @@
-// PostgreSQLAuditLog.swift
-//
-// AuditLog implementation for PostgreSQL.
-
 import Foundation
 import PersistenceKit
 import SubstrateTypes
 @preconcurrency import PostgresNIO
 import Logging
 
-// MARK: - AuditLog
 
 final class PostgreSQLAuditLog: AuditLog, Sendable {
     let backend: PostgreSQLBackend
@@ -20,11 +15,8 @@ final class PostgreSQLAuditLog: AuditLog, Sendable {
     }
 
     private func withConnection<T: Sendable>(_ block: @Sendable (PostgresConnection) async throws -> T) async throws -> T {
-        // Inside a transaction: its own connection, under its B-2c state.
         if let txn { return try await txn.run(block) }
         let conn = try await backend.pool.acquire()
-        // Structured release: release in both paths BEFORE returning
-        // so the pool never has a connection in limbo from a detached Task.
         do {
             let result = try await block(conn)
             await backend.pool.release(conn)
@@ -35,8 +27,6 @@ final class PostgreSQLAuditLog: AuditLog, Sendable {
         }
     }
 
-    /// The audit columns in the order `append` binds them and `iterate`
-    /// selects them.
     private static let auditColumns = """
         "event_id","hlc","physical_time","logical_count","node_id","estate_uuid","row_id","verb",\
         "before_adjective","before_operational","before_provenance",\
@@ -47,8 +37,6 @@ final class PostgreSQLAuditLog: AuditLog, Sendable {
 
     func append(_ event: AuditEvent) async throws {
         try await withConnection { conn in
-            try await PostgreSQLBackend.ensureAuditTable(conn, logger: Logger(label: "pg.audit"))
-            // Ids are uppercase UUID text, the form `uuidString` produces.
             let bindings: [TypedValue] = [
                 .text(event.eventID.uuidString),
                 .int(Int64(bitPattern: event.hlc.packed)),
@@ -69,7 +57,6 @@ final class PostgreSQLAuditLog: AuditLog, Sendable {
                 event.beforeLatticeAnchor.map { .int(Int64(bitPattern: $0.qidPointer)) } ?? .null,
                 .int(Int64(bitPattern: event.afterLatticeAnchor.qidPointer)),
                 .text(event.actor),
-                // reason is nullable TEXT; NULL when the caller supplied no reason.
                 event.reason.map { .text($0) } ?? .null
             ]
             let placeholders = (1...bindings.count).map { "$\($0)" }.joined(separator: ",")
@@ -92,9 +79,6 @@ final class PostgreSQLAuditLog: AuditLog, Sendable {
         var conditions: [String] = []
         var bindings: [TypedValue] = []
         if let after {
-            // Cursor on the full-precision HLC columns (B-10): the packed value
-            // does not sort in HLC order. The row-value comparison keeps the
-            // cursor exclusive across ties, as in every other backend.
             bindings.append(.int(after.physicalTime))
             bindings.append(.int(Int64(after.logicalCount)))
             bindings.append(.int(Int64(after.nodeID)))
@@ -113,13 +97,9 @@ final class PostgreSQLAuditLog: AuditLog, Sendable {
         let _sql = sql
         let _bindings = bindings
         return try await withConnection { conn in
-            try await PostgreSQLBackend.ensureAuditTable(conn, logger: Logger(label: "pg.audit"))
             let pgRows = try await conn.executeParameterized(_sql, bindings: _bindings, logger: Logger(label: "pg.audit.iter"))
             var out: [AuditEvent] = []
             for try await row in pgRows {
-                // decodeAuditEvent throws on any required-field decode failure;
-                // error propagates to the caller rather than silently dropping
-                // a corrupt audit record.
                 out.append(try decodeAuditEvent(row))
             }
             return out
@@ -132,13 +112,11 @@ final class PostgreSQLAuditLog: AuditLog, Sendable {
 
     func count() async throws -> Int {
         try await withConnection { conn in
-            try await PostgreSQLBackend.ensureAuditTable(conn, logger: Logger(label: "pg.audit"))
             let pgRows = try await conn.executeParameterized(
                 "SELECT COUNT(*) AS \"c\" FROM \"_storagekit_audit\"",
                 bindings: [],
                 logger: Logger(label: "pg.audit.count")
             )
-            // A count that does not decode raises rather than reading as 0.
             for try await row in pgRows {
                 return Int(try decodeCount(row.makeRandomAccess()["c"], table: "_storagekit_audit", column: "COUNT(*)"))
             }

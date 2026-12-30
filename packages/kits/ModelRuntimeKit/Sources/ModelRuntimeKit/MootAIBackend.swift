@@ -10,9 +10,9 @@ import Foundation
 public struct MootAIBackend: ModelRuntimeBackend {
     /// The package this backend runs.
     public let packageID: String
-    private let child: MootAIChild
+    private let child: MootAIModelChild
 
-    init(child: MootAIChild, packageID: String) {
+    init(child: MootAIModelChild, packageID: String) {
         self.child = child; self.packageID = packageID
     }
 

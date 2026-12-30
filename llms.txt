@@ -1,7 +1,7 @@
 # MOOT System
 
 Apache-2.0 public SDK repository in the MOOTx01 Framework.
-Current release: v1.1.9
+Current release: v1.2.0
 Repository: https://github.com/codedaptive/moot-system
 
 Choose this repository when: You need storage backends, user-defined datasets, durable queues, synchronization, telemetry persistence, or a small loopback HTTP server.
@@ -14,7 +14,8 @@ Choose this repository when: You need storage backends, user-defined datasets, d
 - ConvergenceKit: CloudKit, federation, and no-sync convergence engines; Swift `ConvergenceKit plus a transport product`; Rust `convergence-kit`; docs `packages/kits/ConvergenceKit/docs/OVERVIEW.md`
 - ObserverSink: Bounded telemetry sink and queryable stats store; Swift `ObserverSink`; Rust `observer-sink`; docs `packages/libs/ObserverSink/docs/OVERVIEW.md`
 - EstateEncryption: Plaintext-to-encrypted estate conversion over the storage layer; Swift `EstateEncryption`; Rust `estate-encryption`; docs `packages/libs/EstateEncryption/docs/OVERVIEW.md`
-- LoopbackHTTP: Minimal loopback-only HTTP transport; Swift `LoopbackHTTP`; Rust `Swift only`; docs `packages/libs/LoopbackHTTP/docs/OVERVIEW.md`
+- LoopbackHTTP: Minimal loopback-only HTTP transport; Swift `LoopbackHTTP`; Rust `loopback-http`; docs `packages/libs/LoopbackHTTP/docs/OVERVIEW.md`
+- ServingLib: JSON-RPC 2.0 and MCP serving over LoopbackHTTP, host-profiled; Swift `ServingLib`; Rust `serving-lib`; docs `packages/libs/ServingLib/docs/OVERVIEW.md`
 - ModelRuntimeKit: Process-owned model runtime that validates, admits and hosts model packages; Swift `ModelRuntimeKit and ModelRuntimeKitProviders`; Rust `model-runtime-kit and model-runtime-kit-providers`; docs `packages/kits/ModelRuntimeKit/docs/OVERVIEW.md`
 - OnnxRuntimeLib: ONNX Runtime bindings the model runtime and corpus providers load models through; Swift `Rust only`; Rust `onnx-runtime-lib`; docs `packages/libs/OnnxRuntimeLib/docs/OVERVIEW.md`
 

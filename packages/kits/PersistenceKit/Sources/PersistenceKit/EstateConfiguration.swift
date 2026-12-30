@@ -60,6 +60,8 @@ public struct EstateConfiguration: Sendable {
     /// other backends ignore it.
     public let sqliteTempStore: SQLiteTempStore
 
+    public let sqliteSynchronous: SQLiteSynchronous
+
     public init(
         estateID: UUID,
         backend: BackendConfiguration,
@@ -68,7 +70,8 @@ public struct EstateConfiguration: Sendable {
         novelTokenTagger: NovelTokenTaggerChoice = .hmm,
         residencyHint: ResidencyHint = .ramResident,
         sqliteCacheSize: Int? = nil,
-        sqliteTempStore: SQLiteTempStore = .sqliteDefault
+        sqliteTempStore: SQLiteTempStore = .sqliteDefault,
+        sqliteSynchronous: SQLiteSynchronous = .normal
     ) {
         self.estateID = estateID
         self.backend = backend
@@ -78,5 +81,6 @@ public struct EstateConfiguration: Sendable {
         self.residencyHint = residencyHint
         self.sqliteCacheSize = sqliteCacheSize
         self.sqliteTempStore = sqliteTempStore
+        self.sqliteSynchronous = sqliteSynchronous
     }
 }

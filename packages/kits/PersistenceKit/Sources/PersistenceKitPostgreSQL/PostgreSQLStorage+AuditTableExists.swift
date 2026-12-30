@@ -7,9 +7,7 @@
 import PersistenceKit
 
 extension PostgreSQLStorage {
-    /// Whether `_storagekit_audit` resolves on the pool as a base or partitioned
-    /// table; see `Storage.auditTableExists()`.
     public func auditTableExists() async throws -> Bool {
-        try await backend.auditTableExists()
+        try await withPostgresRedaction(pool.secretForms) { try await backend.auditTableExists() }
     }
 }

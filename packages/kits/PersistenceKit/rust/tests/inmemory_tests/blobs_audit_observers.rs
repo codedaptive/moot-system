@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Blob round-trip, the audit log, observer notifications and the schema version after open.
 
 use super::*;

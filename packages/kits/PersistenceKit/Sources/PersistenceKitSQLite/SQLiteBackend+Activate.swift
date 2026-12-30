@@ -11,15 +11,16 @@ extension SQLiteBackend {
         switch openPhase {
         case .ordinary, .activated:
             return
+        case .frozenActivated:
+            throw StorageError.backendError(underlying: "activate() cannot run on a frozen storage; it stays read-only")
         case .admitted:
-            guard !inTransaction else {
+            try refuseInsideReadSnapshot(operation: "activate()")
+            guard !inTransaction, readSnapshotOwner == nil else {
                 throw StorageError.backendError(underlying: "activate() cannot run inside a transaction block")
             }
             do {
                 try connection.runDeferredSetup()
             } catch {
-                // Put the admission guards back, so a failed activation leaves a
-                // storage that still writes nothing and does not checkpoint on close.
                 try? connection.exec("PRAGMA query_only = 1;")
                 try? connection.setNoCheckpointOnClose(true)
                 throw error

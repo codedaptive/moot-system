@@ -50,37 +50,9 @@ public protocol Storage: Sendable {
     /// Kit IDs allow punctuation; no normalization or trimming is performed.
     func open(schema: SchemaDeclaration) async throws
 
-    /// Validate and register an existing schema's table declarations without
-    /// DDL and without any persistent write (no `_storagekit_*` table, no
-    /// ledger, meta or audit row).
-    ///
-    /// Steps, in order, on every backend that implements it (SQLite,
-    /// PostgreSQL, InMemory):
-    /// 1. all declared SQL identifiers are validated, then `schema.kitID` is
-    ///    required to be non-empty printable ASCII (bytes 0x21 through 0x7E);
-    ///    an invalid ID throws `constraintViolation` before any backend work;
-    /// 2. the stored ledger version for `schema.kitID` (0 for an unknown kit or
-    ///    a missing ledger table; any other read error is thrown) must equal
-    ///    `schema.version`, else
-    ///    `constraintViolation(detail: "frozen schema requires migration: <kitID>")`;
-    /// 3. every declared table must be physically present with every declared
-    ///    column carrying the backend's native type for its `ColumnType` (SQLite
-    ///    also accepts TEXT for a JSON column), else
-    ///    `constraintViolation(detail: "frozen schema is incomplete: <table>")`.
-    ///    Extra physical columns and undeclared tables are accepted;
-    /// 4. the declarations are registered so reads decode by declared type,
-    ///    under the same registration rule `open` and `migrate` apply on that
-    ///    backend. The registration records no undo: rolling back an enclosing
-    ///    transaction does not remove it. InMemory keeps its declarations in its
-    ///    table state, so validation is all it does.
-    ///
-    /// SQLite and PostgreSQL evict the storage's present-read cache on success
-    /// and on failure, as `open(schema:)` does on that backend: a row cached
-    /// before the registration was decoded without a declaration, and reads now
-    /// decode by the registered types.
-    ///
-    /// The default throws `StorageError.featureGated(feature: "readOnlySchemaRegistration")`.
     func openExisting(schema: SchemaDeclaration) async throws
+
+    func openExistingForUpgrade(schema: SchemaDeclaration) async throws
 
     /// Whether a base table named `name` is physically present, read from the
     /// backend's catalog. Independent of declarations: a declared table that is
@@ -124,26 +96,11 @@ public protocol Storage: Sendable {
     /// default throws `StorageError.featureGated(feature: "auditTableExists")`.
     func auditTableExists() async throws -> Bool
 
-    /// Whether the database holds no tables, independent of declarations or rows.
-    /// A missing schema-version ledger alone does not make a database empty.
-    ///
-    /// SQLite counts every `type = 'table'` row of `main.sqlite_master`, including
-    /// internal and SQLite-generated tables, but not temp or attached catalogs.
-    /// PostgreSQL counts ordinary, partitioned and foreign tables in every user
-    /// schema, including archives; system, TOAST and temporary schemas are excluded.
-    /// Views, materialized views, sequences and indexes do not count.
-    /// InMemory counts its ledger map, ordinary and dataset tables, and virtual
-    /// blob/audit tables materialized by a successful blob put (even zero bytes)
-    /// or a non-empty audit append. Virtual tables outlive their last value;
-    /// transaction rollback restores their prior existence.
-    ///
-    /// Reads table state, not a declaration registry; takes no write gate and issues
-    /// no writes or DDL of its own. PostgreSQL's pool still creates `moot` on its
-    /// first connection (I-9a).
-    /// Every read, decoding or connection failure throws, never answers empty.
-    /// The default throws `StorageError.featureGated(feature: "hasNoTables")`;
-    /// storage decorators must forward this fact to their wrapped backend.
     func hasNoTables() async throws -> Bool
+
+    func schemaLadderBase() -> SchemaLadderBase?
+
+    func databaseHasUserTables() async throws -> Bool
 
     /// Close the backend cleanly. Idempotent.
     func close() async

@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Incremental replication tests: tombstones and expunges, deletions-only cycles, coarse changes, the held watermark.
 
 use super::support::{item_row, make_sqlite_storage, make_storage, pk_less_schema, synthetic_schema};

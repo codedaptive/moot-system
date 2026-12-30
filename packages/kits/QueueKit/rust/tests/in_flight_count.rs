@@ -1,3 +1,5 @@
+#![cfg(feature = "persistencekit")]
+// codechi:test rit
 // in_flight_count.rs — the in-flight COUNT probes agree with the in-flight
 // LISTING for a queue holding several streams and several statuses. Depth
 // probes polled in a loop (the reindex backfill's backpressure wait) rely on
@@ -9,34 +11,9 @@
 //   3. "new" and "done" jobs are never counted;
 //   5. the QueueKit facade routes to the backend counts.
 
-use persistence_kit::inmemory::InMemoryStorage;
-use persistence_kit::{BackendConfiguration, EstateConfiguration};
+use crate::kit_job_support::{make_backend, make_job};
 use queuekit::persistencekit::PersistenceKitBackend;
-use queuekit::{Job, JobId, ObservationStatus, QueueBackend, QueueKit, StreamId, HLC};
-use serde_json::Map;
-use std::sync::Arc;
-
-fn make_job(seq: u64, stream: &str) -> Job {
-    Job {
-        id: JobId(format!("job-{:04}-{}", seq, stream)),
-        stream_id: StreamId(stream.to_string()),
-        submitted_at: HLC {
-            physical_time: 1_700_000_000_000 + seq as i64,
-            logical_count: 0,
-            node_id: 1,
-        },
-        priority: 50,
-        payload: format!("payload-{}", seq).into_bytes(),
-        extensions: Map::new(),
-    }
-}
-
-fn make_backend() -> PersistenceKitBackend {
-    let cfg = EstateConfiguration::new(uuid::Uuid::new_v4(), BackendConfiguration::InMemory);
-    let storage = Arc::new(InMemoryStorage::new(cfg));
-    PersistenceKitBackend::open_schema(storage.as_ref()).expect("open_schema");
-    PersistenceKitBackend::new(storage)
-}
+use queuekit::{ObservationStatus, QueueBackend, QueueKit, StreamId};
 
 fn mixed_queue() -> PersistenceKitBackend {
     let backend = make_backend();

@@ -1,3 +1,4 @@
+// codechi:test rit
 //! G7: admission of estates under a configured key and under the install key.
 
 use super::*;

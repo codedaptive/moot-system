@@ -2,6 +2,21 @@
 
 use super::*;
 
+fn connect_reason(e: &postgres::Error) -> String {
+    if e.as_db_error().is_some() {
+        return pg_err_text(e);
+    }
+
+    let mut reason = e.to_string();
+    let mut cause = std::error::Error::source(e);
+    while let Some(source) = cause {
+        reason.push_str(": ");
+        reason.push_str(&source.to_string());
+        cause = source.source();
+    }
+    reason
+}
+
 impl Pool {
     /// Open one new connection and pin its search_path to the estate schema.
     /// When `ensure_schema` is set the schema is first created if absent
@@ -40,24 +55,13 @@ impl Pool {
         let config = parse_connection_string(&effective_conn_str)?;
 
         let mut client = if !use_tls {
-            // Effective mode is disable — plaintext connection. Appropriate only
-            // for loopback or Unix-socket connections where the OS provides
-            // equivalent process isolation to TLS. Note: this path is reached
-            // ONLY when the effective mode (max of env + DSN) is disable; if the
-            // DSN specifies require or higher, effective_sslmode returns use_tls=true
-            // even when env=disable, preventing a plaintext downgrade.
             config.connect(NoTls).map_err(|e| StorageError::BackendError {
-                underlying: format!("postgres connect: {e}"),
+                underlying: format!("postgres connect: {}", connect_reason(&e)),
             })?
         } else {
-            // Effective mode is prefer, allow, require, verify-ca, or verify-full.
-            // Supply a TLS-capable connector; the sslmode= in the connection string
-            // instructs the postgres crate on the exact policy (optional fallback vs
-            // mandatory vs certificate-verified). One connector handles all TLS
-            // levels — the policy enforcement comes from the sslmode= parameter.
             let connector = build_tls_connector()?;
             config.connect(connector).map_err(|e| StorageError::BackendError {
-                underlying: format!("postgres connect (TLS): {e}"),
+                underlying: format!("postgres connect (TLS): {}", connect_reason(&e)),
             })?
         };
         if ensure_schema {

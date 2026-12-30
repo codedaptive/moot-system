@@ -1,3 +1,4 @@
+// codechi:test rit
 // federation_drop_tests.rs
 //
 // Lifecycle contracts for a FederationSyncEngine that is dropped while enabled.

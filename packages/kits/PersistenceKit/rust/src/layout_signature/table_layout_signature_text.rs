@@ -5,7 +5,7 @@ use crate::types::ColumnType;
 use std::fmt::Write as _;
 
 /// Canonical name of a column type in the layout signature (the `ColumnType` raw values).
-fn column_type_name(t: ColumnType) -> &'static str {
+pub(crate) fn column_type_name(t: ColumnType) -> &'static str {
     match t {
         ColumnType::Uuid => "uuid",
         ColumnType::Bitmap => "bitmap",

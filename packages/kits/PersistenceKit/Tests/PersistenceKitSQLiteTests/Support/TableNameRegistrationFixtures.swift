@@ -100,15 +100,6 @@ extension TableNameRegistrationTests {
         }
     }
 
-    /// Opens the estate at `url` stamped at version 20 with a `things` table
-    /// that has no `a` column and no migrations, so a replay from 10 is the
-    /// only thing that could add column `a`.
-    func openStampedAt20(_ url: URL) async throws -> SQLiteStorage {
-        let storage = try makeStorage(url)
-        try await storage.open(schema: SchemaDeclaration(kitID: "RegR6", version: 20, tables: [table("things")]))
-        return storage
-    }
-
     /// A valid table `name` whose columns are `id` followed by `columns`, all
     /// text. Each C2 case varies one identifier and keeps the rest valid.
     func table(_ name: String, columns: [String]) -> TableDeclaration {

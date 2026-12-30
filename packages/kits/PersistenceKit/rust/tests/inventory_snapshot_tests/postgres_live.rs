@@ -1,3 +1,4 @@
+// codechi:test rit
 //! PostgreSQL inventory snapshots: bounds and strict native-type reads.
 
 use super::*;

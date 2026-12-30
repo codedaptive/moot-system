@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(super) const READ_FAILED_PREFIX: &str = "postgres read failed: ";
+
 /// Decode one column of a result row into a `TypedValue` by its declared
 /// `ColumnType` (`None`, a column the schema does not declare, reads as
 /// BIGINT). SQL NULL is `Null`. Any other failure, a server type the declared
@@ -27,7 +29,7 @@ pub(super) fn read_value(
     let corrupt = |detail: String| StorageError::CorruptStoredValue {
         table: table.to_owned(),
         column: column.to_owned(),
-        stored_text: format!("postgres read failed: {detail}"),
+        stored_text: format!("{READ_FAILED_PREFIX}{detail}"),
     };
     macro_rules! optional {
         ($type:ty) => {
@@ -83,7 +85,7 @@ pub(super) fn read_cell<'a, T: postgres::types::FromSql<'a>>(
     row.try_get::<_, T>(idx).map_err(|error| StorageError::CorruptStoredValue {
         table: table.to_owned(),
         column: column.to_owned(),
-        stored_text: format!("postgres read failed: {}", pg_err_text(&error)),
+        stored_text: format!("{READ_FAILED_PREFIX}{}", pg_err_text(&error)),
     })
 }
 

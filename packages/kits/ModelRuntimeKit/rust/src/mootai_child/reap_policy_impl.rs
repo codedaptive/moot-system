@@ -3,12 +3,12 @@ use std::process::Child;
 use std::sync::atomic::Ordering;
 #[cfg(test)]
 use std::sync::Arc;
-use super::{MootAIChild, Polled, ReapPolicy, State};
+use super::{MootAIModelChild, Polled, ReapPolicy, State};
 
 impl ReapPolicy {
     /// The policy of a stop beginning now.
     pub(super) fn of(st: &State) -> Self {
-        let period = MootAIChild::GRACEFUL_EXIT;
+        let period = MootAIModelChild::GRACEFUL_EXIT;
         #[cfg(test)]
         let period = st.graceful_exit.unwrap_or(period);
         #[cfg(not(test))]

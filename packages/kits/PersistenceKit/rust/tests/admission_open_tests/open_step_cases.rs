@@ -1,3 +1,4 @@
+// codechi:test rit
 //! The open-step races, in their `open_step_gates` module (`test-support`).
 
 use super::*;

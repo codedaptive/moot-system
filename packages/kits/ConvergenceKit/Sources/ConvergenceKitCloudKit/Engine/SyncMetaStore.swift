@@ -7,11 +7,8 @@
 //
 // Reads and writes the full-width `sync_hlc_wire` BLOB (HLC.wireBytes), not the
 // legacy packed `sync_hlc` column. CKSideSchema.ensure(storage:) is schema-only and
-// does not fill `sync_hlc_wire`. A row written before schema v10 keeps a NULL wire
-// until the explicit upgrade repair, `CKSideSchema.backfillSyncHLCWireIfNeeded`,
-// rebuilds it from `sync_hlc` (see LegacyPackedHLCMigration.swift for the
-// recoverability argument). A NULL wire reads as no HLC; no function here falls back
-// to `sync_hlc`.
+// does not fill `sync_hlc_wire`. A NULL wire reads as no HLC; no function here falls
+// back to `sync_hlc`.
 
 import Foundation
 import ConvergenceKit

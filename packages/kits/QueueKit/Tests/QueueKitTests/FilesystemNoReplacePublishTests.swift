@@ -18,6 +18,7 @@ import Testing
 import Foundation
 import SubstrateTypes
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 @Suite("Filesystem no-replace publish (QUEUEKIT_SPEC B-1, I-2, I-3, B-4, B-6)")
 final class FilesystemNoReplacePublishTests {
@@ -25,11 +26,7 @@ final class FilesystemNoReplacePublishTests {
     let root: URL
 
     init() throws {
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queuekit-noreplace-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(
-            at: tmp, withIntermediateDirectories: true)
-        root = tmp
+        root = try makeQueueRoot()
     }
 
     deinit {
@@ -39,11 +36,9 @@ final class FilesystemNoReplacePublishTests {
     // MARK: - T1: second write of a colliding file name
 
     @Test func secondWriteOfSameFileNameThrowsAndKeepsFirst() async throws {
-        // suffix "-x-a-b", so they produce one file name. The second write must
-        // throw, and new/ must keep the first job's bytes.
-        let fs = try makeBackend()
-        let first = makeJob(stream: "x", id: "a-b", payload: "first")
-        let second = makeJob(stream: "x-a", id: "b", payload: "second")
+        let fs = try makeFilesystemBackend(root: root)
+        let first = namedJob(stream: "x", id: "a-b", payload: "first")
+        let second = namedJob(stream: "x-a", id: "b", payload: "second")
         let name = WireFormat.filename(for: first)
         #expect(WireFormat.filename(for: second) == name)
 
@@ -52,23 +47,20 @@ final class FilesystemNoReplacePublishTests {
 
         #expect(isEExistRenameFailure(error),
                 "expected renameFailed(EEXIST), got \(String(describing: error))")
-        #expect(entries("new") == [name])
+        #expect(filesIn(root, "new") == [name])
         let stored = job(in: "new", name)
         #expect(stored?.id == first.id)
         #expect(stored?.streamID == first.streamID)
         #expect(stored?.payload == first.payload)
-        #expect(entries("tmp").isEmpty)
+        #expect(filesIn(root, "tmp").isEmpty)
     }
 
     // MARK: - T2: second batch write of a colliding file name
 
     @Test func secondWriteBatchOfSameFileNameThrowsAndKeepsFirst() async throws {
-        // As T1, with the second job published through writeBatch. That path
-        // has its own publish step (one directory fsync for the batch) and must
-        // refuse the same way.
-        let fs = try makeBackend()
-        let first = makeJob(stream: "x", id: "a-b", payload: "first")
-        let second = makeJob(stream: "x-a", id: "b", payload: "second")
+        let fs = try makeFilesystemBackend(root: root)
+        let first = namedJob(stream: "x", id: "a-b", payload: "first")
+        let second = namedJob(stream: "x-a", id: "b", payload: "second")
         let name = WireFormat.filename(for: first)
         #expect(WireFormat.filename(for: second) == name)
 
@@ -77,26 +69,24 @@ final class FilesystemNoReplacePublishTests {
 
         #expect(isEExistRenameFailure(error),
                 "expected renameFailed(EEXIST), got \(String(describing: error))")
-        #expect(entries("new") == [name])
+        #expect(filesIn(root, "new") == [name])
         let stored = job(in: "new", name)
         #expect(stored?.id == first.id)
         #expect(stored?.streamID == first.streamID)
         #expect(stored?.payload == first.payload)
-        #expect(entries("tmp").isEmpty)
+        #expect(filesIn(root, "tmp").isEmpty)
     }
 
     // MARK: - T3: duplicate signal through complete
 
     @Test func duplicateSignalPublishThrowsAndKeepsExistingSignal() async throws {
-        // done/ already holds a signal for the job. complete must refuse to
-        // replace it, and it must not move the job out of cur/ either.
-        let fs = try makeBackend()
-        let job = makeJob(stream: "s", id: "j", payload: "p")
+        let fs = try makeFilesystemBackend(root: root)
+        let job = namedJob(stream: "s", id: "j", payload: "p")
         let name = WireFormat.filename(for: job)
         try await fs.write(job)
         let written = try #require(bytes("new", name))
         _ = try await fs.drainAvailable(limit: 10)
-        try #require(entries("cur") == [name])
+        try #require(filesIn(root, "cur") == [name])
         try seed("done", "j.signal", "occupant")
 
         let error = await thrownError {
@@ -107,22 +97,19 @@ final class FilesystemNoReplacePublishTests {
                 "expected renameFailed(EEXIST), got \(String(describing: error))")
         #expect(text("done", "j.signal") == "occupant")
         #expect(bytes("cur", name) == written)
-        #expect(entries("tmp").contains("j.signal") == false)
+        #expect(filesIn(root, "tmp").contains("j.signal") == false)
     }
 
     // MARK: - T4: duplicate signal through completeBatch
 
     @Test func duplicateSignalPublishInCompleteBatchThrowsAndKeepsExistingSignal() async throws {
-        // As T3, through completeBatch, which writes its signal without a
-        // per-file fsync. It must throw, and the existing signal and the job in
-        // cur/ must stay as they were.
-        let fs = try makeBackend()
-        let job = makeJob(stream: "s", id: "j", payload: "p")
+        let fs = try makeFilesystemBackend(root: root)
+        let job = namedJob(stream: "s", id: "j", payload: "p")
         let name = WireFormat.filename(for: job)
         try await fs.write(job)
         let written = try #require(bytes("new", name))
         _ = try await fs.drainAvailable(limit: 10)
-        try #require(entries("cur") == [name])
+        try #require(filesIn(root, "cur") == [name])
         try seed("done", "j.signal", "occupant")
 
         let error = await thrownError {
@@ -133,17 +120,14 @@ final class FilesystemNoReplacePublishTests {
                 "expected renameFailed(EEXIST), got \(String(describing: error))")
         #expect(text("done", "j.signal") == "occupant")
         #expect(bytes("cur", name) == written)
-        #expect(entries("tmp").contains("j.signal") == false)
+        #expect(filesIn(root, "tmp").contains("j.signal") == false)
     }
 
     // MARK: - T5: claim onto an occupied cur/ name
 
     @Test func claimOntoExistingCurFileThrowsAndKeepsBoth() async throws {
-        // The second claim rename (claim/ -> cur/) must not replace an occupant
-        // of cur/. The claimed file stays in claim/, where a mount-time reclaim
-        // finds it (I-3), so the job is not lost.
-        let fs = try makeBackend()
-        let job = makeJob(stream: "s", id: "c", payload: "p")
+        let fs = try makeFilesystemBackend(root: root)
+        let job = namedJob(stream: "s", id: "c", payload: "p")
         let name = WireFormat.filename(for: job)
         try await fs.write(job)
         let written = try #require(bytes("new", name))
@@ -154,7 +138,7 @@ final class FilesystemNoReplacePublishTests {
         #expect(isEExistRenameFailure(error),
                 "expected renameFailed(EEXIST), got \(String(describing: error))")
         #expect(text("cur", name) == "occupant")
-        let claimed = entries("claim")
+        let claimed = filesIn(root, "claim")
         #expect(claimed.count == 1)
         #expect(claimed.first?.hasSuffix("-\(name)") == true)
         let claimedName = claimed.first
@@ -164,16 +148,13 @@ final class FilesystemNoReplacePublishTests {
     // MARK: - T6: complete onto an occupied done/ name
 
     @Test func completeOntoExistingDoneFileThrowsAndKeepsBoth() async throws {
-        // The job move (cur/ -> done/) must not replace an occupant of done/.
-        // The signal published before that refused move must be withdrawn so
-        // a retry is not blocked by its own signal.
-        let fs = try makeBackend()
-        let job = makeJob(stream: "s", id: "d", payload: "p")
+        let fs = try makeFilesystemBackend(root: root)
+        let job = namedJob(stream: "s", id: "d", payload: "p")
         let name = WireFormat.filename(for: job)
         try await fs.write(job)
         let written = try #require(bytes("new", name))
         _ = try await fs.drainAvailable(limit: 10)
-        try #require(entries("cur") == [name])
+        try #require(filesIn(root, "cur") == [name])
         try seed("done", name, "occupant")
 
         let error = await thrownError {
@@ -184,21 +165,19 @@ final class FilesystemNoReplacePublishTests {
                 "expected renameFailed(EEXIST), got \(String(describing: error))")
         #expect(text("done", name) == "occupant")
         #expect(bytes("cur", name) == written)
-        #expect(entries("done").contains("\(job.id.rawValue).signal") == false)
+        #expect(filesIn(root, "done").contains("\(job.id.rawValue).signal") == false)
     }
 
     // MARK: - T7: reclaim onto an occupied new/ name
 
     @Test func reclaimOntoExistingNewFileThrowsAndKeepsBoth() async throws {
-        // reclaimInFlight moves cur/ back to new/. An occupant of new/ must not
-        // be replaced: the reclaim throws, and the job stays in cur/.
-        let fs = try makeBackend()
-        let job = makeJob(stream: "s", id: "r", payload: "p")
+        let fs = try makeFilesystemBackend(root: root)
+        let job = namedJob(stream: "s", id: "r", payload: "p")
         let name = WireFormat.filename(for: job)
         try await fs.write(job)
         let written = try #require(bytes("new", name))
         _ = try await fs.drainAvailable(limit: 10)
-        try #require(entries("cur") == [name])
+        try #require(filesIn(root, "cur") == [name])
         try seed("new", name, "occupant")
 
         let error = await thrownError { _ = try await fs.reclaimInFlight() }
@@ -212,12 +191,8 @@ final class FilesystemNoReplacePublishTests {
     // MARK: - T8: B-6 refusal move onto an occupied done/ name
 
     @Test func refusedFileOntoExistingDoneFileStaysWithoutThrowing() async throws {
-        // An undecodable claimed file is retired to done/ under B-6. When done/
-        // already holds that name, the refusal move must leave the file in cur/
-        // and must not throw. The occupant of done/ must stay as it was.
-        let fs = try makeBackend()
-        // The name a valid job would have. No such job is written; only the name is used.
-        let name = WireFormat.filename(for: makeJob(stream: "s", id: "bad", payload: "p"))
+        let fs = try makeFilesystemBackend(root: root)
+        let name = WireFormat.filename(for: namedJob(stream: "s", id: "bad", payload: "p"))
         try seed("new", name, "not json")
         try seed("done", name, "occupant")
 
@@ -235,10 +210,8 @@ final class FilesystemNoReplacePublishTests {
     // MARK: - T9: stream-scoped B-6 refusal onto an occupied done/ name
 
     @Test func streamRefusedFileOntoExistingDoneFileStaysInNewWithoutThrowing() async throws {
-        // Stream-scoped drains decode before claiming, so a refused move leaves
-        // the undecodable file in new/, not cur/.
-        let fs = try makeBackend()
-        let name = WireFormat.filename(for: makeJob(stream: "s", id: "bad", payload: "p"))
+        let fs = try makeFilesystemBackend(root: root)
+        let name = WireFormat.filename(for: namedJob(stream: "s", id: "bad", payload: "p"))
         try seed("new", name, "not json")
         try seed("done", name, "occupant")
 
@@ -256,13 +229,13 @@ final class FilesystemNoReplacePublishTests {
     // MARK: - T10: batch completion withdraws its signal after a refused job move
 
     @Test func completeBatchOntoExistingDoneFileThrowsAndWithdrawsSignal() async throws {
-        let fs = try makeBackend()
-        let job = makeJob(stream: "s", id: "d", payload: "p")
+        let fs = try makeFilesystemBackend(root: root)
+        let job = namedJob(stream: "s", id: "d", payload: "p")
         let name = WireFormat.filename(for: job)
         try await fs.write(job)
         let written = try #require(bytes("new", name))
         _ = try await fs.drainAvailable(limit: 10)
-        try #require(entries("cur") == [name])
+        try #require(filesIn(root, "cur") == [name])
         try seed("done", name, "occupant")
 
         let error = await thrownError {
@@ -273,27 +246,10 @@ final class FilesystemNoReplacePublishTests {
                 "expected renameFailed(EEXIST), got \(String(describing: error))")
         #expect(text("done", name) == "occupant")
         #expect(bytes("cur", name) == written)
-        #expect(entries("done").contains("\(job.id.rawValue).signal") == false)
+        #expect(filesIn(root, "done").contains("\(job.id.rawValue).signal") == false)
     }
 
     // MARK: - helpers
-
-    /// A backend over this test's temp root, node 1 as in the other suites.
-    private func makeBackend() throws -> FilesystemBackend {
-        try FilesystemBackend(root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-    }
-
-    /// A job whose submittedAt HLC has physical time 1, logical 0, node 1. The
-    /// HLC is the file-name prefix, so the file name is fixed by the job's fields.
-    private func makeJob(stream: String, id: String, payload: String) -> Job {
-        Job(
-            id: JobID(rawValue: id),
-            streamID: StreamID(rawValue: stream),
-            submittedAt: HLC(physicalTime: 1, logicalCount: 0, nodeID: 1),
-            priority: 50,
-            payload: Data(payload.utf8),
-            extensions: [:])
-    }
 
     /// The bytes of one maildir entry, or nil when it does not exist.
     private func bytes(_ sub: String, _ name: String) -> Data? {
@@ -310,13 +266,6 @@ final class FilesystemNoReplacePublishTests {
     private func seed(_ sub: String, _ name: String, _ contents: String) throws {
         try Data(contents.utf8).write(
             to: root.appendingPathComponent(sub).appendingPathComponent(name))
-    }
-
-    /// The sorted entry names in one maildir subdirectory.
-    private func entries(_ sub: String) -> [String] {
-        let dir = root.appendingPathComponent(sub).path
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
-        return names.sorted()
     }
 
     /// The job a maildir entry holds, or nil when the entry is missing or does not decode.

@@ -12,11 +12,9 @@ use super::{FallbackStop, InFlight, MootAIHosting, Outcome, OverdueStop, Running
 pub(super) struct State {
     pub(super) hosting: MootAIHosting,
     pub(super) gpu_first: BTreeSet<String>,
+    pub(super) start_unit: Option<ModelComputeUnit>,
     pub(super) child: Option<Running>,
     pub(super) launches: u64,
-    /// The next request id; ids run on across children, so an answer from a
-    /// child that has been replaced can never match a request of its successor.
-    pub(super) next_request_id: u64,
     pub(super) in_flight: HashMap<u64, InFlight>,
     /// How requests in flight ended, for their callers to collect.
     pub(super) outcomes: HashMap<u64, Outcome>,

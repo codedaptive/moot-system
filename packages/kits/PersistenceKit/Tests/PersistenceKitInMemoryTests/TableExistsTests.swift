@@ -69,6 +69,8 @@ final class DefaultsOnlyStorage: Storage, @unchecked Sendable {
     var observer: any StorageObserver { inner.observer }
 
     func open(schema: SchemaDeclaration) async throws { try await inner.open(schema: schema) }
+
+    func schemaLadderBase() -> SchemaLadderBase? { inner.schemaLadderBase() }
     func close() async { await inner.close() }
 
     func transaction<T: Sendable>(
@@ -110,29 +112,21 @@ struct TableExistsInMemoryTests {
     @Test func droppedByAMigrationIsFalse() async throws {
         let storage = makeInMemoryStorage()
         try await storage.open(schema: txSchema())
-        try await storage.migrate(to: txSchema(version: 2, tables: [], migrations: [
+        try await storage.runAdmittedLadder(txSchema(version: 2, tables: [], migrations: [
             Migration(fromVersion: 1, toVersion: 2, operations: [.dropTable(name: "t")]),
         ]))
         let dropped = try await storage.tableExists("t")
         #expect(!dropped)
     }
 
-    /// Kit `other` drops `t`. Kit `tx` then reopens at its current version. InMemory
-    /// `open` at the current version skips table creation (`InMemoryStateActor.openSchema`),
-    /// so `t` stays absent and the answer is false. SQLite differs: its `open` at the
-    /// current version runs CREATE TABLE IF NOT EXISTS for each declared table, so a
-    /// reopened `t` is present again. InMemory keeps its behaviour because a read of
-    /// the dropped table throws "table not found", and recreating the table on reopen
-    /// would change that read.
-    @Test func declaredButDroppedThenReopenedAtCurrentVersion() async throws {
+    @Test func newKitNeverDropsAnotherKitsTable() async throws {
         let storage = makeInMemoryStorage()
         try await storage.open(schema: txSchema())
         try await storage.migrate(to: SchemaDeclaration(kitID: "other", version: 1, tables: [], migrations: [
             Migration(fromVersion: 0, toVersion: 1, operations: [.dropTable(name: "t")]),
         ]))
         try await storage.open(schema: txSchema())
-        let absent = try await storage.tableExists("t")
-        #expect(!absent)
+        #expect(try await storage.tableExists("t"))
     }
 
     /// An index named `ix_t_n` is declared by the schema but is not a table, so the

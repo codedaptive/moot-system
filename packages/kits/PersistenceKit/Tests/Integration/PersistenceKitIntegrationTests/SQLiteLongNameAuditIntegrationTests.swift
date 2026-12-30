@@ -1,3 +1,4 @@
+import PersistenceKitSchemaMigrations
 import Foundation
 import PersistenceKit
 import PersistenceKitSQLite
@@ -58,7 +59,7 @@ struct SQLiteLongNameAuditIntegrationTests: WithIndicesDroppedFixture {
             encryptionConfig: .plaintext, cacheConfig: .disabled))
         if layout == 5 {
             var failed = false
-            do { try await storage.open(schema: Self.schema) } catch {
+            do { _ = try await upgradeStorageLayout(of: storage, admission: mintSchemaUpgradeAdmission()) } catch {
                 failed = true
                 #expect(String(describing: error).contains("duplicate column name"))
             }
@@ -97,9 +98,8 @@ struct SQLiteLongNameAuditIntegrationTests: WithIndicesDroppedFixture {
             return
         }
         do {
-            if layout == 4 {
-                try await storage.migrate(to: Self.schema)
-            } else {
+            _ = try await upgradeStorageLayout(of: storage, admission: mintSchemaUpgradeAdmission())
+            if layout != 4 {
                 try await storage.open(schema: Self.schema)
             }
             let events = try await storage.auditLog.eventsForRow(row)

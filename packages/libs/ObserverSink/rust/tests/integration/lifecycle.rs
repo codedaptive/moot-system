@@ -12,7 +12,7 @@
 // exposes. Vector 5, which opens no store, is the unit test
 // in tests/lifecycle_unit.rs.
 
-use observer_sink::StatsStore;
+use observer_sink::{ObserverSinkError, StatsStore};
 use persistence_kit::StorageError;
 use std::collections::BTreeMap;
 
@@ -153,9 +153,28 @@ fn double_open_is_idempotent() {
     store.close().expect("close");
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Vector 4: a closed store refuses I/O and refuses to reopen; close() is idempotent
-// ─────────────────────────────────────────────────────────────────────────────
+#[test]
+fn reopening_current_store_does_not_run_monitoring_migration() {
+    let path = make_temp_path();
+    let store = StatsStore::new(&path).expect("new store");
+    store.open().expect("open store");
+    super::conformance::open_gated(&path)
+        .execute_batch("UPDATE control SET value = '0' WHERE key = 'monitoring'; UPDATE control SET value = 'default' WHERE key = 'monitoring_source';")
+        .expect("prepare control rows");
+    store.close().expect("close store");
+    drop(store);
+
+    let reopened = StatsStore::new(&path).expect("new store for reopen");
+    let before = std::fs::read(&path).expect("read store before open");
+    reopened.open().expect("reopen store");
+    assert!(!reopened.is_monitoring_enabled().expect("read monitoring"));
+    reopened.close().expect("close reopened store");
+    drop(reopened);
+    assert_eq!(std::fs::read(&path).expect("read store after open"), before);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{path}{suffix}"));
+    }
+}
 
 #[test]
 fn closed_store_refuses_io_and_reopen() {
@@ -169,8 +188,12 @@ fn closed_store_refuses_io_and_reopen() {
         store.insert_metric("lifecycle.metric", 1.0, &tags(), 1_700_000_000.0, "dropbox-a"),
         "insert_metric after close",
     );
-    // closed is terminal: open() refuses without touching storage.
-    assert_refused(store.open(), "open after close");
+    match store.open() {
+        Err(err @ ObserverSinkError::Storage(_)) => {
+            assert!(StatsStore::is_not_open_refusal(&err), "open after close: {err:?}")
+        }
+        other => panic!("open after close: expected storage refusal, got {other:?}"),
+    }
     store.close().expect("second close");
 }
 

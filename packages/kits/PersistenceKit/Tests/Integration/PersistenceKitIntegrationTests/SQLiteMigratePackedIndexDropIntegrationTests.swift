@@ -1,3 +1,4 @@
+import PersistenceKitSchemaMigrations
 import Foundation
 import PersistenceKit
 import PersistenceKitSQLite
@@ -7,7 +8,7 @@ import Testing
 
 @Suite(.persistenceScratchDirectory)
 struct SQLiteMigratePackedIndexDropIntegrationTests: WithIndicesDroppedFixture {
-    @Test func migrateDropsPackedIndicesWithoutOpen() async throws {
+    @Test func upgradeStorageLayoutDropsPackedIndicesWithoutOpen() async throws {
         let url = try PersistenceScratchDirectory.directory("migrate-packed-index-drop")
             .appendingPathComponent("estate.sqlite")
         do {
@@ -49,7 +50,7 @@ struct SQLiteMigratePackedIndexDropIntegrationTests: WithIndicesDroppedFixture {
             estateID: UUID(), backend: .sqlite(url: url, busyTimeout: 5),
             encryptionConfig: .plaintext, cacheConfig: .disabled))
         do {
-            try await storage.migrate(to: Self.schema)
+            _ = try await upgradeStorageLayout(of: storage, admission: mintSchemaUpgradeAdmission())
         } catch {
             await storage.close()
             throw error

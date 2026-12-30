@@ -1,3 +1,4 @@
+// codechi:test rit
 //! §1 and §2: report_storage_stats with monitoring off and on.
 
 use crate::serial::global_lock;

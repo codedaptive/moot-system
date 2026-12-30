@@ -7,6 +7,8 @@
 #[path = "../test_support/mod.rs"]
 mod test_support;
 
+mod backup_folder_adopt_tests;
+mod backup_folder_concurrent_create_tests;
 mod owner_only_seams_tests;
 mod create_key_file_seamed_tests;
 mod install_key_tests;

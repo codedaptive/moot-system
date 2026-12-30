@@ -44,32 +44,52 @@ use uuid::Uuid;
 /// estate ID on purpose; the estate ID is not read by this backend.
 pub const ESTATE_SCHEMA_NAME: &str = "moot";
 
-/// The schema that holds archived estate-ID schemas on PostgreSQL.
-///
-/// `PostgresStorage::archive_estate_id_schemas` moves every relation of each
-/// `pk_<estate id>` schema into it, under a name derived from the relation's
-/// source, and records each move in `_moot_archive_manifest`. Opening or
-/// migrating an estate never reads or writes this schema, and the archive
-/// touches only the schemas the `pk_` predicate accepts.
-pub const ARCHIVE_SCHEMA_NAME: &str = "moot_archive";
+mod is_estate_id_schema_name;
+use is_estate_id_schema_name::is_estate_id_schema_name;
+mod postgres_layout_write;
+mod declared_table_exists;
+use declared_table_exists::declared_table_exists;
+mod archive_schema_name;
+pub use archive_schema_name::ARCHIVE_SCHEMA_NAME;
+mod archive_manifest_table_name;
+pub use archive_manifest_table_name::ARCHIVE_MANIFEST_TABLE_NAME;
+pub(crate) mod statement_recorder;
+use statement_recorder::note_statement;
+mod postgres_layout_version;
+mod postgres_tables;
+use postgres_tables::*;
+mod postgres_indices;
+use postgres_indices::*;
+mod postgres_schema_write;
+mod audit_packed_layout_probe;
+pub(crate) mod migration_exports {
+    pub use super::declared_table_exists::declared_table_exists as postgres_declared_table_exists;
+    pub use super::audit_packed_layout_probe::AUDIT_PACKED_LAYOUT_PROBE;
+    pub use super::postgres_tables::postgres_tables;
+    pub use super::postgres_indices::postgres_indices;
+    pub use super::postgres_schema_write::*;
+    pub use super::migration_operation_sql::migration_operation_sql;
+    pub use super::error_map::pg_err_text;
+    pub use super::is_estate_id_schema_name::is_estate_id_schema_name;
+    pub use super::meta_version::meta_row_version;
+    pub use super::record_kit_version::record_kit_version;
+    pub use super::postgres_layout_write::postgres_layout_write;
+    pub use super::refuse_non_persistence_kit_store::refuse_non_persistence_kit_store as refuse_non_persistence_kit_postgres_store;
+    pub use super::ensure_reject_mutation_fn::ensure_reject_mutation_fn;
+    pub use super::meta_version::read_meta_version_if_present;
+    pub use super::storage_tables_ddl::BLOB_TABLE;
+    pub use super::postgres_layout_version::postgres_layout_version;
+    pub use super::audit_chrono_index::AUDIT_CHRONO_INDEX;
+    pub use super::audit_index::AUDIT_INDEX;
+    pub use super::audit_table::AUDIT_TABLE;
+    pub use super::meta_table::META_TABLE;
+}
 
-/// The archive of estate-ID schemas (see `archive.rs`): the entry point, the
-/// manifest name and the moved-relation record. A child module, so it reaches
-/// the helpers it uses (the pool checkout, the open lock key, the error text),
-/// `pub(super)` items of the sibling files under `postgres/`, through this root.
-mod archive;
-pub use archive::{ArchivedRelation, ARCHIVE_MANIFEST_TABLE_NAME};
 
 /// The base-table catalog probe (`table_exists`, `audit_table_exists`, the
 /// ledger read).
 mod base_table_exists;
 use base_table_exists::base_table_exists;
-
-/// Nil-start registration (S-91): the shared declaration view after a first open
-/// that runs hops. A child module, so it reads the `pub(super)` field
-/// `PostgresStorage::schema` directly.
-#[cfg(test)]
-mod schema_registration_tests;
 
 /// Server-free SQL checks for text range predicates on RowStore declarations.
 #[cfg(test)]
@@ -88,6 +108,7 @@ use crate::{
     TableDeclaration, TypedValue,
 };
 use crate::error::validate_sql_identifier;
+use crate::postgres_redaction::PostgresSecretForms;
 use crate::schema::{check_projected_read, validate_kit_id};
 use crate::sql_quoting::quote_identifier;
 use crate::predicate::{like_fold, like_tokens, LikeToken};
@@ -102,7 +123,7 @@ use crate::inventory_snapshot::{
 // Plaintext / FullDatabase (see EstateEncryptionConfig::uses_row_crypto).
 use crate::sqlite::{
     assert_content_key_id_invariant, decrypted_for_read, encrypted_for_write,
-    projection_needs_key_id, protected_cols_for_table, KEY_ID_COL,
+    projection_needs_key_id, protected_cols_for_table, refuse_protected_group_column, KEY_ID_COL,
 };
 
 // The value codec, cell decoding, error mapping, DDL and migration SQL, predicate
@@ -114,11 +135,20 @@ mod json_array_text;
 mod column_type_sql;
 mod json_text;
 mod pg_timestamp_micros;
+mod is_timestamp_out_of_range_text;
+use is_timestamp_out_of_range_text::is_timestamp_out_of_range_text;
 mod read_value;
 mod error_map;
+mod server_error_text;
 mod storage_tables_ddl;
-mod audit_layout_kit_id;
-mod audit_layout_ladder;
+mod meta_table;
+use meta_table::META_TABLE;
+mod audit_table;
+use audit_table::AUDIT_TABLE;
+mod audit_index;
+use audit_index::AUDIT_INDEX;
+mod audit_chrono_index;
+use audit_chrono_index::AUDIT_CHRONO_INDEX;
 mod create_table_sql;
 mod migration_operation_sql;
 mod postgres_like_pattern;
@@ -131,14 +161,38 @@ mod pool_connect;
 mod pooled_client;
 mod postgres_storage;
 mod postgres_storage_impl;
+mod postgres_storage_test_seams;
+mod shared_skip_summary_sink;
+use shared_skip_summary_sink::SharedSkipSummarySink;
 mod meta_version;
+mod record_kit_version;
+use record_kit_version::record_kit_version;
 mod merge_declarations;
 mod projected_select;
 mod pg_bind_value;
 mod select_sql;
 mod decode_rows;
+mod skipped_cell;
+use skipped_cell::skipped_cell;
 mod apply_schema;
+mod has_no_tables;
+use has_no_tables::*;
+mod database_has_user_tables;
+use database_has_user_tables::*;
+mod estate_base_table_exists;
+use estate_base_table_exists::*;
+mod refuse_non_persistence_kit_store;
+use refuse_non_persistence_kit_store::*;
+mod refuse_old_storage_layout;
+use refuse_old_storage_layout::*;
+mod open_existing_schema;
+use open_existing_schema::open_existing_schema;
+mod require_current_storage_layout;
+use require_current_storage_layout::*;
+mod ensure_reject_mutation_fn;
+use ensure_reject_mutation_fn::*;
 mod apply_schema_locked;
+mod stamp_storage_layout;
 use pg_param::*;
 use json_array_text::*;
 use column_type_sql::*;
@@ -146,8 +200,8 @@ use json_text::*;
 use pg_timestamp_micros::*;
 use read_value::*;
 use error_map::*;
+use server_error_text::*;
 use storage_tables_ddl::*;
-use audit_layout_ladder::*;
 use create_table_sql::*;
 use migration_operation_sql::*;
 use postgres_like_pattern::*;
@@ -165,8 +219,7 @@ use select_sql::*;
 use decode_rows::*;
 use apply_schema::*;
 use apply_schema_locked::*;
-pub use audit_layout_kit_id::AUDIT_LAYOUT_KIT_ID;
-pub use audit_layout_ladder::audit_layout_ladder;
+use stamp_storage_layout::*;
 pub use postgres_storage::PostgresStorage;
 
 // The Storage and StorageIntrospection impls, the transaction context and its
@@ -184,6 +237,8 @@ mod tx_row_store;
 mod tx_blob_store;
 mod tx_audit_log;
 mod pg_row_store;
+mod pg_count_grouped;
+use pg_count_grouped::pg_count_grouped;
 mod pg_upsert_sql;
 mod pg_returned_row_key;
 mod pg_returned_update_changes;
@@ -195,6 +250,18 @@ mod pg_dataset_store;
 mod pg_dataset_types;
 mod recover_dataset_schema_from_pg;
 mod pg_dataset_insert_row;
+mod redacting_row_store;
+mod redacting_blob_store;
+mod redacting_audit_log;
+mod redacting_dataset_store;
+mod inventory_snapshot_error_redacted;
+mod rename_postgres_schema_kit;
+use redacting_row_store::RedactingRowStore;
+use redacting_blob_store::RedactingBlobStore;
+use redacting_audit_log::RedactingAuditLog;
+use redacting_dataset_store::RedactingDatasetStore;
+use inventory_snapshot_error_redacted::inventory_snapshot_error_redacted;
+use rename_postgres_schema_kit::rename_postgres_schema_kit;
 use capture_postgres_inventory_snapshot::*;
 use postgres_snapshot_rows::*;
 use pg_change_buffer::*;
@@ -334,8 +401,6 @@ mod migration_sql_tests;
 #[cfg(test)]
 mod estate_open_lock_tests;
 
-/// The estate-ID schema predicate, without a server. The vectors are the ones
-/// the live archive tests use in `tests/postgres_archive_schemas.rs`.
 #[cfg(test)]
 mod archive_predicate_tests;
 
@@ -344,6 +409,8 @@ mod archive_predicate_tests;
 /// tests/postgres_timestamp_range.rs.
 #[cfg(test)]
 mod timestamp_range_tests;
+#[cfg(test)]
+mod skipped_cell_tests;
 
 #[cfg(test)]
 mod row_where_seam_tests;
@@ -354,3 +421,8 @@ mod observer_pg_parity_tests;
 
 #[cfg(test)]
 mod mode2_text_bind_tests;
+
+#[cfg(test)]
+mod redacting_stores_stand_in;
+#[cfg(test)]
+mod redacting_stores_tests;

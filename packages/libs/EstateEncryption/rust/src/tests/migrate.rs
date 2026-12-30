@@ -1,3 +1,4 @@
+// codechi:test zut
 //! `migrate` end to end: conversion, the daemon stop and restart around it, and its refusals.
 
 use crate::*;

@@ -1,15 +1,15 @@
+// codechi:test zit
 //! The store's own key metadata is never refused.
 
 use crate::common;
 use std::collections::BTreeMap;
+use common::raw_sqlite::raw_sqlite;
 use common::ScratchDir;
 use persistence_kit::{
     BackendConfiguration, ColumnDeclaration, EstateCacheConfig, EstateConfiguration,
     EstateEncryptionConfig, SchemaDeclaration, SqliteStorage, Storage, TableDeclaration, TypedValue,
 };
 use uuid::Uuid;
-
-use super::support::*;
 
 // ---------------------------------------------------------------------------
 // The store's own key metadata (contract C2, item 3)

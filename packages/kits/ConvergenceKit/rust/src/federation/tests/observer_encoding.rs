@@ -1,3 +1,4 @@
+// codechi:test rit
 //! An observer change that fails to encode is withheld, not retracted, and the worker continues.
 
 use super::*;

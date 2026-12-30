@@ -1,3 +1,4 @@
+// codechi:test rit
 //! The audit log's cursor read (`AuditLog::iterate(after, None, limit)`): a page of events strictly
 //! after an HLC, in HLC order. Pinned: on SQLite the read walks `_storagekit_audit_chrono` from the
 //! cursor and stops at the limit, with no sort of the log. The duty census and the anomaly sweep

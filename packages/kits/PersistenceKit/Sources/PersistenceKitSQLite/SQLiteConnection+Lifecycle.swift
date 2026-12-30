@@ -59,10 +59,8 @@ extension SQLiteConnection {
         }
         handle = newHandle
 
-        // The busy timeout through the C API, before the key, as in init. A
-        // failure closes the connection before it throws.
         do {
-            try Self.setBusyTimeout(busyTimeout, on: newHandle, failurePrefix: "reopen")
+            try Self.setBusyTimeout(busyTimeout, on: newHandle)
         } catch {
             close()
             throw error

@@ -99,9 +99,10 @@ struct CachingRowStoreTemporalTests {
             )
             // An ungated as-of query would get its own cache entry.
         } catch {
-            // Expected: featureGated. The present entry must not be returned for
-            // the as-of query; it goes to the backing store, which throws.
-            #expect(String(describing: error).contains("featureGated"))
+            guard case StorageError.featureGated = error else {
+                Issue.record("Expected featureGated, got \(error)")
+                return
+            }
         }
     }
 
@@ -216,8 +217,10 @@ struct CachingRowStoreTemporalTests {
                 asOf: .asOf(HLC(physicalTime: 500, logicalCount: 0, nodeID: 1))
             )
         } catch {
-            #expect(String(describing: error).contains("featureGated"),
-                    "as-of query hits backing store, not the present cache entry")
+            guard case StorageError.featureGated = error else {
+                Issue.record("as-of query hits backing store, not the present cache entry")
+                return
+            }
         }
     }
 }

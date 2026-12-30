@@ -12,12 +12,10 @@ public enum MootAIWire {
     public typealias Response = MootAIProtocol.Response
     private typealias P = MootAIProtocol
 
-    /// The chip `request` runs on; nil for one that takes no slot (malformed,
-    /// `health`, an unload, a model waiting or off, or a request no operation
-    /// serves), answered at once (MODELRUNTIMEKIT_SPEC § The mootai child).
     public static func unit(for request: Request, host: ModelHost) async -> ModelComputeUnit? {
         guard request.protocolVersion == P.version, request.operationCount == 1, request.health == nil,
               request.classifierUnload == nil else { return nil }
+        if let load = request.classifierLoad, (try? load.descriptor.validateIdentity()) == nil { return nil }
         if let model = request.encode?.model ?? request.score?.model { return await host.unit(for: model) }
         if let packageID = packageID(of: request) { return await host.unit(for: packageID) }
         return await host.loaders.operation(for: request)?.unit(request, host)
@@ -40,11 +38,9 @@ public enum MootAIWire {
     /// The answer to `request`, without slots or load states.
     public static func answer(_ request: Request, host: ModelHost) async -> Response {
         let id = request.requestID
-        guard request.protocolVersion == P.version else {
-            return .failure(requestID: id, error: "unsupported mootai protocol \(request.protocolVersion)")
-        }
-        guard request.operationCount == 1 else {
-            return .failure(requestID: id, error: "mootai request must select exactly one operation")
+        if let failure = P.envelopeFailure(requestID: id, protocolVersion: request.protocolVersion,
+                                           operationCount: request.operationCount, serving: "mootai") {
+            return failure
         }
         var response = Response(protocolVersion: P.version, requestID: id, result: nil, rawOutput: nil, error: nil)
         if request.health != nil { return response }
@@ -73,10 +69,9 @@ public enum MootAIWire {
         return await operation.answer(request, host)
     }
 
-    /// A model request that failed: `error`'s text, with `waiting` or
-    /// `modelOff` when the model's load state says so.
     public static func failure(_ id: UInt64, model: String, _ error: any Error, host: ModelHost) async -> Response {
-        .failure(requestID: id, error: String(describing: error), errorCode: await code(for: model, host: host))
+        let code = await host.isDead(model: model) ? "dead" : await code(for: model, host: host)
+        return .failure(requestID: id, error: String(describing: error), errorCode: code)
     }
 
     /// The wire code of `model`'s load state: `waiting`, `modelOff`, else nil.

@@ -1,3 +1,4 @@
+// codechi:test rit
 //! §3 and §4: metric names, tags and values, and StorageStats with monitoring off and on.
 
 use crate::serial::global_lock;

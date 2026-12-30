@@ -4,12 +4,13 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use crate::{ModelPackageDescriptor, ModelRuntimeBackend, process_policy};
 use crate::process_policy::EngineRefusalRule;
-use super::{ChipLanes, Flight, Flights, HostState, HostedPlacement, HostedTextKind, Leader, ModelComputeUnit, ModelHost, ModelHostError, ModelHostLoaders, ModelLoadState, ModelLoadStatus, Settled, failure_status, join_flight, join_flight_until, kept, placement_status};
+use super::{BackendLoader, ChipLanes, Flight, Flights, HostState, HostedPlacement, HostedTextKind, Leader, ModelComputeUnit, ModelHost, ModelHostError, ModelHostLoaders, ModelLoadState, ModelLoadStatus, Settled, failure_status, join_flight, join_flight_until, kept, placement_status};
 
 impl ModelHost {
     /// A host over `loaders`, holding no model yet.
     pub fn new(loaders: ModelHostLoaders) -> Self {
-        Self { lanes: ChipLanes::new(), loaders, state: Mutex::new(HostState::default()) }
+        Self { lanes: ChipLanes::new(), loaders, state: Arc::new(Mutex::new(HostState::default())),
+            registrations: Mutex::new(Vec::new()) }
     }
 
     /// The process rules a model host runs under: an engine refusal ends the
@@ -18,6 +19,10 @@ impl ModelHost {
     pub fn adopt_process_rules(gpu_first: impl IntoIterator<Item = String>) {
         process_policy::set_engine_refusal_rule(EngineRefusalRule::Wait);
         process_policy::set_gpu_first_models(gpu_first.into_iter().collect());
+    }
+
+    pub fn adopt_start_unit(unit: Option<ModelComputeUnit>) {
+        process_policy::set_start_unit(unit);
     }
 
     /// The loaders this host builds models with; the mootai wire reads the
@@ -30,14 +35,8 @@ impl ModelHost {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// The unit `model`'s load starts at: `preferring`, or the GPU when
-    /// `preferring` is the Neural Engine and this process starts `model` GPU-first.
     pub fn starting_unit(&self, model: &str, preferring: ModelComputeUnit) -> ModelComputeUnit {
-        if preferring == ModelComputeUnit::NeuralEngine && process_policy::gpu_first_models().contains(model) {
-            ModelComputeUnit::Gpu
-        } else {
-            preferring
-        }
+        process_policy::start_unit_for(model, None, preferring)
     }
 
     /// The unit `model`'s requests run on: where it loaded, else where its
@@ -100,38 +99,24 @@ impl ModelHost {
         scorer.score(query, passages).inspect_err(|failure| self.refused_on_run(model, failure))
     }
 
-    /// Load `descriptor`'s package (a loaded package is acknowledged as it is)
-    /// with `ModelHostLoaders::backend_loader_for`; no loader is `NotHosted`.
-    /// Concurrent loads of one package share one load: every caller gets its outcome.
-    /// A load that `unload_all_within` or `unload_backend` discards fails every caller
-    /// with `Unloaded` once its precheck has passed; a precheck refusal ends it with
-    /// that refusal.
     pub fn load_backend(&self, descriptor: &ModelPackageDescriptor, judge_template_sha256: Option<&str>)
         -> Result<(), ModelHostError> {
+        descriptor.validate_identity().map_err(|_| ModelHostError::Failed("unsupportedPackage".into()))?;
         let package_id = descriptor.package_id.as_str();
         self.single_flight(package_id, |state| &mut state.loading_backends,
             |state| state.backends.contains_key(package_id).then_some(()),
-            || {
-                let load = self.loaders.backend_loader_for(descriptor).ok_or_else(|| self.not_hosted(package_id))?;
-                self.require_available(package_id)?;
-                Ok(load)
-            },
+            || self.backend_precheck(descriptor),
             true,
             |load| load(descriptor, judge_template_sha256)
                 .map(|(backend, placement)| (backend, placement_status(package_id, placement))),
-            // Runs under the host lock that also records a failure and unlists the
-            // flight, so an unload either finds this backend stored (and unloads it)
-            // with the flight gone, or has marked this load discarded first.
             |state, epoch, outcome| {
                 if state.is_discarded(package_id, epoch) {
-                    // A discarded load records nothing, success or failure; what it
-                    // produced is unloaded by the leader once the lock is released.
                     return Settled { outcome: Err(ModelHostError::Unloaded(package_id.into())),
                         orphan: outcome.ok().map(|(backend, _)| backend) };
                 }
                 let outcome = outcome.map(|(backend, status)| {
                     state.backends.insert(package_id.into(), Arc::new(Mutex::new(backend)));
-                    state.states.insert(package_id.into(), status);
+                    state.record(package_id, status);
                 });
                 Settled { outcome, orphan: None }
             })
@@ -153,12 +138,13 @@ impl ModelHost {
     /// packages' backends and loads are untouched.
     pub fn unload_backend(&self, package_id: &str) {
         let removed = {
-            // The mark, the removal and the forget share one lock.
             let mut state = self.state();
             state.backend_epoch += 1;
             let mark = state.backend_epoch;
             state.backend_discards.insert(package_id.into(), mark);
             state.states.remove(package_id);
+            state.landed.remove(package_id);
+            state.compile_waits.remove(package_id);
             state.backends.remove(package_id)
         };
         if let Some(backend) = removed { backend.lock().unwrap_or_else(|p| p.into_inner()).unload(); }
@@ -193,14 +179,15 @@ impl ModelHost {
     /// unit it prefers or started GPU-first.
     pub fn record_placement(&self, model: &str, placement: Option<HostedPlacement>) {
         let status = placement_status(model, placement);
-        self.state().states.insert(model.into(), status);
+        self.state().record(model, status);
     }
 
-    /// Record why `model`'s load failed: an engine refusal is `Waiting`, with
-    /// the `--gpu-first` value that runs it; anything else is `Off`.
     pub fn record_failure(&self, model: &str, failure: &ModelHostError) {
         let status = failure_status(model, failure);
-        self.state().states.insert(model.into(), status);
+        match failure {
+            ModelHostError::Unavailable { state: ModelLoadState::Waiting, .. } => self.state().record_compile_wait(model, status),
+            _ => self.state().record(model, status),
+        }
     }
 
     /// Unload every backend the host holds and forget its state, and discard every
@@ -226,7 +213,11 @@ impl ModelHost {
             state.backend_epoch += 1;
             let mark = state.backend_epoch;
             let backends: Vec<_> = state.backends.drain().collect();
-            for (package_id, _) in &backends { state.states.remove(package_id); }
+            for (package_id, _) in &backends {
+                state.states.remove(package_id);
+                state.landed.remove(package_id);
+                state.compile_waits.remove(package_id);
+            }
             let mut discarded: Vec<(String, Flight<()>)> = state.loading_backends.iter()
                 .map(|(package_id, flight)| (package_id.clone(), Arc::clone(flight))).collect();
             for (package_id, _) in &discarded { state.backend_discards.insert(package_id.clone(), mark); }
@@ -270,7 +261,7 @@ impl ModelHost {
     /// discarded load that panics records nothing. A loader that calls back into
     /// the host for its own key joins its own flight and waits forever.
     #[allow(clippy::too_many_arguments)]
-    fn single_flight<T: Clone, L, P>(
+    pub(super) fn single_flight<T: Clone, L, P>(
         &self,
         model: &str,
         flights: fn(&mut HostState) -> &mut Flights<T>,
@@ -306,13 +297,20 @@ impl ModelHost {
         leader.finish(|state, epoch| {
             let settled = settle(state, epoch, built);
             // A discarded load records no state: the package loads again.
-            if let Err(failure) = &settled.outcome {
-                if !matches!(failure, ModelHostError::Unloaded(_)) {
-                    state.states.insert(model.into(), failure_status(model, failure));
-                }
+            match &settled.outcome {
+                Err(ModelHostError::Unloaded(_)) | Ok(_) => {}
+                Err(failure @ ModelHostError::Unavailable { state: ModelLoadState::Waiting, .. }) =>
+                    state.record_compile_wait(model, failure_status(model, failure)),
+                Err(failure) => state.record(model, failure_status(model, failure)),
             }
             settled
         })
+    }
+
+    pub(super) fn backend_precheck(&self, descriptor: &ModelPackageDescriptor) -> Result<&BackendLoader, ModelHostError> {
+        let load = self.loaders.backend_loader_for(descriptor).ok_or_else(|| self.not_hosted(&descriptor.package_id))?;
+        self.require_available(&descriptor.package_id)?;
+        Ok(load)
     }
 
     fn require_available(&self, model: &str) -> Result<(), ModelHostError> {

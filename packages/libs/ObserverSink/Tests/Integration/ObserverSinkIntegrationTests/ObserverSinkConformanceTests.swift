@@ -119,8 +119,7 @@ struct ObserverSinkConformanceTests {
     func schemaVersion() async throws {
         let store = try await makeStore()
         defer { Task { await store.close() } }
-        // Pinned so that a schema bump is a deliberate test change.
-        #expect(StatsStore.schemaVersion == 6)
+        #expect(StatsStore.schemaVersion == 7)
     }
 
     @Test("Monitoring defaults ON for a new store")
@@ -165,12 +164,9 @@ struct ObserverSinkConformanceTests {
         #expect(try await store1.isMonitoringEnabled() == false)
         await store1.close()
 
-        // Re-open: monitoring "0" with source "user" matches no migration arm, so open()
-        // must NOT flip it back to 1.
         let store2 = try StatsStore(url: url)
         try await store2.open()
         defer { Task { await store2.close() } }
-        // Source was "user" → migration skips → monitoring stays off.
         #expect(try await store2.isMonitoringEnabled() == false,
                 "Operator-set monitoring off must survive a store re-open")
     }
@@ -698,21 +694,20 @@ struct ObserverSinkConformanceTests {
         #expect(try await store.countMetrics() == 3, "Expected count 3 after three inserts")
     }
 
-    // MARK: Metric name index (schema v6)
-
-    /// A store created fresh opens at v6 with the name-only index already in
-    /// place. No migration step runs on a fresh estate.
-    @Test("Fresh store opens at version 6 with the name-only metric index")
-    func freshStoreHasNameIndexAtV6() async throws {
+    @Test("Fresh store opens at version 7 with the name-only metric index")
+    func freshStoreHasNameIndexAtV7() async throws {
         let url = makeTempURL()
         let store = try StatsStore(url: url)
         try await store.open()
         await store.close()
 
-        #expect(try readStoredSchemaVersion(at: url) == 6,
-                "a fresh store must record version 6 in _storagekit_migrations")
+        #expect(try readStoredSchemaVersion(at: url) == 7,
+                "a fresh store must record version 7 in _storagekit_migrations")
         #expect(try readMetricSampleIndexNames(at: url) == v6MetricSampleIndexNames,
                 "a fresh store must carry exactly the three v6 metric_samples indices")
+        let rows = try migrationRows(at: url)
+        #expect(rows["monitoring"] == "1")
+        #expect(rows["monitoring_source"] == "default")
     }
 
     /// EXPLAIN for a name-only metric query (`WHERE name IN (...) ORDER BY ts`)
@@ -1097,204 +1092,6 @@ struct ObserverSinkConformanceTests {
         #expect(emptyDropboxes.isEmpty, "Empty dropboxIDs must yield empty result")
     }
 
-    // MARK: Schema migrations (v3, v4, and v5 to v6)
-
-    /// Seed a database at v3 (all StatsStore tables present up through
-    /// topology_fingerprint, but WITHOUT idx_metric_samples_dropbox_id).
-    /// Uses the same vendored SQLCipher engine as PersistenceKitSQLite —
-    /// opening an unencrypted DB with SQLCipher is always valid (no-key mode).
-    private func seedV3Database(at url: URL) throws {
-        let db = try openGatedRawConnection(url.path)
-        defer { sqlite3_close(db) }
-
-        // DDL that produces the v3 state of ObserverSink:
-        //   - _storagekit_migrations table with its v3 version row
-        //   - metric_samples, event_samples, control tables
-        //   - topology_snapshots with its topology_fingerprint column
-        //   - idx_metric_samples_ts and idx_event_samples_ts indexes
-        //   - no idx_metric_samples_dropbox_id index
-        let statements: [String] = [
-            """
-            CREATE TABLE "_storagekit_migrations" (
-              "kit_id" TEXT NOT NULL,
-              "version" INTEGER NOT NULL,
-              "applied_at" TEXT NOT NULL,
-              PRIMARY KEY ("kit_id")
-            )
-            """,
-            "INSERT INTO \"_storagekit_migrations\" (\"kit_id\", \"version\", \"applied_at\") VALUES ('ObserverSink', 3, '2026-01-01T00:00:00Z')",
-            """
-            CREATE TABLE "metric_samples" (
-              "row_id" TEXT NOT NULL,
-              "name" TEXT NOT NULL,
-              "value" REAL NOT NULL,
-              "tags" TEXT NOT NULL,
-              "ts" TEXT NOT NULL,
-              "dropbox_id" TEXT NOT NULL,
-              PRIMARY KEY ("row_id")
-            )
-            """,
-            """
-            CREATE TABLE "event_samples" (
-              "row_id" TEXT NOT NULL,
-              "kind" TEXT NOT NULL,
-              "noun_type" INTEGER NOT NULL,
-              "estate_row_id" TEXT NOT NULL,
-              "estate" TEXT NOT NULL,
-              "ts" TEXT NOT NULL,
-              "dropbox_id" TEXT NOT NULL,
-              PRIMARY KEY ("row_id")
-            )
-            """,
-            """
-            CREATE TABLE "control" (
-              "key" TEXT NOT NULL,
-              "value" TEXT NOT NULL,
-              PRIMARY KEY ("key")
-            )
-            """,
-            // topology_snapshots with its topology_fingerprint column.
-            """
-            CREATE TABLE "topology_snapshots" (
-              "estate" TEXT NOT NULL,
-              "generated_at" TEXT NOT NULL,
-              "payload" TEXT NOT NULL,
-              "topology_fingerprint" TEXT,
-              PRIMARY KEY ("estate")
-            )
-            """,
-            // Only the ts indexes: no dropbox_id index.
-            "CREATE INDEX \"idx_metric_samples_ts\" ON \"metric_samples\" (\"ts\")",
-            "CREATE INDEX \"idx_event_samples_ts\" ON \"event_samples\" (\"ts\")",
-        ]
-
-        for sql in statements {
-            var errmsg: UnsafeMutablePointer<CChar>?
-            let rc = sqlite3_exec(db, sql, nil, nil, &errmsg)
-            if rc != SQLITE_OK {
-                let msg = errmsg.map { String(cString: $0) } ?? "rc=\(rc)"
-                sqlite3_free(errmsg)
-                throw StatsStoreTestError.seedFailed("DDL failed: \(msg) — \(sql.prefix(60))")
-            }
-        }
-    }
-
-    /// Seed a database at v4 (all v3 tables plus idx_metric_samples_dropbox_id,
-    /// version row = 4). Used by the v4→v6 migration test.
-    private func seedV4Database(at url: URL) throws {
-        // Start from v3 state.
-        try seedV3Database(at: url)
-
-        // Advance to v4: update version + add the single-column dropbox_id index.
-        let db = try openGatedRawConnection(url.path)
-        defer { sqlite3_close(db) }
-
-        let statements: [String] = [
-            "UPDATE \"_storagekit_migrations\" SET version = 4, applied_at = '2026-01-02T00:00:00Z' WHERE kit_id = 'ObserverSink'",
-            "CREATE INDEX \"idx_metric_samples_dropbox_id\" ON \"metric_samples\" (\"dropbox_id\")",
-        ]
-        for sql in statements {
-            var errmsg: UnsafeMutablePointer<CChar>?
-            let rc = sqlite3_exec(db, sql, nil, nil, &errmsg)
-            if rc != SQLITE_OK {
-                let msg = errmsg.map { String(cString: $0) } ?? "rc=\(rc)"
-                sqlite3_free(errmsg)
-                throw StatsStoreTestError.seedFailed("v4 seed DDL failed: \(msg) — \(sql.prefix(60))")
-            }
-        }
-    }
-
-    /// Seed a database at v5 (all v4 tables and indices, with the single-column
-    /// dropbox_id index replaced by idx_metric_samples_dropbox_name_ts, version
-    /// row = 5). Used by the v5→v6 migration test.
-    private func seedV5Database(at url: URL) throws {
-        // Start from v4 state.
-        try seedV4Database(at: url)
-
-        // Advance to v5: update the version, drop the single-column index, add the composite.
-        let db = try openGatedRawConnection(url.path)
-        defer { sqlite3_close(db) }
-
-        let statements: [String] = [
-            "UPDATE \"_storagekit_migrations\" SET version = 5, applied_at = '2026-01-03T00:00:00Z' WHERE kit_id = 'ObserverSink'",
-            "DROP INDEX \"idx_metric_samples_dropbox_id\"",
-            "CREATE INDEX \"idx_metric_samples_dropbox_name_ts\" ON \"metric_samples\" (\"dropbox_id\", \"name\", \"ts\")",
-        ]
-        for sql in statements {
-            var errmsg: UnsafeMutablePointer<CChar>?
-            let rc = sqlite3_exec(db, sql, nil, nil, &errmsg)
-            if rc != SQLITE_OK {
-                let msg = errmsg.map { String(cString: $0) } ?? "rc=\(rc)"
-                sqlite3_free(errmsg)
-                throw StatsStoreTestError.seedFailed("v5 seed DDL failed: \(msg) — \(sql.prefix(60))")
-            }
-        }
-    }
-
-    /// Insert one `metric_samples` row with raw SQL, in the column layout and the
-    /// ISO-8601 UTC millisecond timestamp form the store writes. The values are
-    /// fixed test literals, so interpolating them into the statement is safe.
-    private func seedMetricRow(
-        at url: URL,
-        rowID: String,
-        name: String,
-        value: Double,
-        ts: String,
-        dropboxID: String
-    ) throws {
-        let db = try openGatedRawConnection(url.path)
-        defer { sqlite3_close(db) }
-        let sql = """
-            INSERT INTO "metric_samples" ("row_id", "name", "value", "tags", "ts", "dropbox_id")
-            VALUES ('\(rowID)', '\(name)', \(value), '{}', '\(ts)', '\(dropboxID)')
-            """
-        var errmsg: UnsafeMutablePointer<CChar>?
-        let rc = sqlite3_exec(db, sql, nil, nil, &errmsg)
-        if rc != SQLITE_OK {
-            let msg = errmsg.map { String(cString: $0) } ?? "rc=\(rc)"
-            sqlite3_free(errmsg)
-            throw StatsStoreTestError.seedFailed("metric row insert failed: \(msg)")
-        }
-    }
-
-    /// Read the stored ObserverSink migration version, `nil` when no row exists.
-    private func readStoredSchemaVersion(at url: URL) throws -> Int32? {
-        let db = try openGatedRawConnection(url.path)
-        defer { sqlite3_close(db) }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        let sql = "SELECT version FROM \"_storagekit_migrations\" WHERE kit_id = 'ObserverSink'"
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            throw StatsStoreTestError.seedFailed("migration version query failed to prepare")
-        }
-        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
-        return sqlite3_column_int(stmt, 0)
-    }
-
-    /// Read the names of every index on `metric_samples`, excluding the implicit
-    /// `sqlite_autoindex_*` indices that back the PRIMARY KEY on `row_id`.
-    private func readMetricSampleIndexNames(at url: URL) throws -> Set<String> {
-        let db = try openGatedRawConnection(url.path)
-        defer { sqlite3_close(db) }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        let sql = """
-            SELECT name FROM sqlite_master
-            WHERE type = 'index' AND tbl_name = 'metric_samples'
-              AND name NOT GLOB 'sqlite_autoindex_*'
-            """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            throw StatsStoreTestError.seedFailed("metric_samples index query failed to prepare")
-        }
-        var names: Set<String> = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            if let text = sqlite3_column_text(stmt, 0) {
-                names.insert(String(cString: text))
-            }
-        }
-        return names
-    }
-
     /// Return the `detail` column of each EXPLAIN QUERY PLAN row for `sql`,
     /// run against the database at `url`.
     private func queryPlanDetails(at url: URL, sql: String) throws -> [String] {
@@ -1315,194 +1112,6 @@ struct ObserverSinkConformanceTests {
         return details
     }
 
-    /// Verify that opening an existing v3 database through StatsStore applies
-    /// the full migration chain (v3→v4→v5→v6): the stored version advances to 6,
-    /// the result has the composite index and the name-only index, and no
-    /// single-column dropbox_id index remains.
-    @Test("v3 db migrates to v6 through full chain — composite and name indices present, old index absent")
-    func v3DatabaseMigratesToV6() async throws {
-        let url = makeTempURL()
-
-        // Build the v3 seed DB.
-        try seedV3Database(at: url)
-
-        // Open via StatsStore — the migration runner applies v3→v4, v4→v5, then v5→v6.
-        let store = try StatsStore(url: url)
-        try await store.open()
-        await store.close()
-
-        // Re-open with raw SQLCipher to inspect the final DB state.
-        let db = try openGatedRawConnection(url.path)
-        defer { sqlite3_close(db) }
-
-        // 1. Version must be 6.
-        var storedVersion: Int32 = 0
-        let verSQL = "SELECT version FROM \"_storagekit_migrations\" WHERE kit_id = 'ObserverSink'"
-        var vStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, verSQL, -1, &vStmt, nil) == SQLITE_OK,
-           sqlite3_step(vStmt) == SQLITE_ROW {
-            storedVersion = sqlite3_column_int(vStmt, 0)
-        }
-        sqlite3_finalize(vStmt)
-        #expect(storedVersion == 6, "v3 db migrated through chain must reach version 6; got \(storedVersion)")
-
-        // 2. Composite index must be present.
-        var compositeFound = false
-        let compSQL = "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_metric_samples_dropbox_name_ts'"
-        var cStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, compSQL, -1, &cStmt, nil) == SQLITE_OK,
-           sqlite3_step(cStmt) == SQLITE_ROW {
-            compositeFound = true
-        }
-        sqlite3_finalize(cStmt)
-        #expect(compositeFound, "composite index idx_metric_samples_dropbox_name_ts must exist after v3→v6 chain")
-
-        // 3. Old single-column index must be gone (dropped by v4→v5 migration).
-        var oldIndexGone = true
-        let oldSQL = "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_metric_samples_dropbox_id'"
-        var oStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, oldSQL, -1, &oStmt, nil) == SQLITE_OK,
-           sqlite3_step(oStmt) == SQLITE_ROW {
-            oldIndexGone = false
-        }
-        sqlite3_finalize(oStmt)
-        #expect(oldIndexGone, "old index idx_metric_samples_dropbox_id must be dropped by v4→v5 migration")
-
-        // 4. The full metric_samples index set is the three the v6 schema declares.
-        // The name-only index is added by the v5→v6 migration.
-        #expect(try readMetricSampleIndexNames(at: url) == v6MetricSampleIndexNames,
-                "v3→v6 chain must leave exactly the v6 metric_samples indices")
-    }
-
-    /// Verify that opening an existing v4 database through StatsStore applies
-    /// the v4→v5 and v5→v6 migrations: advances the stored version to 6, drops
-    /// the single-column index, creates the composite index, and adds the
-    /// name-only index.
-    @Test("v4→v6 migration drops old index and adds composite and name indices")
-    func v4ToV6MigrationAddsCompositeIndex() async throws {
-        let url = makeTempURL()
-
-        // Build the v4 seed DB (v3 base + single-column dropbox_id index, version=4).
-        try seedV4Database(at: url)
-
-        // Open via StatsStore — the migration runner detects version=4 < 6 and
-        // applies the v4→v5 step (DROP INDEX + CREATE INDEX), then the v5→v6 step
-        // (CREATE INDEX idx_metric_samples_name_ts).
-        let store = try StatsStore(url: url)
-        try await store.open()
-        await store.close()
-
-        // Re-open with raw SQLCipher to inspect the migrated DB state.
-        let db = try openGatedRawConnection(url.path)
-        defer { sqlite3_close(db) }
-
-        // 1. Version must now be 6.
-        var storedVersion: Int32 = 0
-        let verSQL = "SELECT version FROM \"_storagekit_migrations\" WHERE kit_id = 'ObserverSink'"
-        var vStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, verSQL, -1, &vStmt, nil) == SQLITE_OK,
-           sqlite3_step(vStmt) == SQLITE_ROW {
-            storedVersion = sqlite3_column_int(vStmt, 0)
-        }
-        sqlite3_finalize(vStmt)
-        #expect(storedVersion == 6, "v4→v6 migration chain must record version 6 in _storagekit_migrations; got \(storedVersion)")
-
-        // 2. Composite index must be present after migration.
-        var compositeFound = false
-        let compSQL = "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_metric_samples_dropbox_name_ts'"
-        var cStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, compSQL, -1, &cStmt, nil) == SQLITE_OK,
-           sqlite3_step(cStmt) == SQLITE_ROW {
-            compositeFound = true
-        }
-        sqlite3_finalize(cStmt)
-        #expect(compositeFound, "v4→v5 migration must create idx_metric_samples_dropbox_name_ts")
-
-        // 3. Old single-column index must be absent after migration.
-        var oldIndexGone = true
-        let oldSQL = "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_metric_samples_dropbox_id'"
-        var oStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, oldSQL, -1, &oStmt, nil) == SQLITE_OK,
-           sqlite3_step(oStmt) == SQLITE_ROW {
-            oldIndexGone = false
-        }
-        sqlite3_finalize(oStmt)
-        #expect(oldIndexGone, "v4→v5 migration must drop idx_metric_samples_dropbox_id")
-
-        // 4. The full metric_samples index set is the three the v6 schema declares.
-        #expect(try readMetricSampleIndexNames(at: url) == v6MetricSampleIndexNames,
-                "v4→v6 chain must leave exactly the v6 metric_samples indices")
-    }
-
-    /// Verify that opening an existing v5 database through StatsStore applies the
-    /// v5→v6 migration: advances the stored version to 6 and creates the
-    /// name-only index, while the composite index and the seeded rows are kept.
-    @Test("v5→v6 migration adds name-only index, keeps existing indices and rows")
-    func v5ToV6MigrationAddsNameIndex() async throws {
-        let url = makeTempURL()
-
-        // Build the v5 seed DB (v4 base with the composite index, version=5).
-        try seedV5Database(at: url)
-        let v5MetricSampleIndexNames: Set<String> = [
-            "idx_metric_samples_ts",
-            "idx_metric_samples_dropbox_name_ts",
-        ]
-        #expect(try readMetricSampleIndexNames(at: url) == v5MetricSampleIndexNames,
-                "v5 seed must carry only the ts and composite indices before migration")
-
-        // Insert one row with raw SQL in the v5 layout so the migrated store has
-        // data to read back. The ts literal uses the same ISO-8601 UTC millisecond
-        // form the store writes.
-        try seedMetricRow(at: url, rowID: "6F1B6A2E-0C1D-4E5F-8A9B-0C1D2E3F4A5B",
-                          name: "metric.alpha", value: 1.5,
-                          ts: "2026-01-01T00:00:00.000Z", dropboxID: "dropbox-a")
-
-        // Open via StatsStore — the runner detects version=5 < 6 and applies the
-        // v5→v6 step (CREATE INDEX idx_metric_samples_name_ts).
-        let store = try StatsStore(url: url)
-        try await store.open()
-
-        // The seeded row must still decode through the public read path.
-        #expect(try await store.countMetrics() == 1, "seeded row must survive the v5→v6 migration")
-        let rows = try await store.queryMetricsByNames(["metric.alpha"])
-        #expect(rows.count == 1, "seeded row must be readable by name after migration")
-        #expect(rows.first?.value == 1.5, "seeded row value must round-trip through migration")
-        await store.close()
-
-        #expect(try readStoredSchemaVersion(at: url) == 6,
-                "v5→v6 migration must record version 6 in _storagekit_migrations")
-        #expect(try readMetricSampleIndexNames(at: url) == v6MetricSampleIndexNames,
-                "v5→v6 migration must leave exactly the v6 metric_samples indices")
-    }
-
-    // MARK: One-time monitoring migration on an existing store
-    //
-    // The three tests build the pre-existing state with raw SQL against a store that
-    // StatsStore already created: open fresh, close, apply the setup statements, then
-    // re-open through the public API. The three setups are: monitoring "0" with the
-    // monitoring_source row deleted; monitoring "0" with source set to "default"; and
-    // monitoring left at "1" with only the monitoring_source row deleted.
-
-    /// Create a store at `url`, open it once so the schema and control rows
-    /// exist, close it, then apply `statements` with a raw SQLCipher connection.
-    private func prepareExistingStore(at url: URL, statements: [String]) async throws {
-        let fresh = try StatsStore(url: url)
-        try await fresh.open()
-        await fresh.close()
-
-        let db = try openGatedRawConnection(url.path)
-        defer { sqlite3_close(db) }
-        for sql in statements {
-            var errmsg: UnsafeMutablePointer<CChar>?
-            let rc = sqlite3_exec(db, sql, nil, nil, &errmsg)
-            if rc != SQLITE_OK {
-                let msg = errmsg.map { String(cString: $0) } ?? "rc=\(rc)"
-                sqlite3_free(errmsg)
-                throw StatsStoreTestError.seedFailed("control-row edit failed: \(msg) — \(sql)")
-            }
-        }
-    }
-
     /// Read the raw `monitoring_source` control value, `nil` when the row is absent.
     private func readMonitoringSource(at url: URL) throws -> String? {
         let db = try openGatedRawConnection(url.path)
@@ -1519,89 +1128,6 @@ struct ObserverSinkConformanceTests {
         return String(cString: text)
     }
 
-    /// An existing store with monitoring "0" and NO monitoring_source row is an
-    /// opt-out of unknown origin: open() must keep monitoring off and mark the
-    /// source "unknown", and a further re-open must leave both unchanged.
-    @Test("Existing store with monitoring off and no source stays off, source marked unknown")
-    func monitoringOffWithoutSourcePreservedAsUnknown() async throws {
-        let url = makeTempURL()
-        try await prepareExistingStore(at: url, statements: [
-            "UPDATE control SET value = '0' WHERE key = 'monitoring'",
-            "DELETE FROM control WHERE key = 'monitoring_source'",
-        ])
 
-        // Second open: the no-source branch runs.
-        let second = try StatsStore(url: url)
-        try await second.open()
-        #expect(try await second.isMonitoringEnabled() == false,
-                "monitoring=0 with no source row must stay off after open()")
-        await second.close()
-        #expect(try readMonitoringSource(at: url) == "unknown",
-                "open() must mark an indeterminate opt-out as source=unknown")
-
-        // Third open: source is now "unknown", so no arm fires and nothing changes.
-        let third = try StatsStore(url: url)
-        try await third.open()
-        #expect(try await third.isMonitoringEnabled() == false,
-                "monitoring must still be off on the third open")
-        await third.close()
-        #expect(try readMonitoringSource(at: url) == "unknown",
-                "source must still be unknown on the third open")
-    }
-
-    /// An existing store with monitoring "0" and source "default" is the state
-    /// the one-time migration handles: open() must flip monitoring on and keep
-    /// the source "default".
-    @Test("Existing store with monitoring off and source default is flipped on")
-    func monitoringOffWithDefaultSourceFlipsOn() async throws {
-        let url = makeTempURL()
-        try await prepareExistingStore(at: url, statements: [
-            "UPDATE control SET value = '0' WHERE key = 'monitoring'",
-            "UPDATE control SET value = 'default' WHERE key = 'monitoring_source'",
-        ])
-
-        let second = try StatsStore(url: url)
-        try await second.open()
-        #expect(try await second.isMonitoringEnabled() == true,
-                "monitoring=0 with source=default must be flipped on by open()")
-        await second.close()
-        #expect(try readMonitoringSource(at: url) == "default",
-                "source must remain default after the flip")
-    }
-
-    /// An existing store with monitoring "1" and NO monitoring_source row is an
-    /// estate seeded before the source marker existed: open() must leave monitoring
-    /// on and seed the source as "default", and a further re-open must leave both
-    /// unchanged.
-    @Test("Existing store with monitoring on and no source gets source default")
-    func monitoringOnWithoutSourceSeedsDefault() async throws {
-        let url = makeTempURL()
-        try await prepareExistingStore(at: url, statements: [
-            "DELETE FROM control WHERE key = 'monitoring_source'",
-        ])
-
-        // Second open: monitoring is "1" and the source row is absent, so the
-        // source-seeding branch runs.
-        let second = try StatsStore(url: url)
-        try await second.open()
-        #expect(try await second.isMonitoringEnabled() == true,
-                "monitoring=1 must stay on after open()")
-        await second.close()
-        #expect(try readMonitoringSource(at: url) == "default",
-                "open() must seed source=default when monitoring is on and the source row is absent")
-
-        // Third open: source is now "default", so no arm fires and nothing changes.
-        let third = try StatsStore(url: url)
-        try await third.open()
-        #expect(try await third.isMonitoringEnabled() == true,
-                "monitoring must still be on on the third open")
-        await third.close()
-        #expect(try readMonitoringSource(at: url) == "default",
-                "source must still be default on the third open")
-    }
 }
 
-// Error type scoped to this test file to avoid clashing with production errors.
-private enum StatsStoreTestError: Error {
-    case seedFailed(String)
-}

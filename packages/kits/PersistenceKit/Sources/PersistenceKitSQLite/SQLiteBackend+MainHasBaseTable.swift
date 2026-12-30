@@ -14,7 +14,7 @@ extension SQLiteBackend {
     /// Whether `main` holds a base table named `name`. Reads the catalog only:
     /// no write gate, no registry, no name validation (callers do their own).
     /// A failed statement throws, never answers `false`.
-    func mainHasBaseTable(_ name: String) throws -> Bool {
+    package func mainHasBaseTable(_ name: String) throws -> Bool {
         let stmt = try connection.prepare(
             "SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?1 COLLATE NOCASE LIMIT 1")
         defer { stmt.finalize() }

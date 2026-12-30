@@ -1,3 +1,4 @@
+// codechi:test zit
 //! K-557: an update or delete over an undecodable `row_id` records no change.
 
 use persistence_kit::{ColumnDeclaration, StorageEvent, TypedValue};

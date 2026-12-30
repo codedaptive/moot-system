@@ -82,6 +82,23 @@ struct CachingRowStoreTests {
         .eq(Column(table: table, name: "id"), .uuid(id))
     }
 
+    @Test func countGroupedForwardsToBacking() async throws {
+        let storage = try await makeStorage()
+        defer { Task { await storage.close() } }
+        let caching: any RowStore = makeCaching(backing: storage.rowStore)
+        for name in ["A", "a"] {
+            _ = try await storage.rowStore.insert(
+                table: "things", values: ["id": .uuid(UUID()), "name": .text(name)])
+        }
+        let expected = [RowGroupCount(key: "a", count: 2)]
+        let backing = try await storage.rowStore.countGrouped(
+            table: "things", groupBy: .asciiLowercased("name"), where: nil)
+        let result = try await caching.countGrouped(
+            table: "things", groupBy: .asciiLowercased("name"), where: nil)
+        #expect(backing == expected)
+        #expect(result == expected)
+    }
+
     // MARK: — Cache miss / hit
 
     @Test("Cache miss falls through to backing store")

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The remembered-refusal and pre-load path-order contracts need no installed runtime.
 //! Each test re-runs in its own child because `STATE` is process-wide and cannot
 //! be reset. Two text files stand in for libraries `ort` cannot load: the first
@@ -89,6 +90,7 @@ fn run_child(test: &str, variable: Option<&str>) {
 fn no_path_anywhere_is_no_library_path() {
     if std::env::var_os(REFUSAL_TEST_CHILD).is_none() {
         run_child("no_path_anywhere_is_no_library_path", None);
+        run_child("no_path_anywhere_is_no_library_path", Some(""));
         return;
     }
     assert_eq!(initialize(None), Err(OnnxRuntimeError::NoLibraryPath));
@@ -118,4 +120,15 @@ fn the_argument_then_the_configured_path_then_the_variable_decide() {
         initialize(Some(Path::new("relative/argument/libonnxruntime.dylib"))),
         Err(OnnxRuntimeError::LibraryNotFound(PathBuf::from("relative/argument/libonnxruntime.dylib")))
     );
+}
+
+#[test]
+fn an_empty_configured_path_is_library_not_found() {
+    if std::env::var_os(REFUSAL_TEST_CHILD).is_none() {
+        run_child("an_empty_configured_path_is_library_not_found", None);
+        return;
+    }
+    configure_library_path("");
+    assert_eq!(initialize(None), Err(OnnxRuntimeError::LibraryNotFound(PathBuf::new())));
+    assert_eq!(loaded_library_path(), None);
 }

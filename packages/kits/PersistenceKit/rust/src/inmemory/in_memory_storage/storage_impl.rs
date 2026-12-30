@@ -4,11 +4,10 @@ use super::InMemoryStorage;
 use crate::audit_log::AuditLog;
 use crate::blob_store::BlobStore;
 use crate::error::{StorageError, StorageResult};
-use crate::inmemory::apply_migrations_inner::apply_migrations_inner;
+use crate::inmemory::apply_schema::apply_schema;
 use crate::inmemory::in_memory_audit_log::InMemoryAuditLog;
 use crate::inmemory::in_memory_blob_store::InMemoryBlobStore;
 use crate::inmemory::in_memory_observer::InMemoryObserver;
-use crate::inmemory::register_declared_indexes::register_declared_indexes;
 use crate::inmemory::state::State;
 use crate::inventory_snapshot::{
     InventorySnapshot, InventorySnapshotBuilder, InventorySnapshotLimits, InventorySnapshotResult,
@@ -17,6 +16,7 @@ use crate::inventory_snapshot::{
 use crate::observer::StorageObserver;
 use crate::row_store::RowStore;
 use crate::schema::{validate_kit_id, SchemaDeclaration};
+use crate::storage_layout::require_declared_kit_version;
 use crate::storage::{
     EstateConfiguration, IsolationLevel, SchemaKitRenameOutcome, SchemaLedgerVersion, Storage,
     StorageTransaction,
@@ -124,40 +124,11 @@ impl Storage for InMemoryStorage {
         Ok(self.dataset_store.clone())
     }
 
-    // Schema DDL (open, rename_schema_kit, migrate) is a write: transaction
-    // rollback restores the whole state snapshot, schema included. Calls from
-    // another thread take a `WriteTurn` and wait for an open transaction.
-    // Inside `apply_migrations_inner` a ladder hole is refused before any state
-    // changes, and a failed hop restores the state from entry (first hop) or
-    // from that hop's start (later hop), whether or not the caller commits.
-    /// Apply the schema, evicting this storage's present-read cache at scope end
-    /// on success or failure. Emits no `TableChange`; a first open's cache is empty.
     fn open(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         let _cache_eviction = crate::caching_row_store::TransactionCacheEviction(self.cache.as_deref());
-        // Validate SQL names, then the kit ID, before the write turn or any
-        // state change. The migration runner refuses a ladder hole before it
-        // changes any state, and restores state on a failed hop even when the
-        // caller catches the error.
         schema.validate_table_names()?;
         let _turn = self.tx_coord.write_turn();
-        let mut state = self.state.lock().unwrap();
-        // Validation passed: the ledger now exists, as the SQL backends' ledger
-        // DDL runs here, even when no migration follows (current version, or
-        // a version-0 schema that records no row).
-        state.ledger_mut();
-        // Gate on per-kit version so a second kit opening on this storage
-        // does not skip migration because another kit advanced the global
-        // schema_version counter above this kit's target version.
-        let kit_current = state.kit_version(&schema.kit_id);
-        if kit_current < schema.version {
-            apply_migrations_inner(&mut state, schema)?;
-        }
-        // After the ladder, and also when it is skipped at the current
-        // version: an index declared after its table was created is
-        // registered on this open. A failed ladder returned above, so a
-        // failed call registers nothing.
-        register_declared_indexes(&mut state, &schema.indices);
-        Ok(())
+        apply_schema(&mut self.state.lock().unwrap(), schema)
     }
 
     fn close(&self) -> StorageResult<()> {
@@ -178,13 +149,6 @@ impl Storage for InMemoryStorage {
         }
     }
 
-    /// The ledger's state for `kit_id`. `Absent` until an `open` or `migrate`
-    /// on this instance has passed SQL-identifier and kit-ID validation:
-    /// `open_existing` and an open refused by that validation leave it absent, while one that
-    /// fails after it (a ladder hole, a failed hop) leaves it present, unless
-    /// a transaction rollback restores the state the transaction started with.
-    /// Once present, `Version` of the kit's entry, 0 when it has none. Reads
-    /// the state only: no write turn, no change.
     fn schema_ledger_version_for(&self, kit_id: &str) -> StorageResult<SchemaLedgerVersion> {
         let state = self.state.lock().unwrap();
         Ok(match &state.kit_schema_versions {
@@ -226,27 +190,20 @@ impl Storage for InMemoryStorage {
             && !state.audit_table_exists)
     }
 
-    /// Read-only registration, validation only. InMemory keeps each table's
-    /// declaration in `state.tables` and has no separate registry, so there is
-    /// nothing to register and nothing is re-typed: a declaration that does
-    /// not match the stored one is refused. Order: `validate_table_names`; the
-    /// kit's version in `kit_schema_versions` (0 when the ledger is absent or
-    /// has no entry for the kit) must equal `schema.version`
-    /// (`frozen schema requires migration: <kit>`); every declared table must
-    /// be in the table map with every declared column present at the same
-    /// `ColumnType` (`frozen schema is incomplete: <table>`). Extra stored
-    /// columns and undeclared tables are accepted. State is unchanged on
-    /// success and on every refusal, so there is no write turn and no cache
-    /// eviction.
+    fn schema_ladder_base(&self) -> Option<crate::storage::SchemaLadderBase<'_>> {
+        Some(crate::storage::SchemaLadderBase {
+            backend: crate::storage::schema_ladder_backend::SchemaLadderBackend::InMemory(self),
+        })
+    }
+
+    fn database_has_user_tables(&self) -> StorageResult<bool> {
+        self.has_no_tables().map(|none| !none)
+    }
+
     fn open_existing(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         schema.validate_table_names()?;
         let state = self.state.lock().unwrap();
-        let stored_version = state.kit_version(&schema.kit_id);
-        if stored_version != schema.version {
-            return Err(StorageError::ConstraintViolation {
-                detail: format!("frozen schema requires migration: {}", schema.kit_id),
-            });
-        }
+        require_declared_kit_version(schema, state.kit_version(&schema.kit_id))?;
         for table in &schema.tables {
             let complete = state.tables.get(&table.name).is_some_and(|stored| {
                 table.columns.iter().all(|column| {
@@ -264,6 +221,10 @@ impl Storage for InMemoryStorage {
             }
         }
         Ok(())
+    }
+
+    fn open_existing_for_upgrade(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
+        self.open_existing(schema)
     }
 
     /// Move the per-kit version entry for `old_kit_id` to `new_kit_id` (SPEC
@@ -301,20 +262,8 @@ impl Storage for InMemoryStorage {
         })
     }
 
-    /// Run migrations, evicting this storage's present-read cache at scope end
-    /// on success or failure, even after a committed hop. Emits no `TableChange`.
     fn migrate(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
-        let _cache_eviction = crate::caching_row_store::TransactionCacheEviction(self.cache.as_deref());
-        // R-85: refuse before the write turn or any state change (see `open`).
-        schema.validate_table_names()?;
-        let _turn = self.tx_coord.write_turn();
-        let mut state = self.state.lock().unwrap();
-        // Validation passed: the ledger now exists (see `open`).
-        state.ledger_mut();
-        apply_migrations_inner(&mut state, schema)?;
-        // After a successful ladder only, as in `open`.
-        register_declared_indexes(&mut state, &schema.indices);
-        Ok(())
+        self.open(schema)
     }
 
     fn transaction(

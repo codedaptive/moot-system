@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A poll error is no exit and allows no SIGKILL; a watchdog kill and a death with the reap held.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -76,15 +77,6 @@ fn s196_f3_a_poll_error_before_the_kill_sends_no_signal_on_the_fallback_stop() {
     for graceful in [true, false] { a_poll_error_before_the_kill_sends_no_signal(true, graceful); }
 }
 
-/// S-196 F3 gate, teardown. A fallback stop still retained when the last
-/// `MootAIChild` drops, whose polls fail with EIO (an error other than ECHILD),
-/// gets no SIGKILL from the teardown: none when no poll ever read the child
-/// running (`signalled_first` false), and no second one after the kill a
-/// successful poll allowed. The test then ends the fixture child itself through
-/// the shared `Child` handle (`end_and_reap`), before any assertion, so a failing
-/// case also cleans up. That is safe whether or not the pipe reader already
-/// reaped the child through the same handle after the first SIGKILL: a reap there
-/// caches the status, and `end_and_reap` then signals nothing and returns it.
 #[test]
 fn s196_f3_teardown_sends_no_signal_after_a_poll_error() {
     for signalled_first in [true, false] {
@@ -92,7 +84,7 @@ fn s196_f3_teardown_sends_no_signal_after_a_poll_error() {
         let root = dir.path().to_path_buf();
         frames(&[ack(1, "p")], &root, "ack1.bin");
         frames(&[ack(2, "q")], &root, "ack2.bin");
-        let mootai = child_with(HELD_CHILD, &root, MootAIChildLimits::new(0, 0, HELD_LOAD_WATCHDOG_SECONDS), None, None);
+        let mootai = child_with(HELD_CHILD, &root, MootAIChildLimits::new(0, 0), None, None);
         mootai.set_graceful_exit(REAP_DEADLINE);
         mootai.set_reap_hold(Arc::new(|| true));
         let failing = Arc::new(AtomicBool::new(!signalled_first));

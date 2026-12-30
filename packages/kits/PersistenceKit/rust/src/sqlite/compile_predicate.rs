@@ -77,6 +77,10 @@ pub(super) fn compile_predicate(p: &StoragePredicate, binds: &mut Vec<SqlValue>)
             validate_sql_identifier(&c.name)?;
             Ok(format!("\"{}\" IS NOT NULL", c.name))
         }
+        StoragePredicate::IsText(c) => {
+            validate_sql_identifier(&c.name)?;
+            Ok(format!("typeof(\"{}\") = 'text'", c.name))
+        }
         StoragePredicate::In(c, values) => {
             validate_sql_identifier(&c.name)?;
             if values.is_empty() {

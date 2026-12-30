@@ -11,4 +11,6 @@ public enum QueueClaim {
     /// a pump). The backlog is still fully handled, but progress lands every
     /// pass and a stopped process holds at most one pass of claimed jobs.
     public static let defaultBatchLimit = 2048
+
+    static let gateRetryInterval: Duration = .milliseconds(200)
 }

@@ -6,11 +6,11 @@ use std::time::{Duration, SystemTime};
 
 use substrate_types::hlc::HLCGenerator;
 
-use crate::backend::{QueueBackend, WatchHandler};
+use crate::backend::{WatchHandler, CLAIM_GATE_RETRY_INTERVAL, DEFAULT_CLAIM_BATCH_LIMIT};
 use crate::error::QueueError;
 use crate::job::HLC;
 
-use super::{rename_no_replace, FilesystemBackend, CLAIM_PREFIX_LEN, STALE_TMP, WATCH_POLL_INTERVAL};
+use super::{frontier_entries, rename_no_replace, FilesystemBackend, CLAIM_PREFIX_LEN, STALE_TMP, WATCH_POLL_INTERVAL};
 
 impl FilesystemBackend {
     pub fn new(root: impl Into<PathBuf>, node_id: i32) -> Result<Self, QueueError> {
@@ -69,27 +69,10 @@ impl FilesystemBackend {
         Ok(true)
     }
 
-    /// Crash recovery: move every job left in `cur/` (claimed by a prior process
-    /// that exited before completing it) back to `new/`, and sweep any file
-    /// stranded in `claim/` (a crash between the two claim renames — see
-    /// `claim_entry`) back to `new/` under its original name, so the next
-    /// `drain_available` re-drives all of them.
-    ///
-    /// Safe to call ONLY at mount, when no drain session is live: a freshly
-    /// started process owns no in-flight work, so every entry in `cur/` and
-    /// `claim/` is a crash orphan from a prior run. With one writer per estate
-    /// this holds. Returns the number of jobs reclaimed (both slots).
     pub fn reclaim_in_flight(&self) -> Result<usize, QueueError> {
         let mut reclaimed = 0usize;
 
-        // claim/ sweep first: strip the fixed `<32hex>-` prefix to recover the
-        // original filename. A name too short to carry the prefix is not ours
-        // (only claim_entry writes here) and is left in place.
-        let mut claim_entries: Vec<String> = fs::read_dir(self.claim_dir())
-            .map_err(|e| QueueError::BackendUnavailable(format!("list claim/: {}", e)))?
-            .filter_map(Result::ok)
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
+        let mut claim_entries = frontier_entries(&self.claim_dir(), "reclaim_in_flight")?;
         claim_entries.sort();
         for entry in claim_entries {
             if entry.len() <= CLAIM_PREFIX_LEN
@@ -111,11 +94,7 @@ impl FilesystemBackend {
             }
         }
 
-        let mut entries: Vec<String> = fs::read_dir(self.cur_dir())
-            .map_err(|e| QueueError::BackendUnavailable(format!("list cur/: {}", e)))?
-            .filter_map(Result::ok)
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
+        let mut entries = frontier_entries(&self.cur_dir(), "reclaim_in_flight")?;
         entries.sort();
         for entry in entries {
             let src = self.cur_dir().join(&entry);
@@ -162,12 +141,12 @@ impl FilesystemBackend {
         Ok(())
     }
 
-    /// Run bounded claim passes until `new/` yields nothing, handing every
-    /// claimed job to `handler`. A stopped process holds at most one pass of
-    /// claimed jobs.
     pub(super) fn drain_new_until_empty(&self, handler: &WatchHandler) -> Result<(), QueueError> {
         loop {
-            let pairs = self.drain_available(crate::backend::DEFAULT_CLAIM_BATCH_LIMIT)?;
+            let Some(pairs) = self.claim_if_open(None, DEFAULT_CLAIM_BATCH_LIMIT)? else {
+                std::thread::sleep(CLAIM_GATE_RETRY_INTERVAL);
+                continue;
+            };
             if pairs.is_empty() {
                 return Ok(());
             }

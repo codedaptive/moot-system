@@ -43,10 +43,10 @@ extension SQLiteBackend {
         let begin: String
         switch isolation {
         case .readCommitted, .repeatableRead, .serializable:
-            begin = "BEGIN IMMEDIATE"  // WAL mode treats all of these as effectively serializable
+            begin = openPhase == .frozenActivated ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE"
         }
         do {
-            try refuseWriteBeforeActivation(operation: "transaction")
+            try refuseTransactionBeforeActivation(operation: "transaction")
             try connection.exec(begin)
         } catch {
             releaseGate()

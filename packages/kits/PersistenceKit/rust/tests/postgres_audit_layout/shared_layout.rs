@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Writes and iteration use the shared layout, across both ports.
 
 use crate::common;

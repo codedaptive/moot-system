@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The public quoters `quote_string_literal` and `quote_identifier` double
 //! each quote, including a quote followed by a combining mark (U+0301) and a
 //! quote beside an astral scalar (U+1F600), on the SPEC I-21a shared vector

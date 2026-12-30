@@ -17,10 +17,9 @@ pub enum InstallKeyBackup {
     /// existing subkey is used with the list it has.
     #[cfg(windows)]
     Registry {
-        /// Subkey below `HKEY_CURRENT_USER`, normally
-        /// [`crate::INSTALL_KEY_BACKUP_REGISTRY_SUBKEY`].
         subkey: String,
     },
 }
 
 mod platform_default;
+mod platform_default_for;

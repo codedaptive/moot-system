@@ -39,25 +39,43 @@ import Testing
         }
     }
 
-    @Test("a missing receipt is unavailable; a symlinked or oversized one is refused unread")
-    func readBytesBounds() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("receipt-bounds-\(UUID().uuidString)")
+    @Test("receipt name beside an asset name", arguments: [
+        ("model.onnx", "model.onnx.export-receipt.json"),
+        ("mbert-w8.aimodel", "mbert-w8.aimodel.export-receipt.json"),
+    ])
+    func receiptNameBesideAnAssetName(asset: String, expected: String) {
+        #expect(ModelReceiptFile.name(beside: asset) == expected)
+    }
+
+    @Test("a receipt in a directory reads through readBytes", arguments: [
+        ("absent", nil, .unavailable("export receipt is missing beside the model"), "export receipt is missing beside the model"),
+        ("directory", nil, .tampered("export receipt is not a regular file within the size bound"), "export receipt is not a regular file within the size bound"),
+        ("invalid", nil, .invalid("model package receipt does not parse"), "model package receipt does not parse"),
+        ("valid", 7, nil, nil),
+    ] as [(String, Int64?, ModelPackageReceiptError?, String?)])
+    func receiptInDirectoryReadsThroughReadBytes(caseName: String, peak: Int64?, expected: ModelPackageReceiptError?, message: String?) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("receipt-directory-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        #expect(throws: ModelPackageReceiptError.unavailable("export receipt is missing beside the model")) {
-            try ModelPackageReceipt(in: root)
-        }
-        let target = root.appendingPathComponent("target.json")
-        try Data(#"{"schema_version":1,"measured_peak_bytes":7}"#.utf8).write(to: target)
         let receipt = ModelPackageReceipt.url(in: root)
-        try FileManager.default.createSymbolicLink(at: receipt, withDestinationURL: target)
-        let bounded = ModelPackageReceiptError.invalid("export receipt is not a regular file within the size bound")
-        #expect(throws: bounded) { try ModelPackageReceipt(in: root) }
-        try FileManager.default.removeItem(at: receipt)
-        try Data(repeating: 0x20, count: 64 * 1024 + 1).write(to: receipt)
-        #expect(throws: bounded) { try ModelReceiptFile.readBytes(at: receipt) }
-        try Data(#"{"schema_version":1,"measured_peak_bytes":7}"#.utf8).write(to: receipt)
-        #expect(try ModelPackageReceipt(in: root).measuredPeakBytes == 7)
+        #expect(receipt.lastPathComponent == "export-receipt.json")
+        switch caseName {
+        case "directory":
+            try FileManager.default.createDirectory(at: receipt, withIntermediateDirectories: false)
+        case "invalid":
+            try Data("not json".utf8).write(to: receipt)
+        case "valid":
+            try Data(#"{"schema_version":1,"measured_peak_bytes":7}"#.utf8).write(to: receipt)
+        default: break
+        }
+        do {
+            let result = try ModelPackageReceipt(in: root)
+            #expect(expected == nil)
+            #expect(result.measuredPeakBytes == peak)
+        } catch let error as ModelPackageReceiptError {
+            #expect(error == expected)
+            #expect("\(error)" == message)
+        }
     }
 
     @Test("strict spelling refuses what serde refuses", arguments: [

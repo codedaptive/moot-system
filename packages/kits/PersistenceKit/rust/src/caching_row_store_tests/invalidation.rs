@@ -1,3 +1,4 @@
+// codechi:test zit
 //! CachingRowStore tests: write-through and observer-driven invalidation.
 
 use super::support::{make_storage, make_caching, id_predicate, row};

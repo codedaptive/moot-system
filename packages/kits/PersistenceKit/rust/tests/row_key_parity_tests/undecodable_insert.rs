@@ -1,3 +1,4 @@
+// codechi:test zit
 //! An insert whose `row_id` does not decode mints a key.
 
 use persistence_kit::StorageEvent;

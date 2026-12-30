@@ -1,16 +1,17 @@
 //! Shared setup for the open_existing suite: the kits, the legacy estate and the stores.
 
+use crate::common::sqlite_at::sqlite_at;
 use crate::common::{ScratchDir, Scratched};
 use std::collections::BTreeMap;
 use persistence_kit::error::StorageError;
 use persistence_kit::inmemory::InMemoryStorage;
 use persistence_kit::schema::{
-    ColumnDeclaration, Migration, SchemaDeclaration, SchemaOperation, TableDeclaration,
+    ColumnDeclaration, SchemaDeclaration, TableDeclaration,
 };
 use persistence_kit::sqlite::SqliteStorage;
 use persistence_kit::storage::{BackendConfiguration, EstateConfiguration};
 use persistence_kit::types::TypedValue;
-use persistence_kit::{EstateCacheConfig, PostgresStorage, Storage};
+use persistence_kit::{PostgresStorage, Storage};
 use uuid::Uuid;
 
 /// The kit whose declaration `open_existing` registers. Its ledger row is
@@ -39,11 +40,6 @@ pub(super) const BODY: &str = "hello legacy";
 // Shared helpers
 // ─────────────────────────────────────────────────────────────────
 
-/// A `Custom` operation that runs `sql` on SQLite and on PostgreSQL.
-pub(super) fn both(sql: &str) -> SchemaOperation {
-    SchemaOperation::Custom { sqlite: Some(sql.to_string()), postgresql: Some(sql.to_string()) }
-}
-
 /// The legacy table as kit `legacy` declares it: a text id and a text body.
 pub(super) fn legacy_table() -> TableDeclaration {
     TableDeclaration::new(
@@ -64,28 +60,13 @@ pub(super) fn stamp_legacy(version: i32) -> SchemaDeclaration {
     SchemaDeclaration::new(KIT, version, vec![])
 }
 
-/// Kit `setup` at version 1. Its one hop creates `legacy` with raw SQL and
-/// seeds a row. No declaration names the table.
-fn setup_creates_legacy() -> SchemaDeclaration {
-    SchemaDeclaration::new(SETUP_KIT, 1, vec![]).with_migrations(vec![Migration {
-        from_version: 0,
-        to_version: 1,
-        operations: vec![both(LEGACY_DDL), both(LEGACY_SEED)],
-    }])
-}
-
-/// Writes the legacy estate on `storage`: `legacy` exists with one row, and
-/// kit `legacy` is stamped at version 3.
-pub(super) fn write_legacy_estate(storage: &dyn Storage) {
-    storage.open(&setup_creates_legacy()).expect("setup creates legacy with raw SQL");
+pub(super) fn write_legacy_estate(storage: &impl crate::common::fixture_sql::FixtureSql) {
+    storage.seed_sql(&format!("{LEGACY_DDL}; {LEGACY_SEED}"));
     storage.open(&stamp_legacy(3)).expect("kit legacy is stamped at 3");
 }
 
-/// The refusal for a stored version that differs from the declared one.
-pub(super) fn requires_migration() -> StorageError {
-    StorageError::ConstraintViolation {
-        detail: "frozen schema requires migration: legacy".to_string(),
-    }
+pub(super) fn requires_migration(stored_version: i32, declared_version: i32) -> StorageError {
+    StorageError::FrozenSchemaRequiresMigration { kit_id: KIT.to_string(), stored_version, declared_version }
 }
 
 /// The refusal for a declared table, or column type, the estate does not hold.
@@ -99,16 +80,6 @@ pub(super) fn seed_row() -> BTreeMap<String, TypedValue> {
         ("id".to_string(), TypedValue::Text("row-1".to_string())),
         ("body".to_string(), TypedValue::Text(BODY.to_string())),
     ])
-}
-
-/// A SQLite storage over `path`, with the present-read cache off.
-pub(super) fn sqlite_at(path: &str) -> SqliteStorage {
-    let mut config = EstateConfiguration::new(
-        Uuid::new_v4(),
-        BackendConfiguration::Sqlite { path: path.to_string(), busy_timeout_secs: 5.0 },
-    );
-    config.cache_config = EstateCacheConfig::disabled();
-    SqliteStorage::new(config).expect("sqlite storage")
 }
 
 /// A SQLite storage in a scratch directory it owns. The directory is removed

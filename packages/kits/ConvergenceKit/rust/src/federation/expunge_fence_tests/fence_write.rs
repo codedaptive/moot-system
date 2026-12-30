@@ -1,4 +1,5 @@
-//! The fence write contract and the migration that adds the fence table.
+// codechi:test rit
+//! The fence write contract, and ensure's refusal of a store below the fence table's version.
 
 use super::fixtures::*;
 use super::probe::*;
@@ -94,27 +95,37 @@ fn expunge_fence_rollback_restores_fence_and_outbox() {
     sender.disable().expect("disable the sender");
 }
 
-// ----- migration ---------------------------------------------------------------
-
 #[test]
-fn expunge_fence_migration_adds_empty_table_preserving_rows() {
-    let storage: Arc<dyn Storage> = Arc::new(InMemoryStorage::with_estate(Uuid::new_v4()));
+fn expunge_fence_ensure_refuses_older_store_unchanged() {
+    let scratch = Scratch(std::env::temp_dir().join(format!("expunge-fence-{}", Uuid::new_v4())));
+    std::fs::create_dir_all(&scratch.0).expect("create the scratch directory");
+    let path = scratch.0.join("estate.sqlite").to_string_lossy().into_owned();
+    let backend = BackendConfiguration::Sqlite { path, busy_timeout_secs: 5.0 };
+    let storage: Arc<dyn Storage> = Arc::new(
+        SqliteStorage::new(EstateConfiguration::new(Uuid::new_v4(), backend)).expect("open the SQLite estate"),
+    );
     storage.open(&fixture_schema()).expect("open the fixture schema");
     let current = fed_sync_schema_declaration();
-    // The v7 shape: the current tables without the fence table.
     let before_fence = SchemaDeclaration::new(
         current.kit_id.clone(),
         7,
         current.tables.iter().filter(|table| table.name != FENCE).cloned().collect(),
     );
-    storage.migrate(&before_fence).expect("migrate to the v7 shape");
+    storage.migrate(&before_fence).expect("plant the v7 shape");
     let key = Uuid::new_v4();
     let payload = plant(&*storage, queued_record("items", key, 1_000, "pre-upgrade"), &key.to_string());
 
-    ensure_fed_sync_meta_table(&*storage).expect("ensure the current side schema");
+    let refusal = ensure_fed_sync_meta_table(&*storage);
 
-    assert!(storage.table_exists(FENCE).expect("check the fence table"), "the fence table is added");
-    assert_eq!(storage.current_schema_version_for(&current.kit_id).expect("read the version"), 8);
-    assert!(side_keys(&*storage, FENCE).is_empty(), "the new table starts empty");
-    assert_eq!(outbox_payloads(&*storage), vec![payload], "the queued row survives the migration");
+    assert_eq!(
+        refusal,
+        Err(StorageError::FrozenSchemaRequiresMigration {
+            kit_id: "ConvergenceKitFederation".to_string(),
+            stored_version: 7,
+            declared_version: 8,
+        })
+    );
+    assert_eq!(storage.current_schema_version_for("ConvergenceKitFederation").expect("read the version"), 7);
+    assert!(!storage.table_exists(FENCE).expect("check the fence table"), "no fence table is added");
+    assert_eq!(outbox_payloads(&*storage), vec![payload], "the queued row is intact");
 }

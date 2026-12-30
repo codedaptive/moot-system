@@ -1,3 +1,4 @@
+// codechi:test rit
 // Tests for the ToolName type, the QueueKit schema and the PersistenceKit
 // backend. Covers:
 //   - ToolName + allowlist validation
@@ -23,6 +24,8 @@ use serde_json::Map;
 use persistence_kit::{BackendConfiguration, EstateConfiguration};
 use persistence_kit::inmemory::InMemoryStorage;
 
+use crate::kit_job_support::make_backend;
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -34,11 +37,6 @@ fn make_storage() -> Arc<InMemoryStorage> {
     PersistenceKitBackend::open_schema(storage.as_ref())
         .expect("open_schema failed");
     storage
-}
-
-fn make_backend() -> PersistenceKitBackend {
-    let storage = make_storage();
-    PersistenceKitBackend::new(storage)
 }
 
 fn test_job(i: u64) -> Job {
@@ -674,8 +672,7 @@ fn in_flight_returns_cur_jobs() {
 
 #[test]
 fn completed_filter_by_stream_id() {
-    let storage = make_storage();
-    let backend = PersistenceKitBackend::new(storage);
+    let backend = make_backend();
 
     // Write two jobs on different streams.
     let mut j1 = test_job(1);

@@ -18,6 +18,7 @@ import SubstrateTypes
 public struct ConformanceRunner {
     public let backendName: String
     public let factory: StorageFactory
+    let migrate: @Sendable (any Storage, SchemaDeclaration) async throws -> Void
     let marker: (@Sendable (any Storage, TableChange) async -> Void)?
     /// Whether the backend can hold a table created outside the opened schema.
     /// SQLite and PostgreSQL can: a `.custom` migration runs its DDL. InMemory
@@ -30,12 +31,14 @@ public struct ConformanceRunner {
         backendName: String,
         supportsUndeclaredTables: Bool = true,
         marker: (@Sendable (any Storage, TableChange) async -> Void)? = nil,
+        migrate: @escaping @Sendable (any Storage, SchemaDeclaration) async throws -> Void = { try await $0.migrate(to: $1) },
         factory: @escaping StorageFactory
     ) {
         self.backendName = backendName
         self.supportsUndeclaredTables = supportsUndeclaredTables
         self.factory = factory
         self.marker = marker
+        self.migrate = migrate
     }
 
     // MARK: - Schema

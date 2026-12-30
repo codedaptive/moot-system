@@ -1,4 +1,4 @@
-// ExpungeFenceTests+Migration.swift: expunge fence tests of the v7 to v8 migration.
+// ExpungeFenceTests+Migration.swift: opening refuses a v7 store without adding the fence.
 
 import Testing
 import Foundation
@@ -6,17 +6,19 @@ import Foundation
 import ConvergenceKit
 import SubstrateTypes
 import PersistenceKit
-import PersistenceKitInMemory
+import PersistenceKitSQLite
 
 extension FederationExpungeFenceTests {
 
-    // MARK: Migration
-
-    @Test func expunge_fence_migration_adds_empty_table_preserving_rows() async throws {
-        let storage = InMemoryStorage(configuration: EstateConfiguration(estateID: UUID(), backend: .inMemory))
+    @Test func expunge_fence_ensure_refuses_older_store_unchanged() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = try SQLiteStorage(configuration: EstateConfiguration(
+            estateID: UUID(), backend: .sqlite(url: directory.appendingPathComponent("store.sqlite"), busyTimeout: 5.0)
+        ))
         try await storage.open(schema: fixtureSchema)
         let current = FederationStateActor.fedSyncSchemaDeclaration
-        // The v7 shape: the current tables without the fence table.
         let beforeFence = SchemaDeclaration(
             kitID: current.kitID,
             version: 7,
@@ -33,13 +35,14 @@ extension FederationExpungeFenceTests {
             "enqueued_at": .text(entry.enqueuedAt),
         ])
 
-        try await FederationStateActor.ensureFedSyncMetaTable(storage: storage)
-
-        #expect(FederationSyncEngine.outboundFenceTable == "_fed_outbound_fence")
-        #expect(try await storage.tableExists(fenceTable))
-        #expect(try await storage.currentSchemaVersion(for: current.kitID) == 8)
-        #expect(try await fencedKeys(storage).isEmpty, "the new table starts empty")
-        #expect(try await FedOutboxStore.readBatch(from: storage, table: outboxTable).map(\.payload)
-                == [entry.payload], "the queued row survives the migration")
+        await #expect(throws: StorageError.frozenSchemaRequiresMigration(
+            kitID: "ConvergenceKitFederation", storedVersion: 7, declaredVersion: 8
+        )) {
+            try await FederationStateActor.ensureFedSyncMetaTable(storage: storage)
+        }
+        #expect(try await storage.currentSchemaVersion(for: "ConvergenceKitFederation") == 7)
+        #expect(try await !storage.tableExists("_fed_outbound_fence"))
+        #expect(try await FedOutboxStore.readBatch(from: storage, table: outboxTable).map(\.payload) == [entry.payload])
+        await storage.close()
     }
 }

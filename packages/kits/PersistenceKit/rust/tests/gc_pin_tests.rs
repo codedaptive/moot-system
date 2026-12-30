@@ -1,3 +1,4 @@
+// codechi:test rit
 // GC pin tests.
 // Covers minimum retainable HLC queries, pin boundary semantics, and delete-moves-pin.
 

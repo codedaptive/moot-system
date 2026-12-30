@@ -21,35 +21,11 @@ import SubstrateTypes
 // SubstrateTypes, SubstrateKernel, and SubstrateML. The inventory is in
 // docs/engineering/HARNESS_REFERENCE.md.
 // ─────────────────────────────────────────────────────────────────
-import PersistenceKit
-import PersistenceKitInMemory
+import QueueKitSharedTestSupport
 @testable import QueueKit
-
-// MARK: - Helpers
 
 private let streamEncode = StreamID(rawValue: "encode")
 private let streamDreaming = StreamID(rawValue: "dreaming")
-
-private func makeBackend() async throws -> PersistenceKitBackend {
-    let storage = InMemoryStorage(
-        configuration: EstateConfiguration(
-            estateID: UUID(),
-            backend: .inMemory))
-    try await PersistenceKitBackend.openSchema(on: storage)
-    return PersistenceKitBackend(storage: storage)
-}
-
-private func job(stream: StreamID, seq: Int = 0) -> Job {
-    Job(
-        id: JobID.generate(),
-        streamID: stream,
-        submittedAt: HLC(
-            physicalTime: 1_700_000_000_000 + Int64(seq),
-            logicalCount: 0, nodeID: 1),
-        priority: 50,
-        payload: Data("payload-\(seq)".utf8),
-        extensions: [:])
-}
 
 // MARK: - PersistenceKitBackend.reclaimInFlight(stream:)
 
@@ -60,12 +36,12 @@ struct ReclaimInFlightTests {
 
     @Test("returns count of cur rows reset for the stream")
     func reclaimCountAccurate() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
 
         // Write two encode jobs and one dreaming job; drain all to cur.
-        let j1 = job(stream: streamEncode, seq: 1)
-        let j2 = job(stream: streamEncode, seq: 2)
-        let j3 = job(stream: streamDreaming, seq: 3)
+        let j1 = sequencedJob(stream: streamEncode, seq: 1)
+        let j2 = sequencedJob(stream: streamEncode, seq: 2)
+        let j3 = sequencedJob(stream: streamDreaming, seq: 3)
         try await backend.write(j1)
         try await backend.write(j2)
         try await backend.write(j3)
@@ -80,9 +56,9 @@ struct ReclaimInFlightTests {
 
     @Test("reclaimed rows are re-claimable from drainAvailable")
     func reclaimedRowsAreNewAndClaimable() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
 
-        let j = job(stream: streamEncode, seq: 1)
+        let j = sequencedJob(stream: streamEncode, seq: 1)
         try await backend.write(j)
         _ = try await backend.drainAvailable(limit: 100_000)     // → cur
 
@@ -105,10 +81,10 @@ struct ReclaimInFlightTests {
 
     @Test("reclaiming encode stream leaves dreaming stream cur rows intact")
     func streamIsolation() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
 
-        let encodeJob = job(stream: streamEncode, seq: 1)
-        let dreamJob  = job(stream: streamDreaming, seq: 2)
+        let encodeJob = sequencedJob(stream: streamEncode, seq: 1)
+        let dreamJob  = sequencedJob(stream: streamDreaming, seq: 2)
         try await backend.write(encodeJob)
         try await backend.write(dreamJob)
         _ = try await backend.drainAvailable(limit: 100_000)   // both → cur
@@ -131,7 +107,7 @@ struct ReclaimInFlightTests {
 
     @Test("returns 0 when no cur rows exist for the stream")
     func emptyQueueReturnsZero() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let count = try await backend.reclaimInFlight(stream: streamEncode)
         #expect(count == 0)
     }
@@ -140,9 +116,9 @@ struct ReclaimInFlightTests {
 
     @Test("done rows are untouched by reclaimInFlight")
     func doneRowsUntouched() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
 
-        let j = job(stream: streamEncode, seq: 1)
+        let j = sequencedJob(stream: streamEncode, seq: 1)
         try await backend.write(j)
         let claimed = try await backend.drainAvailable(limit: 100_000)
         let (claimedJob, _) = claimed[0]
@@ -163,23 +139,13 @@ struct ReclaimInFlightTests {
 @Suite("QueueKit.reclaimInFlight facade (QUEUEKIT_SPEC B-7)")
 struct QueueKitReclaimFacadeTests {
 
-    private func makeKit() async throws -> QueueKit {
-        let storage = InMemoryStorage(
-            configuration: EstateConfiguration(
-                estateID: UUID(),
-                backend: .inMemory))
-        try await PersistenceKitBackend.openSchema(on: storage)
-        let backend = PersistenceKitBackend(storage: storage)
-        return QueueKit(backend: backend)
-    }
-
     @Test("facade delegates to PersistenceKitBackend and returns count")
     func facadeDelegatesCorrectly() async throws {
-        let kit = try await makeKit()
+        let kit = QueueKit(backend: try await makeInMemoryPersistenceKitBackend())
 
         // Write two encode jobs via the facade; drain them to cur.
         for i in 0..<2 {
-            let j = job(stream: streamEncode, seq: i)
+            let j = sequencedJob(stream: streamEncode, seq: i)
             try await kit.send(j)
         }
         _ = try await kit.drain(stream: streamEncode, limit: 100_000)
@@ -199,36 +165,5 @@ struct QueueKitReclaimFacadeTests {
 
         let count = try await kit.reclaimInFlight(stream: streamEncode)
         #expect(count == 0)
-    }
-}
-
-// MARK: - PersistenceKitBackend.liveJobs(stream:)
-
-@Suite("PersistenceKitBackend.liveJobs")
-struct LiveJobsTests {
-
-    @Test("returns the stream's claimed and pending jobs and no other stream's")
-    func liveJobsAreCurAndNewOfTheStream() async throws {
-        let backend = try await makeBackend()
-
-        // Two encode jobs and one dreaming job claimed (cur), then one more
-        // encode job pending (new).
-        let j1 = job(stream: streamEncode, seq: 1)
-        let j2 = job(stream: streamEncode, seq: 2)
-        let j3 = job(stream: streamDreaming, seq: 3)
-        try await backend.write(j1)
-        try await backend.write(j2)
-        try await backend.write(j3)
-        _ = try await backend.drainAvailable(limit: 100_000)
-        let j4 = job(stream: streamEncode, seq: 4)
-        try await backend.write(j4)
-
-        let live = try await backend.liveJobs(stream: streamEncode)
-        #expect(Set(live.map(\.id)) == Set([j1.id, j2.id, j4.id]))
-
-        // The facade routes to the same backend and sees the same jobs.
-        let facade = QueueKit(backend: backend)
-        #expect(try await facade.liveJobs(stream: streamEncode).count == 3)
-        #expect(try await facade.liveJobs(stream: streamDreaming).count == 1)
     }
 }

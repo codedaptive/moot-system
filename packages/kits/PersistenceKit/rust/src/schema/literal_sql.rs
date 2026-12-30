@@ -10,11 +10,6 @@ impl StoragePredicate {
     /// The one literal rendering partial-index DDL (SQLite and PostgreSQL),
     /// the layout signature and the `Literal` case of both predicate
     /// compilers share; both dialects accept it.
-    ///
-    /// Errors: `InvalidIdentifier` for a column name outside
-    /// `[A-Za-z_][A-Za-z0-9_]*`; `InvalidQuery` for a case or value a literal
-    /// rendering cannot hold (`In`, `LikePattern`, `Not`, a value that is not an
-    /// integer or text).
     pub fn literal_sql(&self) -> Result<String, StorageError> {
         render_literal(self)
     }
@@ -53,8 +48,8 @@ fn render_literal(predicate: &StoragePredicate) -> Result<String, StorageError> 
         P::BitmaskNone { column: c, mask } => format!("({} & {mask}) = 0", column(c)?),
         P::BitwiseEq { column: c, expected, mask } => format!("({} & {mask}) = {expected}", column(c)?),
         P::Literal(inner) => render_literal(inner)?,
-        P::Not(_) | P::In(..) | P::LikePattern(..) => {
-            return Err(StorageError::InvalidQuery { detail: "a literal predicate cannot hold not, in or like".into() })
+        P::Not(_) | P::In(..) | P::LikePattern(..) | P::IsText(_) => {
+            return Err(StorageError::InvalidQuery { detail: "a literal predicate cannot hold not, in, like or isText".into() })
         }
     })
 }

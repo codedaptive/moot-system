@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Tests for `ResidentIndexBudget::ceiling_bytes`, which resolves the cap of
 //! the process-wide `ResidentMemoryLedger` (PERSISTENCEKIT_SPEC I-22a).
 //!

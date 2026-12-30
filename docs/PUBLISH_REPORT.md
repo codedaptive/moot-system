@@ -2,7 +2,7 @@
 # Publish Report
 
 Venue: `moot-system`
-Source commit: `8c2f79240631437d40050dd0a45a9443931aba5c`
+Source commit: `d178a5af4da369be5ebf84c1d378e150a2e596cc`
 
 ## Loaded Packages
 
@@ -13,6 +13,7 @@ Source commit: `8c2f79240631437d40050dd0a45a9443931aba5c`
 - `packages/libs/EstateEncryption`
 - `packages/libs/ObserverSink`
 - `packages/libs/LoopbackHTTP`
+- `packages/libs/ServingLib`
 - `packages/kits/ModelRuntimeKit`
 - `packages/libs/OnnxRuntimeLib`
 
@@ -36,6 +37,7 @@ Removed internal audit files:
 - `packages/libs/OnnxRuntimeLib/AGENTS.md`
 - `packages/libs/SQLCipher/AGENTS.md`
 - `packages/libs/SQLCipher/AGENTS_CHANGELOG.md`
+- `packages/libs/ServingLib/AGENTS.md`
 - `packages/kits/ConvergenceKit/CLAUDE.md`
 
 Removed internal/process comment lines:
@@ -68,14 +70,13 @@ Removed internal/process comment lines:
 - `packages/kits/ModelRuntimeKit/Sources/ModelRuntimeKitProviders/LLMLinguaBudgetTokenizer.swift`: 1 line(s)
 - `packages/kits/ModelRuntimeKit/Sources/ModelRuntimeKitProviders/LLMLinguaRuntimeTokenScorer.swift`: 1 line(s)
 - `packages/kits/ModelRuntimeKit/Tests/Integration/ModelRuntimeKitIntegrationTests/MootAIChildGraceTests.swift`: 1 line(s)
-- `packages/kits/ModelRuntimeKit/rust-providers/src/llmlingua/dataset_delimiters.rs`: 1 line(s)
-- `packages/kits/ModelRuntimeKit/rust-providers/src/llmlingua/llmlingua_runtime_token_scorer_impl.rs`: 1 line(s)
-- `packages/kits/ModelRuntimeKit/rust-providers/src/llmlingua/window_tests.rs`: 1 line(s)
+- `packages/kits/ModelRuntimeKit/rust/providers/src/llmlingua/llmlingua_runtime_token_scorer_impl.rs`: 1 line(s)
+- `packages/kits/ModelRuntimeKit/rust/providers/src/llmlingua/window_tests.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/Package.swift`: 3 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKit/AuditLog.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKit/CacheInvalidator+Consumption.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKit/CacheInvalidator+Task.swift`: 1 line(s)
-- `packages/kits/PersistenceKit/Sources/PersistenceKit/CacheInvalidator.swift`: 2 line(s)
+- `packages/kits/PersistenceKit/Sources/PersistenceKit/CacheInvalidator.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKit/GeneratedColumn.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKit/HashingRowStore.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKit/ISO8601+EpochMillis.swift`: 1 line(s)
@@ -87,10 +88,8 @@ Removed internal/process comment lines:
 - `packages/kits/PersistenceKit/Sources/PersistenceKitInMemory/InMemoryRowStore.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKitInMemory/InMemoryStorage.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKitPostgreSQL/PostgreSQLRowStore.swift`: 1 line(s)
-- `packages/kits/PersistenceKit/Sources/PersistenceKitPostgreSQL/PostgreSQLRows.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKitPostgreSQL/PostgreSQLStorage.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKitPostgreSQL/PostgreSQLTransactionState.swift`: 2 line(s)
-- `packages/kits/PersistenceKit/Sources/PersistenceKitPostgreSQL/PostgresConnection+Execute.swift`: 3 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKitPostgreSQL/postgresFingerprintBytes.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKitReplication/DirtySet.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Sources/PersistenceKitReplication/IncrementalReplicationSession+Sync.swift`: 1 line(s)
@@ -108,10 +107,8 @@ Removed internal/process comment lines:
 - `packages/kits/PersistenceKit/Tests/PersistenceKitInMemoryTests/HashingRowStoreTests+HashOnWrite.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Tests/PersistenceKitInMemoryTests/RowKeyDeterminismMoneyTests.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Tests/PersistenceKitInMemoryTests/SecurityHardeningTests.swift`: 2 line(s)
-- `packages/kits/PersistenceKit/Tests/PersistenceKitPostgreSQLTests/MigrateCachePostgreSQLTests.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Tests/PersistenceKitPostgreSQLTests/PostgreSQLObserverTests.swift`: 3 line(s)
 - `packages/kits/PersistenceKit/Tests/PersistenceKitPostgreSQLTests/PostgreSQLStreamedErrorTests.swift`: 2 line(s)
-- `packages/kits/PersistenceKit/Tests/PersistenceKitSQLiteTests/AuditChronologyRepairTests+LegacyGates.swift`: 3 line(s)
 - `packages/kits/PersistenceKit/Tests/PersistenceKitSQLiteTests/CacheInvalidatorSubscribeFirstTests.swift`: 2 line(s)
 - `packages/kits/PersistenceKit/Tests/PersistenceKitSQLiteTests/ChangeOriginSQLiteTests.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Tests/PersistenceKitSQLiteTests/CommitNotificationTests.swift`: 2 line(s)
@@ -124,7 +121,6 @@ Removed internal/process comment lines:
 - `packages/kits/PersistenceKit/Tests/PersistenceKitSQLiteTests/Support/KeyedOpenCipherCheckFixtures.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Tests/PersistenceKitTestSupport/PersistenceScratchDirectory.swift`: 1 line(s)
 - `packages/kits/PersistenceKit/Tests/PersistenceKitTests/NoOpObserverTests.swift`: 1 line(s)
-- `packages/kits/PersistenceKit/rust/Cargo.toml`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/src/audit_log/audit_event.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/src/cache_invalidator.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/src/hashing_row_store.rs`: 1 line(s)
@@ -140,7 +136,6 @@ Removed internal/process comment lines:
 - `packages/kits/PersistenceKit/rust/src/replication.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/src/sqlite.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/src/sqlite/capture_sqlite_inventory_snapshot.rs`: 1 line(s)
-- `packages/kits/PersistenceKit/rust/src/sqlite/impl_row_store_for_sqlite_row_store.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/src/sqlite/read_value.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/src/storage/physical_memory_bytes.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/src/timestamp.rs`: 1 line(s)
@@ -150,14 +145,13 @@ Removed internal/process comment lines:
 - `packages/kits/PersistenceKit/rust/tests/inmemory_tests.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/tests/keyed_open_cipher_check_tests.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/tests/postgres_observer_tests.rs`: 1 line(s)
-- `packages/kits/PersistenceKit/rust/tests/postgres_storage_parity.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/tests/postgres_storage_parity/mid_stream.rs`: 2 line(s)
 - `packages/kits/PersistenceKit/rust/tests/row_key_parity_tests/support_report.rs`: 1 line(s)
 - `packages/kits/PersistenceKit/rust/tests/update_carries_row_tests/support.rs`: 1 line(s)
 - `packages/kits/QueueKit/Sources/QueueKit/DrainLease.swift`: 6 line(s)
 - `packages/kits/QueueKit/Sources/QueueKit/FilesystemBackend.swift`: 2 line(s)
 - `packages/kits/QueueKit/Sources/QueueKit/MissionContext.swift`: 1 line(s)
-- `packages/kits/QueueKit/Sources/QueueKit/PersistenceKitBackend.swift`: 5 line(s)
+- `packages/kits/QueueKit/Sources/QueueKit/PersistenceKitBackend.swift`: 3 line(s)
 - `packages/kits/QueueKit/Sources/QueueKit/QueueBackend+Defaults.swift`: 2 line(s)
 - `packages/kits/QueueKit/Sources/QueueKit/QueueBackend+NewestSubmittedAt.swift`: 1 line(s)
 - `packages/kits/QueueKit/Sources/QueueKit/QueueBackend.swift`: 5 line(s)
@@ -172,21 +166,16 @@ Removed internal/process comment lines:
 - `packages/kits/QueueKit/Sources/QueueKit/StreamID.swift`: 1 line(s)
 - `packages/kits/QueueKit/Sources/QueueKit/Watcher+KQueue.swift`: 2 line(s)
 - `packages/kits/QueueKit/Tests/Integration/QueueKitIntegrationTests/QueueKitIntegrationTestSupport.swift`: 1 line(s)
-- `packages/kits/QueueKit/Tests/QueueKitTests/AwaitDrainTests.swift`: 2 line(s)
-- `packages/kits/QueueKit/Tests/QueueKitTests/BoundedClaimTests.swift`: 1 line(s)
 - `packages/kits/QueueKit/Tests/QueueKitTests/CheckpointProbeTests.swift`: 3 line(s)
 - `packages/kits/QueueKit/Tests/QueueKitTests/DrainLeaseTests.swift`: 3 line(s)
 - `packages/kits/QueueKit/Tests/QueueKitTests/FilesystemBackendTests.swift`: 1 line(s)
-- `packages/kits/QueueKit/Tests/QueueKitTests/FilesystemDashedJobIDTests.swift`: 2 line(s)
-- `packages/kits/QueueKit/Tests/QueueKitTests/FilesystemNoReplacePublishTests.swift`: 1 line(s)
-- `packages/kits/QueueKit/Tests/QueueKitTests/IdentifierLengthLimitTests.swift`: 7 line(s)
-- `packages/kits/QueueKit/Tests/QueueKitTests/InFlightCountTests.swift`: 2 line(s)
+- `packages/kits/QueueKit/Tests/QueueKitTests/FilesystemDashedJobIDTests.swift`: 1 line(s)
+- `packages/kits/QueueKit/Tests/QueueKitTests/IdentifierLengthLimitTests.swift`: 2 line(s)
+- `packages/kits/QueueKit/Tests/QueueKitTests/InFlightCountTests.swift`: 1 line(s)
 - `packages/kits/QueueKit/Tests/QueueKitTests/MissionContextTests.swift`: 1 line(s)
-- `packages/kits/QueueKit/Tests/QueueKitTests/PersistenceKitBackendTests.swift`: 3 line(s)
 - `packages/kits/QueueKit/Tests/QueueKitTests/PurgeCompletedTests.swift`: 2 line(s)
-- `packages/kits/QueueKit/Tests/QueueKitTests/QueueKitTestSupport.swift`: 1 line(s)
 - `packages/kits/QueueKit/Tests/QueueKitTests/ReclaimInFlightTests.swift`: 2 line(s)
-- `packages/kits/QueueKit/Tests/QueueKitTests/StreamScopedDrainTests.swift`: 10 line(s)
+- `packages/kits/QueueKit/Tests/QueueKitTests/StreamScopedDrainTests.swift`: 3 line(s)
 - `packages/kits/QueueKit/rust/src/backend/queue_backend.rs`: 8 line(s)
 - `packages/kits/QueueKit/rust/src/checkpoint/is_checkpoint.rs`: 1 line(s)
 - `packages/kits/QueueKit/rust/src/checkpoint/predicate.rs`: 1 line(s)
@@ -201,23 +190,22 @@ Removed internal/process comment lines:
 - `packages/kits/QueueKit/rust/src/facade/queue_kit.rs`: 1 line(s)
 - `packages/kits/QueueKit/rust/src/facade/queue_kit_impl.rs`: 2 line(s)
 - `packages/kits/QueueKit/rust/src/filesystem/purgeable_done_jobs.rs`: 1 line(s)
-- `packages/kits/QueueKit/rust/src/filesystem/queue_backend_for_filesystem_backend.rs`: 3 line(s)
+- `packages/kits/QueueKit/rust/src/filesystem/queue_backend_for_filesystem_backend.rs`: 1 line(s)
 - `packages/kits/QueueKit/rust/src/identifier.rs`: 5 line(s)
 - `packages/kits/QueueKit/rust/src/job/stream_id.rs`: 2 line(s)
-- `packages/kits/QueueKit/rust/src/persistencekit/persistence_kit_backend_impl.rs`: 5 line(s)
-- `packages/kits/QueueKit/rust/src/persistencekit/queue_backend_for_persistence_kit_backend.rs`: 6 line(s)
+- `packages/kits/QueueKit/rust/src/persistencekit/persistence_kit_backend_impl.rs`: 3 line(s)
+- `packages/kits/QueueKit/rust/src/persistencekit/queue_backend_for_persistence_kit_backend.rs`: 3 line(s)
 - `packages/kits/QueueKit/rust/src/persistencekit/queue_kit_schema_impl.rs`: 1 line(s)
 - `packages/kits/QueueKit/rust/tests/await_drain.rs`: 2 line(s)
 - `packages/kits/QueueKit/rust/tests/bounded_claim.rs`: 1 line(s)
 - `packages/kits/QueueKit/rust/tests/checkpoint_probe.rs`: 3 line(s)
-- `packages/kits/QueueKit/rust/tests/checkpoints.rs`: 3 line(s)
-- `packages/kits/QueueKit/rust/tests/dashed_job_id.rs`: 4 line(s)
-- `packages/kits/QueueKit/rust/tests/identifier_length_limit.rs`: 9 line(s)
-- `packages/kits/QueueKit/rust/tests/identifier_validation.rs`: 1 line(s)
+- `packages/kits/QueueKit/rust/tests/checkpoints.rs`: 2 line(s)
+- `packages/kits/QueueKit/rust/tests/dashed_job_id.rs`: 2 line(s)
+- `packages/kits/QueueKit/rust/tests/identifier_length_support.rs`: 3 line(s)
 - `packages/kits/QueueKit/rust/tests/in_flight_count.rs`: 3 line(s)
-- `packages/kits/QueueKit/rust/tests/no_replace_publish.rs`: 2 line(s)
-- `packages/kits/QueueKit/rust/tests/reclaim_in_flight.rs`: 7 line(s)
-- `packages/kits/QueueKit/rust/tests/stream_scoped.rs`: 15 line(s)
+- `packages/kits/QueueKit/rust/tests/no_replace_publish.rs`: 1 line(s)
+- `packages/kits/QueueKit/rust/tests/reclaim_in_flight.rs`: 3 line(s)
+- `packages/kits/QueueKit/rust/tests/stream_scoped.rs`: 14 line(s)
 - `packages/libs/EstateEncryption/Sources/EstateEncryption/EstateEncryption.swift`: 1 line(s)
 - `packages/libs/EstateEncryption/Tests/EstateEncryptionTestSupport/outcomeBreaches.swift`: 1 line(s)
 - `packages/libs/EstateEncryption/Tests/EstateEncryptionTestSupport/runConvert.swift`: 2 line(s)
@@ -227,7 +215,6 @@ Removed internal/process comment lines:
 - `packages/libs/LoopbackHTTP/Sources/LoopbackHTTP/SSEStream.swift`: 3 line(s)
 - `packages/libs/LoopbackHTTP/Tests/LoopbackHTTPTests/HTTPRequest+ReadTests.swift`: 1 line(s)
 - `packages/libs/LoopbackHTTP/Tests/LoopbackHTTPTests/WantsEventStreamTests.swift`: 12 line(s)
-- `packages/libs/ObserverSink/rust/Cargo.toml`: 1 line(s)
 - `packages/libs/ObserverSink/rust/src/store/epoch_to_iso8601.rs`: 1 line(s)
 
 ## Dependency Rewrites
@@ -235,13 +222,16 @@ Removed internal/process comment lines:
 Rewritten cross-venue Cargo dependencies:
 
 - packages/kits/ConvergenceKit/rust/Cargo.toml: `substrate-types` -> `codedaptive/moot-core`
-- packages/kits/ModelRuntimeKit/rust-providers/Cargo.toml: `context-distill-lib` -> `codedaptive/moot-core`
 - packages/kits/ModelRuntimeKit/rust/Cargo.toml: `substrate-kernel` -> `codedaptive/moot-core`
+- packages/kits/ModelRuntimeKit/rust/Cargo.toml: `substrate-types` -> `codedaptive/moot-core`
+- packages/kits/ModelRuntimeKit/rust/providers/Cargo.toml: `context-distill-lib` -> `codedaptive/moot-core`
 - packages/kits/PersistenceKit/rust/Cargo.toml: `intellectus-lib` -> `codedaptive/moot-core`
 - packages/kits/PersistenceKit/rust/Cargo.toml: `substrate-types` -> `codedaptive/moot-core`
+- packages/kits/PersistenceKit/rust/schema-migrations/Cargo.toml: `substrate-types` -> `codedaptive/moot-core`
 - packages/kits/QueueKit/rust/Cargo.toml: `intellectus-lib` -> `codedaptive/moot-core`
 - packages/kits/QueueKit/rust/Cargo.toml: `substrate-types` -> `codedaptive/moot-core`
 - packages/libs/ObserverSink/rust/Cargo.toml: `intellectus-lib` -> `codedaptive/moot-core`
+- packages/libs/ServingLib/rust/Cargo.toml: `substrate-kernel` -> `codedaptive/moot-core`
 
 ## Notes
 

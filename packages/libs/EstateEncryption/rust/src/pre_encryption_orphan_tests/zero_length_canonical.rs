@@ -1,3 +1,4 @@
+// codechi:test zut
 //! T13 to T15 (R-93 ruling 1): a zero-length regular file at the canonical path, or a
 //! link to one, counts as absent.
 

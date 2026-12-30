@@ -1,3 +1,4 @@
+// codechi:test zit
 //! B-14 wiring tests: caching disabled starts no invalidator; enabled starts one at construction.
 
 use super::support_backends::{cache_on, sqlite_config, inmemory_config, postgres_config, fixture, Backend};

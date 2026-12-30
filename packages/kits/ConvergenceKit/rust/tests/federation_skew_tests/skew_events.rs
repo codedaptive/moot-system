@@ -1,3 +1,4 @@
+// codechi:test rit
 use std::sync::Arc;
 use convergence_kit::{
     FederationRelay, FederationSyncEngine, LocalIdentity, SyncEngine, SyncEvent, SyncEventKind,

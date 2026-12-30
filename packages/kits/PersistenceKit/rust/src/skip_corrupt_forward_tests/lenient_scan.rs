@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The wrapping row stores forward the lenient scan, plain and projected, and never cache it.
 
 use super::support::{assert_one_readable_one_skipped, enabled_cache, OneUnreadableRowStore};

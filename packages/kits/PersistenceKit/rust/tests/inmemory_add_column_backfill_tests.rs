@@ -1,3 +1,4 @@
+// codechi:test rit
 //! K-421: an InMemory `addColumn` backfills existing rows as SQLite does.
 //!
 //! The rule, identical in both ports:
@@ -16,6 +17,7 @@
 //! public `migrate`, the path the server runs. The rows are read back through the
 //! public row store. No sleeps.
 
+use persistence_kit::schema_migrations_seam::inmemory_run_admitted_ladder;
 use persistence_kit::error::{StorageError, StorageResult};
 use persistence_kit::inmemory::InMemoryStorage;
 use persistence_kit::schema::{
@@ -114,8 +116,7 @@ fn assert_not_null_without_default_failure(outcome: StorageResult<()>, column: &
 fn add_column_not_null_int_default_backfills_old_rows() {
     let (storage, first, second) = open_with_two_rows(vec![]);
 
-    storage
-        .migrate(&schema_v2(vec![ColumnDeclaration::int("score").with_default(TypedValue::Int(7))]))
+    inmemory_run_admitted_ladder(&storage, &schema_v2(vec![ColumnDeclaration::int("score").with_default(TypedValue::Int(7))]))
         .expect("migrate version 1 to version 2");
 
     assert_eq!(
@@ -146,8 +147,7 @@ fn add_column_not_null_defaults_backfill_each_kind() {
         ("stamp", TypedValue::Hlc(hlc_default)),
     ];
 
-    storage
-        .migrate(&schema_v2(vec![
+    inmemory_run_admitted_ladder(&storage, &schema_v2(vec![
             ColumnDeclaration::text("label").with_default(TypedValue::Text("x".to_string())),
             ColumnDeclaration::bool_col("flag").with_default(TypedValue::Bool(true)),
             ColumnDeclaration::float("weight").with_default(TypedValue::Float(0.5)),
@@ -182,7 +182,7 @@ fn add_column_not_null_without_default_fails_on_populated_table() {
 
     // Refusing the retry proves the column was not declared by the first attempt.
     for attempt in 1..=2 {
-        assert_not_null_without_default_failure(storage.migrate(&schema), "req");
+        assert_not_null_without_default_failure(inmemory_run_admitted_ladder(&storage, &schema), "req");
         assert_eq!(
             storage.current_schema_version_for(KIT).expect("kit version"),
             1,
@@ -203,7 +203,7 @@ fn add_column_not_null_timestamp_default_fails_on_populated_table() {
 
     // Refusing the retry proves the column was not declared by the first attempt.
     for attempt in 1..=2 {
-        assert_not_null_without_default_failure(storage.migrate(&schema), "at");
+        assert_not_null_without_default_failure(inmemory_run_admitted_ladder(&storage, &schema), "at");
         assert_eq!(
             storage.current_schema_version_for(KIT).expect("kit version"),
             1,
@@ -219,8 +219,7 @@ fn add_column_not_null_timestamp_default_fails_on_populated_table() {
 fn add_column_nullable_with_default_leaves_old_rows_null() {
     let (storage, first, second) = open_with_two_rows(vec![]);
 
-    storage
-        .migrate(&schema_v2(vec![
+    inmemory_run_admitted_ladder(&storage, &schema_v2(vec![
             ColumnDeclaration::int("opt").nullable().with_default(TypedValue::Int(9)),
             ColumnDeclaration::bitmap("bits").nullable(),
         ]))
@@ -247,8 +246,7 @@ fn add_column_nullable_with_default_leaves_old_rows_null() {
 fn add_column_nullable_without_default_leaves_old_rows_null() {
     let (storage, first, second) = open_with_two_rows(vec![]);
 
-    storage
-        .migrate(&schema_v2(vec![ColumnDeclaration::text("note").nullable()]))
+    inmemory_run_admitted_ladder(&storage, &schema_v2(vec![ColumnDeclaration::text("note").nullable()]))
         .expect("migrate version 1 to version 2");
 
     for id in [first, second] {
@@ -268,8 +266,7 @@ fn add_column_not_null_without_default_succeeds_on_empty_table() {
     let storage = fresh_storage();
     storage.open(&schema_v1(vec![])).expect("open schema at version 1");
 
-    storage
-        .migrate(&schema_v2(vec![ColumnDeclaration::int("req")]))
+    inmemory_run_admitted_ladder(&storage, &schema_v2(vec![ColumnDeclaration::int("req")]))
         .expect("an empty table takes a NOT NULL column with no default");
 
     assert_eq!(storage.current_schema_version_for(KIT).expect("kit version"), 2);
@@ -284,8 +281,7 @@ fn add_column_present_column_leaves_rows_untouched() {
         .expect("open schema at version 1");
     let id = insert_item(&storage, vec![("score", TypedValue::Int(3))]);
 
-    storage
-        .migrate(&schema_v2(vec![ColumnDeclaration::int("score").with_default(TypedValue::Int(7))]))
+    inmemory_run_admitted_ladder(&storage, &schema_v2(vec![ColumnDeclaration::int("score").with_default(TypedValue::Int(7))]))
         .expect("migrate version 1 to version 2");
 
     assert_eq!(

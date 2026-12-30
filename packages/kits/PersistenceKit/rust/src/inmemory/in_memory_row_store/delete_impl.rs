@@ -1,7 +1,7 @@
 //! InMemoryRowStore::delete_impl: the delete write, with an explicit ChangeOrigin.
 
 use super::InMemoryRowStore;
-use crate::error::{StorageError, StorageResult};
+use crate::error::{validate_text_predicate_columns, StorageError, StorageResult};
 use crate::inmemory::stored_row_key::StoredRowKey;
 use crate::observer::{ChangeOrigin, StorageEvent, TableChange};
 use crate::predicate::StoragePredicate;
@@ -18,6 +18,7 @@ impl InMemoryRowStore {
         let mut notifications: Vec<(RowKey, BTreeMap<String, TypedValue>)> = Vec::new();
         let (count, in_txn) = {
             let mut state = self.state.lock().unwrap();
+            validate_text_predicate_columns(table, Some(predicate), |c| state.tables.get(table)?.declaration.declared_column_type(c))?;
             let t = state
                 .tables
                 .get_mut(table)

@@ -25,10 +25,10 @@ extension PostgreSQLBackend {
     ///    the readers use"): a same-named table replaces, no cross-kit refusal. The
     ///    registry is an in-process value, so rolling back a transaction cannot
     ///    undo it.
-    func openExistingSchema(_ schema: SchemaDeclaration) async throws {
+    func openExistingSchema(_ schema: SchemaDeclaration, checkingLayout: Bool) async throws {
         let conn = try await pool.acquire()
         do {
-            try await validateExistingSchema(schema, connection: conn)
+            try await validateExistingSchema(schema, checkingLayout: checkingLayout, connection: conn)
             await pool.release(conn)
         } catch {
             await pool.release(conn)
@@ -37,21 +37,22 @@ extension PostgreSQLBackend {
         schemaDeclaration = Self.mergedDeclarations(schemaDeclaration, schema)
     }
 
-    private func validateExistingSchema(_ schema: SchemaDeclaration, connection conn: PostgresConnection) async throws {
-        let metaRows = try await conn.executeParameterized(
-            "SELECT to_regclass(quote_ident($1)) IS NOT NULL AS present",
-            bindings: [.text("_storagekit_meta")], logger: logger)
-        var hasMeta = false
-        for try await row in metaRows {
-            hasMeta = try row.makeRandomAccess()["present"].decode(Bool.self, context: .default)
+    package func requireCurrentStorageLayout(connection conn: PostgresConnection) async throws {
+        let hasMeta = try await hasEstateTable("_storagekit_meta", connection: conn)
+        let layout = hasMeta ? try await readSchemaVersion(kitID: StorageLayoutLedger.kitID, connection: conn) : 0
+        guard layout >= StorageLayoutLedger.version else {
+            throw StorageLayoutLedger.requiresMigration(storedVersion: layout)
         }
+    }
+
+    private func validateExistingSchema(
+        _ schema: SchemaDeclaration, checkingLayout: Bool, connection conn: PostgresConnection
+    ) async throws {
+        if checkingLayout { try await requireCurrentStorageLayout(connection: conn) }
+        let hasMeta = try await hasEstateTable("_storagekit_meta", connection: conn)
         let ledger = hasMeta ? try await readSchemaVersion(kitID: schema.kitID, connection: conn) : 0
-        guard ledger == schema.version else {
-            throw StorageError.constraintViolation(detail: "frozen schema requires migration: \(schema.kitID)")
-        }
+        try schema.requireFrozenVersion(ledger)
         for table in schema.tables {
-            // The join on relkind leaves out a view, index or sequence of the name:
-            // it has attributes too, but it is not a table a read can decode.
             let rows = try await conn.executeParameterized("""
                 SELECT a.attname::text AS name, format_type(a.atttypid, a.atttypmod) AS type
                 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid

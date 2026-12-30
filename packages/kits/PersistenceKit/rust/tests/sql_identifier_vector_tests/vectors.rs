@@ -1,3 +1,4 @@
+// codechi:test zit
 //! V-ACCEPT and V-REFUSE: one test per identifier vector, from the macros in the root.
 
 use persistence_kit::error::{validate_sql_identifier, StorageError};

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! B-14 wiring tests: a foreign write evicts the warm entry, on tables migrated before and after `new`.
 
 use super::support_backends::{cache_on, fixture, Backend};

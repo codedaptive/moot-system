@@ -7,6 +7,9 @@ pub enum StorageError {
     BackendUnavailable {
         reason: String,
     },
+    NotAPersistenceKitStore {
+        location: String,
+    },
     SchemaMismatch {
         expected: i32,
         actual: i32,
@@ -93,14 +96,6 @@ pub enum StorageError {
     InvalidIdentifier {
         name: String,
     },
-    /// A projected read (a non-empty column list) names a column the table's
-    /// declaration does not declare (S-190). The whole read fails on every
-    /// backend, strict and lenient alike: nothing is skipped or counted. A row
-    /// store refuses before it issues any SQL; a dataset route checks the
-    /// identifiers before it discovers the table's columns and the declaration
-    /// before it runs the row SELECT. `table` and `column` are the names the
-    /// caller passed, already valid identifiers. The malformed-identifier case
-    /// stays `InvalidIdentifier`.
     UndeclaredColumn {
         table: String,
         column: String,
@@ -112,5 +107,14 @@ pub enum StorageError {
     /// byte-equal to EstateEncryption's text.
     SqliteInitializeFailed {
         rc: i32,
+    },
+    StorageLayoutRequiresMigration {
+        stored_version: i32,
+        current_version: i32,
+    },
+    FrozenSchemaRequiresMigration {
+        kit_id: String,
+        stored_version: i32,
+        declared_version: i32,
     },
 }

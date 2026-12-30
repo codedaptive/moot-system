@@ -1,12 +1,13 @@
+// codechi:test zit
 //! A registration open_existing made survives a rollback on the same or another thread.
 
+use crate::common::sqlite_at::sqlite_at;
 use crate::common::ScratchDir;
 use std::sync::Arc;
 use persistence_kit::schema::ColumnDeclaration;
 use persistence_kit::sqlite::SqliteStorage;
 use persistence_kit::types::{ColumnType, TypedValue};
 use persistence_kit::{IsolationLevel, Storage};
-use super::support::*;
 use super::support_rollback::*;
 
 /// Undoing an unrelated schema must not discard a later read-only registration.

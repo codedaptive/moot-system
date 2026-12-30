@@ -1,3 +1,4 @@
+// codechi:test zut
 // Ordered owner-only restriction decisions for one opened registry key.
 use std::cell::{Cell, RefCell};
 use std::io::{self, ErrorKind};

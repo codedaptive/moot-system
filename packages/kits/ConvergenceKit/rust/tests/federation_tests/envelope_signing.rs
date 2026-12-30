@@ -1,3 +1,4 @@
+// codechi:test zit
 use convergence_kit::{envelope_signing_bytes, verify_signature, LocalIdentity, PackedHLC, PayloadKind};
 
 // MARK: - Canonical signing bytes conformance

@@ -12,4 +12,5 @@ enum SQLiteOpenPhase: Sendable, Equatable {
     case admitted
     /// An admitted storage whose deferred setup has run: behaves as `.ordinary`.
     case activated
+    case frozenActivated
 }

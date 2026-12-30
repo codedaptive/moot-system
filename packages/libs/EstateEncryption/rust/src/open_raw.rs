@@ -24,7 +24,7 @@ pub fn open_raw(path: &Path, key: Option<&[u8]>) -> MigrationResult<Connection> 
                     rusqlite::Error::SqliteFailure(code, _)
                     | rusqlite::Error::SqlInputError { error: code, .. } => format!(
                         "{}; rc={} extended={}",
-                        sqlite_message(&e), code.extended_code & 0xff, code.extended_code
+                        sqlite_message(&e), i32::from(code.extended_code) & 0xff, i32::from(code.extended_code)
                     ),
                     _ => "keying failed; rc=unavailable extended=unavailable".to_string(),
                 };

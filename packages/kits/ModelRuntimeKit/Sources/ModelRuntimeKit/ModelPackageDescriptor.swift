@@ -16,9 +16,11 @@ public struct ModelPackageDescriptor: Codable, Sendable, Equatable {
     public let installedBytes: Int64
     public let estimatedPeakBytes: Int64
 
-    /// Stores the descriptor's fields as given; no value is checked here.
-    /// `register(descriptor:)` runs `validateIdentity()`, which checks the fields and
-    /// that `packageID` equals `derivedPackageID()`.
+    enum CodingKeys: String, CodingKey {
+        case packageID, checkpointRevision, assets, tokenizerHash, architecture, precision, backendABI, adapterVersion
+        case supportedTaskKinds, languages, inputLimit, outputLimit, installedBytes, estimatedPeakBytes
+    }
+
     public init(packageID: String, checkpointRevision: String, assets: [ModelAsset], tokenizerHash: String,
                 architecture: String, precision: String, backendABI: String, adapterVersion: String,
                 supportedTaskKinds: Set<String>, languages: Set<String>, inputLimit: Int, outputLimit: Int,

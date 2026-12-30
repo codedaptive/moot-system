@@ -36,22 +36,14 @@ public struct LLMLinguaXLMTokenizer: Sendable {
     private let normalizerStrings: [UInt8]
     private static let specials: [(String, Int32)] = [("<s>", 0), ("<pad>", 1), ("</s>", 2), ("<unk>", 3), ("<mask>", 250001)]
 
-    /// Loads the XLM-R tokenizer JSON at `tokenizerURL` and checks it against the pinned pipeline: a
-    /// 250,002-entry Unigram vocabulary with `<unk>` at ID 3 and no byte fallback; a Precompiled
-    /// normalizer whose charsmap is base64, with a trie length that fits the data and NUL-terminated
-    /// UTF-8 replacement strings; WhitespaceSplit then Metaspace pre-tokenization; null truncation and
-    /// padding; five added special tokens (`<s>` 0, `<pad>` 1, `</s>` 2, `<unk>` 3, `<mask>` 250001)
-    /// with their expected flags, and a vocabulary that carries those same pieces at those IDs; and a
-    /// TemplateProcessing post-processor. Each vocabulary entry needs a non-empty piece and a finite
-    /// score. A failed check throws `TokenizerError.invalidAsset` with a message naming it. File read
-    /// and JSON decode errors are thrown as they occur.
     public init(tokenizerURL: URL) throws {
         let data = try Data(contentsOf: tokenizerURL)
         let asset = try JSONDecoder().decode(Asset.self, from: data)
         guard asset.model.type == "Unigram", asset.model.unk_id == 3,
               asset.model.vocab.count == 250002, !asset.model.byte_fallback,
               asset.normalizer.type == "Precompiled",
-              let mapData = Data(base64Encoded: asset.normalizer.precompiled_charsmap) else {
+              let mapData = Data(base64Encoded: asset.normalizer.precompiled_charsmap),
+              mapData.base64EncodedString() == asset.normalizer.precompiled_charsmap else {
             throw TokenizerError.invalidAsset("Expected the XLM-R 250002 Unigram/precompiled asset")
         }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -72,7 +64,6 @@ public struct LLMLinguaXLMTokenizer: Sendable {
               (single[2]["SpecialToken"] as? [String: Any])?["id"] as? String == "</s>" else {
             throw TokenizerError.invalidAsset("Unsupported added tokens or post-processor")
         }
-        // Each special token's added-token flags must match the pinned asset. Only <mask> (250001) has lstrip set.
         for (piece, id) in Self.specials {
             guard let token = added.first(where: { $0["content"] as? String == piece }),
                   token["id"] as? Int == Int(id), token["single_word"] as? Bool == false,
@@ -84,11 +75,6 @@ public struct LLMLinguaXLMTokenizer: Sendable {
         for (piece, id) in Self.specials where asset.model.vocab[Int(id)].piece != piece {
             throw TokenizerError.invalidAsset("Unexpected special token \(piece)")
         }
-        // The precompiled charsmap uses the SentencePiece format that the `spm_precompiled` crate (0.1.4, src/lib.rs)
-        // reads: a little-endian u32 giving the trie's length in BYTES, the trie as little-endian u32 units, then the
-        // NUL-terminated replacement strings. In a trie unit, bit 8 marks a leaf; bits 0-7 and bit 31 hold the label,
-        // which must equal the input byte for the edge to match; the child offset is (unit >> 10) << ((unit & 512) >> 6).
-        // A leaf's low 31 bits are the replacement string's offset in the string table.
         let bytes = Array(mapData)
         func uint32(_ i: Int) -> UInt32 {
             UInt32(bytes[i]) | UInt32(bytes[i + 1]) << 8 | UInt32(bytes[i + 2]) << 16 | UInt32(bytes[i + 3]) << 24
@@ -124,8 +110,6 @@ public struct LLMLinguaXLMTokenizer: Sendable {
         }
         self.edges = edges; self.terminal = terminal
         scores = asset.model.vocab.map(\.score)
-        // The unknown-piece score is the minimum vocabulary score minus 10 (tokenizers' Unigram K_UNK_PENALTY).
-        // The -100 fallback operand precedes the penalty; the vocabulary-count guard above makes that fallback unreachable.
         unknownScore = (scores.min() ?? -100) - 10
     }
 

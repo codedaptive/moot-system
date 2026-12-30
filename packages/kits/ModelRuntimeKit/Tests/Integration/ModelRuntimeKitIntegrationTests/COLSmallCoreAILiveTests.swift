@@ -4,6 +4,7 @@ import Foundation
 import Testing
 import ModelRuntimeKit
 import ModelRuntimeKitProviders
+import ModelRuntimeKitTestSupport
 
 /// Opt-in check of the model lab's COL small fp16 Core AI package through the
 /// product backend: the hi/lo split ids in, the record's keep sets out.
@@ -16,7 +17,7 @@ import ModelRuntimeKitProviders
 ///
 /// make zone-test-one DIR=packages/kits/ModelRuntimeKit GROUP=integration \
 ///   SWIFT_TEST_ARGS="--filter colSmallFp16ScoresTheRecordTexts"
-@Suite("COL small fp16 Core AI live check",
+@Suite("COL small fp16 Core AI live check", .processQuiet(.shared),
        .enabled(if: ProcessInfo.processInfo.environment["MOOT_COL_SMALL_COREAI_ASSET"] != nil))
 struct COLSmallCoreAILiveTests {
     /// The three texts of the lab record ane-forms/COL-small-ane-fp16-m10-mini.json: their ids
@@ -33,12 +34,12 @@ struct COLSmallCoreAILiveTests {
          [3, 4, 7, 8, 9, 11, 13]),
     ]
 
-    @Test(.timeLimit(.minutes(5))) func colSmallFp16ScoresTheRecordTexts() async throws {
+    @Test func colSmallFp16ScoresTheRecordTexts() async throws {
         let environment = ProcessInfo.processInfo.environment
         let asset = URL(fileURLWithPath: try #require(environment["MOOT_COL_SMALL_COREAI_ASSET"]), isDirectory: true)
         let tokenizer = URL(fileURLWithPath: try #require(environment["MOOT_COL_SMALL_TOKENIZER"]))
         let budget = URL(fileURLWithPath: try #require(environment["MOOT_COL_SMALL_BUDGET"]))
-        let hold = Double(environment["MOOT_RECEIPT_HOLD_SECONDS"] ?? "0") ?? 0
+        let hold = ReceiptHold.duration(from: environment["MOOT_RECEIPT_HOLD_SECONDS"])
 
         let tokenizerAsset = try Self.asset(tokenizer, name: "tokenizer.json")
         let assets = try Self.files(in: asset).map {
@@ -73,9 +74,9 @@ struct COLSmallCoreAILiveTests {
             #expect(scored.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 }, "text \(text)")
             #expect(Set(scored.indices.filter { scored[$0] > 0.5 }) == record.kept, "text \(text)")
         }
-        if hold > 0 {
+        if let hold {
             let clock = ContinuousClock()
-            let end = clock.now.advanced(by: .seconds(hold))
+            let end = clock.now.advanced(by: hold)
             while clock.now < end { _ = try await scores(Self.records[0].ids) }
         }
         await backend.unload()

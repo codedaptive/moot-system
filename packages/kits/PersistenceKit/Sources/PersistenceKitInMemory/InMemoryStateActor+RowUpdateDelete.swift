@@ -10,6 +10,7 @@ extension InMemoryStateActor {
     func updateRows(table: String, values: [String: TypedValue], where predicate: StoragePredicate) async throws -> Int {
         let counted = await admitWrite()
         defer { if counted { writeFinished() } }
+        try validateTextPredicate(table: table, predicate: predicate)
         guard let declaration = state.tables[table]?.declaration else {
             throw StorageError.invalidQuery(detail: "update: table \(table) not found")
         }
@@ -52,6 +53,7 @@ extension InMemoryStateActor {
     ) async throws -> Int {
         let counted = await admitWrite()
         defer { if counted { writeFinished() } }
+        try validateTextPredicate(table: table, predicate: predicate)
         guard let declaration = state.tables[table]?.declaration else {
             throw StorageError.invalidQuery(detail: "delete: table \(table) not found")
         }

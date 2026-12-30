@@ -2,16 +2,13 @@
 
 use super::*;
 
-/// Range filters on declared/generated text agree with B-4's byte-order ORDER BY.
-/// Only columns declared as text receive COLLATE: PostgreSQL refuses it on non-collatable types.
-/// A btree index with a different collation does not serve a `COLLATE "C"` range.
-/// Literal predicates are excluded so their SQL matches partial-index DDL.
 pub(super) fn row_where_sql(
     schema: Option<&SchemaDeclaration>,
     table: &str,
     predicate: &StoragePredicate,
     binds: &mut Vec<TypedValue>,
 ) -> StorageResult<String> {
+    crate::error::validate_text_predicate_columns(table, Some(predicate), |c| table_column_type(schema, table, c))?;
     compile_predicate(predicate, binds, &|column| declared_text_column(schema, table, column))
 }
 

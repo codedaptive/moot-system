@@ -1,5 +1,6 @@
+// codechi:test zit
 //! A child that dies, crashes or hits its watchdog, and the breaker. Swift twins: `MootAIChildDeathTests.swift`, `MootAIChildBreakerTests.swift`.
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use crate::{ModelRuntimeBackend, RuntimeClassification, RuntimeFailure};
 use super::test_support::*;
 use super::super::*;
@@ -50,32 +51,23 @@ fn a_write_to_a_child_with_no_reader_is_typed() {
     assert_eq!(mootai.child_launches(), 2);
 }
 
-/// A refusal the engine repeats on every load would have each request start,
-/// load and lose a child. Three children that end with no work answered
-/// between them open the breaker: requests fail at once with
-/// `UnavailableBackend` and start nothing, until the cooldown has passed. A
-/// clock moved back counts as elapsed. Each failed request takes two children:
-/// its first try and its resend. Each child reads its request before it exits,
-/// so the request is always on the pipe when the child ends.
 #[test]
 fn deaths_in_a_row_open_the_breaker() {
     let dir = scratch();
     let clock = TestClock::new();
     let mootai = child_with("next; exit 1", dir.path(), MootAIChildLimits::default(), Some(clock.uptime()), None);
-    let backend = |mootai: &MootAIChild| mootai.backend(&descriptor("p"), None).err().unwrap();
-    assert!(matches!(backend(&mootai), MootAIFailure::InferenceFailed(_)));
-    assert_eq!(mootai.child_launches(), 2);
-    assert_eq!(backend(&mootai), MootAIFailure::Runtime(RuntimeFailure::UnavailableBackend));
+    let backend = |mootai: &MootAIModelChild| mootai.backend(&descriptor("p"), None).err().unwrap();
+    assert!(matches!(backend(&mootai), MootAIFailure::InferenceFailed(ref reason)
+        if reason.starts_with("mootai child died on its last unit (cpu):")));
     assert_eq!(mootai.child_launches(), 3);
     assert_eq!(backend(&mootai), MootAIFailure::Runtime(RuntimeFailure::UnavailableBackend));
     assert_eq!(mootai.child_launches(), 3);
     clock.advance(MootAIChild::COOLDOWN_SECONDS + 1.0);
-    // One child after the cooldown; its death opens the breaker again at once (the count stays past three).
-    assert_eq!(backend(&mootai), MootAIFailure::Runtime(RuntimeFailure::UnavailableBackend));
+    assert!(matches!(backend(&mootai), MootAIFailure::InferenceFailed(_)));
     assert_eq!(mootai.child_launches(), 4);
-    // A clock moved back does not hold the breaker open.
-    clock.advance(-1_000.0);
     assert_eq!(backend(&mootai), MootAIFailure::Runtime(RuntimeFailure::UnavailableBackend));
+    clock.advance(-1_000.0);
+    assert!(matches!(backend(&mootai), MootAIFailure::InferenceFailed(_)));
     assert_eq!(mootai.child_launches(), 5);
 }
 
@@ -96,18 +88,34 @@ fn load_then_abort_opens_the_breaker() {
     assert_eq!(mootai.child_launches(), 3);
 }
 
-/// A load that never answers is ended by the load watchdog, so one wedged
-/// compile cannot hold every other model's requests; a watchdog's kill is the
-/// parent's choice and reports no package.
 #[test]
-fn a_wedged_load_ends_at_its_watchdog_and_reports_nothing() {
+fn a_load_the_child_holds_ends_on_the_childs_answer() {
     let dir = scratch();
+    let root = dir.path();
+    let _release = ReleaseOnDrop(root.join("answer"));
+    frames(&[ack(1, "q")], root, "ack.bin");
     let deaths = DeathLog::default();
-    let mootai = child_with("exec /bin/sleep 30", dir.path(), MootAIChildLimits::new(0, 0, 1), None, Some(&deaths));
-    let start = Instant::now();
-    assert_eq!(mootai.backend(&descriptor("q"), None).err().unwrap(),
-        MootAIFailure::TimedOut("mootai request deadline exceeded".into()));
-    assert!(start.elapsed() < Duration::from_secs(8));
+    let mootai = child_with(r#"next; /usr/bin/touch "$0/loading"; while [ ! -e "$0/answer" ]; do /bin/sleep 0.02; done; /bin/cat "$0/ack.bin"; exec /bin/cat > /dev/null"#,
+        root, MootAIChildLimits::new(0, 0), None, Some(&deaths));
+    let (sent, received) = std::sync::mpsc::channel();
+    let requester = mootai.clone();
+    let caller = std::thread::spawn(move || { let _ = sent.send(requester.backend(&descriptor("q"), None)); });
+    let loading = eventually(|| root.join("loading").exists());
+    let in_flight = mootai.requests_in_flight();
+    let early = received.try_recv();
+    let held = matches!(early, Err(std::sync::mpsc::TryRecvError::Empty));
+    std::fs::write(root.join("answer"), b"").unwrap();
+    let answered = match early {
+        Ok(result) => Ok(result),
+        Err(_) => received.recv_timeout(Duration::from_secs(10)),
+    };
+    let backend = answered.unwrap().unwrap();
+    caller.join().unwrap();
+    assert!(loading);
+    assert_eq!(in_flight, 1);
+    assert!(held);
+    assert_eq!(backend.package_id(), "q");
+    assert_eq!(mootai.child_launches(), 1);
     assert!(deaths.all().is_empty());
 }
 

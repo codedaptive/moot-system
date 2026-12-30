@@ -1,3 +1,4 @@
+// codechi:test zit
 //! R7: each migration operation names its table.
 
 use persistence_kit::schema::{ColumnDeclaration, IndexDeclaration, Migration, SchemaOperation};

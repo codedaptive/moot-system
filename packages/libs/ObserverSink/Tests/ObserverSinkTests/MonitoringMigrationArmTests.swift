@@ -1,9 +1,5 @@
-// MonitoringMigrationArmTests.swift
-//
-// The arm table of open()'s one-time monitoring migration, row by row.
-
 import Testing
-@testable import ObserverSink
+@testable import ObserverSinkSchemaMigrations
 
 @Suite("Monitoring migration arm")
 struct MonitoringMigrationArmTests {

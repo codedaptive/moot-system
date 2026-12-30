@@ -1,3 +1,4 @@
+// codechi:test zit
 use super::*;
 use crate::schema::{ColumnDeclaration, IndexCollation, SchemaOperation};
 use crate::{Column, GeneratedColumn, GeneratedExpression};

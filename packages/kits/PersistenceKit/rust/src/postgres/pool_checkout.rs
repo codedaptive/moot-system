@@ -45,11 +45,10 @@ impl Pool {
                     });
                 }
                 Err(e) => {
-                    // Connection failed — decrement in_use and surface the error.
                     let mut g = self.state.lock().unwrap();
                     g.in_use -= 1;
                     self.condvar.notify_all();
-                    return Err(e);
+                    return Err(e.redacted(&self.secret_forms));
                 }
             }
         }

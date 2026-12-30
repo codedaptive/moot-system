@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Vector 6: a keyless table with triggers keeps its rowids, its trigger log is copied
 //! exactly, and the trigger tripwire can report a difference.
 

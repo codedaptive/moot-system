@@ -73,22 +73,3 @@ fn recreates_the_index_and_returns_the_blocks_error_when_the_block_fails() {
     assert!(matches!(result, Err(StorageError::InvalidQuery { detail }) if detail == "body failure"));
     assert_eq!(index_sql(&path, A).as_deref(), Some("CREATE INDEX \"idx_a\" ON \"items\" (\"a\")"));
 }
-
-#[test]
-fn an_admitted_storage_does_not_heal_until_activated() {
-    let path = scratch_path();
-    open_storage(&path).close().expect("close initial writer");
-    raw(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).execute_batch("DROP INDEX idx_a").expect("simulate crash window");
-    let storage = SqliteStorage::admit(config(&path)).expect("admit").expect("existing estate");
-    storage.open_existing(&schema()).expect("register schema");
-    let mut ran = false;
-    let result = storage.with_indices_dropped(&[A], &mut || { ran = true; Ok(()) });
-    assert!(matches!(&result, Err(StorageError::BackendError { underlying })
-        if underlying == "with_indices_dropped: admitted storage is not activated; call activate()"), "{result:?}");
-    assert!(!ran);
-    assert!(index_sql(&path, A).is_none());
-    storage.activate().expect("activate");
-    assert!(index_sql(&path, A).is_none(), "activation alone must not heal");
-    storage.open(&schema()).expect("open schema after activation");
-    assert!(index_sql(&path, A).is_some());
-}

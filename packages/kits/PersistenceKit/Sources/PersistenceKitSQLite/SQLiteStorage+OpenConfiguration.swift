@@ -89,7 +89,8 @@ extension SQLiteStorage {
             keyHex: keyHex,
             cacheSize: configuration.sqliteCacheSize,
             tempStore: configuration.sqliteTempStore,
-            openedHandle: earlyHandle
+            openedHandle: earlyHandle,
+            synchronous: configuration.sqliteSynchronous
         )
         self.init(
             openedConfiguration: effective, encryptionPending: pending, connection: conn,

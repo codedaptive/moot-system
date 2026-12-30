@@ -1,3 +1,4 @@
+// codechi:test rit
 //! The observe-time verdict on a local change under an outbound authorizer:
 //! a denial retracts an update (delete for every peer) or withholds an
 //! insert; an authorizer ERROR withholds and is reported, never retracted.

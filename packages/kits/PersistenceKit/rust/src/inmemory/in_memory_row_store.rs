@@ -5,7 +5,7 @@ use super::state::State;
 use super::stored_row_key::StoredRowKey;
 use super::table::Table;
 use crate::dataset_store::dataset_sort_cmp;
-use crate::error::{StorageError, StorageResult};
+use crate::error::{validate_text_predicate_columns, StorageError, StorageResult};
 use crate::observer::ObserverHub;
 use crate::predicate::{OrderClause, OrderDirection, StoragePredicate};
 use crate::tx_coordinator::TxCoordinator;
@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 
+mod count_grouped;
 mod delete_impl;
 mod insert_impl;
 mod key_resolution;
@@ -62,6 +63,7 @@ impl InMemoryRowStore {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> StorageResult<Vec<StorageRow>> {
+        validate_text_predicate_columns(table, predicate, |c| state.tables.get(table)?.declaration.declared_column_type(c))?;
         let t = state
             .tables
             .get(table)

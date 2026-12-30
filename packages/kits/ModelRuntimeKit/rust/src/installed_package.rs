@@ -17,10 +17,12 @@ mod json_integer_literal;
 mod is_valid_weights_id;
 mod is_model_package_id;
 mod is_package_path;
-mod is_digest;
 mod pinned_file;
 mod installed_model_package;
 mod installed_model_package_impl;
+mod files_under;
+#[cfg(test)]
+mod files_under_tests;
 mod verify_pinned_file;
 mod streamed_sha256;
 mod regular_files_under;
@@ -38,7 +40,6 @@ pub use installed_model_package::*;
 pub use verify_pinned_file::*;
 pub use streamed_sha256::*;
 pub use regular_files_under::*;
-use is_digest::is_digest;
 #[cfg(test)]
 use sha2::{Digest, Sha256};
 

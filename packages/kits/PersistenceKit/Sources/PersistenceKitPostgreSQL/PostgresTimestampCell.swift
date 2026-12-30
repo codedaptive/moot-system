@@ -60,13 +60,6 @@ struct PostgresTimestampCell: PostgresDecodable {
         return ISO8601.date(epochMilliseconds: millis)
     }
 
-    /// The `storedText` of an out-of-range refusal, byte-identical to Rust's
-    /// (`timestamp_out_of_range_text`): "postgres read failed: timestamp <V>
-    /// is outside 0001-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z",
-    /// where V is `infinity`, `-infinity`, or "<n> microseconds since
-    /// 2000-01-01T00:00:00Z" with the raw stored count. Unlike the other
-    /// read failures it carries the value: the ruling names it, and an
-    /// instant outside 0001-9999 is a timestamp out of range, not row content.
     static func outOfRangeText(microseconds: Int64) -> String {
         let value: String
         switch microseconds {
@@ -95,14 +88,28 @@ struct PostgresTimestampCell: PostgresDecodable {
         guard buffer.readableBytes == 8, let microseconds = buffer.readInteger(as: Int64.self) else {
             throw PostgresDecodingError.Code.failure
         }
-        // Floor division to the millisecond (Swift's `/` truncates toward
-        // zero, so a negative remainder borrows one), then the 2000-01-01
-        // origin moved to the Unix epoch. Int64.min / 1000 plus the origin
-        // stays far inside Int64, so even PostgreSQL's ±infinity (Int64.max
-        // and Int64.min microseconds) cannot overflow here.
-        let (quotient, remainder) = microseconds.quotientAndRemainder(dividingBy: 1000)
-        let sincePostgresEpoch = remainder < 0 ? quotient - 1 : quotient
         self.microseconds = microseconds
-        self.millis = sincePostgresEpoch + PostgresTimestampMillis.postgresEpochMillis
+        self.millis = Self.epochMillis(microseconds: microseconds)
+    }
+
+    static func isOutOfRangeText(_ storedText: String) -> Bool {
+        let prefix = "postgres read failed: timestamp "
+        let suffix = " is outside 0001-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z"
+        guard storedText.hasPrefix(prefix), storedText.hasSuffix(suffix) else { return false }
+        let microseconds: Int64?
+        switch storedText.dropFirst(prefix.count).dropLast(suffix.count) {
+        case "infinity": microseconds = .max
+        case "-infinity": microseconds = .min
+        case let value: microseconds = value.hasSuffix(" microseconds since 2000-01-01T00:00:00Z")
+            ? Int64(value.dropLast(" microseconds since 2000-01-01T00:00:00Z".count)) : nil
+        }
+        guard let microseconds, outOfRangeText(microseconds: microseconds) == storedText else { return false }
+        return !(ISO8601.minRoundTripMilliseconds...ISO8601.maxRoundTripMilliseconds)
+            .contains(epochMillis(microseconds: microseconds))
+    }
+
+    private static func epochMillis(microseconds: Int64) -> Int64 {
+        let (quotient, remainder) = microseconds.quotientAndRemainder(dividingBy: 1000)
+        return (remainder < 0 ? quotient - 1 : quotient) + PostgresTimestampMillis.postgresEpochMillis
     }
 }

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! InMemory refuses a bad table name at open and migrate.
 
 use persistence_kit::schema::{IndexDeclaration, Migration, SchemaOperation};

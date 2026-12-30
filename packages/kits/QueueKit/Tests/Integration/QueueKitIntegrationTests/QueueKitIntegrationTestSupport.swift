@@ -1,24 +1,11 @@
-// QueueKitIntegrationTestSupport.swift
-//
-// Shared setup for QueueKitIntegrationTests: the newestSubmittedAt fixtures
-// and the Filesystem queue shapes with their expected answers.
-
 import Foundation
 import QueueKit
+import QueueKitSharedTestSupport
 import SubstrateTypes
 import Testing
 
 let streamA = StreamID(rawValue: "encode")
 let streamB = StreamID(rawValue: "import")
-
-func job(_ id: String, _ stream: StreamID, _ hlc: HLC) -> Job {
-    Job(id: JobID(rawValue: id), streamID: stream, submittedAt: hlc,
-        priority: 50, payload: Data(id.utf8), extensions: [:])
-}
-
-func stamp(_ physical: Int64, _ logical: Int32, _ node: Int32) -> HLC {
-    HLC(physicalTime: physical, logicalCount: logical, nodeID: node)
-}
 
 enum FilesystemNewestCase: String, CaseIterable, Sendable {
     case emptyStream, newOnly, claimOnly, curOnly, bothMaxInNew, bothMaxInCur, otherStreamIgnored, doneIgnored
@@ -75,5 +62,68 @@ enum FilesystemNewestCase: String, CaseIterable, Sendable {
             try await q.complete(JobID(rawValue: "a1"), status: .done, artifacts: [])
             try await q.write(job("a2", streamA, stamp(100, 0, 1)))
         }
+    }
+}
+
+enum CurListingOperation: String, CaseIterable, Sendable {
+    case complete, release, completeBatch, inFlight, reclaim
+}
+
+enum CurListingState: String, CaseIterable, Sendable {
+    case missing, regularFile
+}
+
+enum CurListingOutcome: Equatable, Sendable {
+    case jobNotFound(String)
+    case completedCount(Int)
+    case inFlightIDs([String])
+    case backendUnavailable
+    case otherError(String)
+}
+
+struct CurListingRow: Sendable, CustomTestStringConvertible {
+    let operation: CurListingOperation
+    let state: CurListingState
+    let expected: CurListingOutcome
+    var directory: String = "cur"
+    var testDescription: String { "\(operation.rawValue) with \(directory)/ \(state.rawValue)" }
+}
+let curListingRows: [CurListingRow] = [
+    CurListingRow(operation: .complete, state: .missing, expected: .jobNotFound("j1")),
+    CurListingRow(operation: .release, state: .missing, expected: .jobNotFound("j1")),
+    CurListingRow(operation: .completeBatch, state: .missing, expected: .completedCount(0)),
+    CurListingRow(operation: .inFlight, state: .missing, expected: .inFlightIDs([])),
+    CurListingRow(operation: .reclaim, state: .missing, expected: .completedCount(0)),
+    CurListingRow(operation: .complete, state: .regularFile, expected: .backendUnavailable),
+    CurListingRow(operation: .release, state: .regularFile, expected: .backendUnavailable),
+    CurListingRow(operation: .completeBatch, state: .regularFile, expected: .backendUnavailable),
+    CurListingRow(operation: .inFlight, state: .regularFile, expected: .backendUnavailable),
+    CurListingRow(operation: .reclaim, state: .regularFile, expected: .backendUnavailable),
+    CurListingRow(operation: .reclaim, state: .missing, expected: .completedCount(0), directory: "claim"),
+    CurListingRow(operation: .reclaim, state: .regularFile, expected: .backendUnavailable, directory: "claim"),
+]
+func run(_ operation: CurListingOperation, on backend: FilesystemBackend) async -> CurListingOutcome {
+    let id = JobID(rawValue: "j1")
+    do {
+        switch operation {
+        case .complete:
+            try await backend.complete(id, status: .done, artifacts: [])
+            return .otherError("complete returned")
+        case .release:
+            try await backend.release(id, session: SessionID.mint())
+            return .otherError("release returned")
+        case .completeBatch:
+            return .completedCount(try await backend.completeBatch([(jobID: id, status: .done)]))
+        case .inFlight:
+            return .inFlightIDs(try await backend.inFlight().map(\.id.rawValue))
+        case .reclaim:
+            return .completedCount(try await backend.reclaimInFlight())
+        }
+    } catch QueueError.jobNotFound(let missing) {
+        return .jobNotFound(missing.rawValue)
+    } catch QueueError.backendUnavailable {
+        return .backendUnavailable
+    } catch {
+        return .otherError("\(error)")
     }
 }

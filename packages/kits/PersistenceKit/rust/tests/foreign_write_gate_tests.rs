@@ -1,13 +1,3 @@
-//! A write from another thread never joins an open transaction bracket.
-//! While thread A's bracket is open, thread B's row,
-//! audit and blob writes through the shared storage wait for A to commit or
-//! roll back and then run on their own, in arrival order. A's own thread still
-//! writes inside A's bracket through any handle on the same storage.
-//!
-//! Cross-backend cases use SQLite (one connection) and InMemory (one
-//! `Mutex<State>` whose rollback restores a whole-state snapshot).
-//! Gate-queue checks require `test-support` to observe the foreign operation
-//! waiting before sampling its completion.
 
 #[cfg(feature = "test-support")]
 use persistence_kit::AuditEvent;

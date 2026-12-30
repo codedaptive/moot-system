@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Production opens and the R-78 pre-mint scan preserve SQLite initialization
 //! refusals as `StorageError::SqliteInitializeFailed` through
 //! `estate_encryption_error` (R-272). These vectors pin that mapping and its
@@ -32,7 +33,7 @@ fn open_refusal_carries_the_pinned_text() {
     assert_eq!(mapped.to_string(), PINNED_REFUSAL_RC21);
     match refusal(mapped) {
         rusqlite::Error::SqliteFailure(code, Some(message)) => {
-            assert_eq!(code.extended_code, rusqlite::ffi::SQLITE_CANTOPEN);
+            assert_eq!(i32::from(code.extended_code), rusqlite::ffi::SQLITE_CANTOPEN);
             assert_eq!(message, PINNED_REFUSAL_RC21);
         }
         other => panic!("expected SQLITE_CANTOPEN with refusal text, got {other:?}"),

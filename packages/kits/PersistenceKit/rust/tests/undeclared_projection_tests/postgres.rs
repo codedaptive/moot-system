@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Projected reads on PostgreSQL refuse an undeclared column on every route.
 
 use crate::common;

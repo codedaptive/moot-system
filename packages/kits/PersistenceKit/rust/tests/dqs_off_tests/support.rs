@@ -67,15 +67,6 @@ pub(super) fn raw_connection(path: &str) -> rusqlite::Connection {
         .expect("raw open")
 }
 
-/// The first column of every row `sql` returns, as text.
-pub(super) fn first_column(conn: &rusqlite::Connection, sql: &str) -> Vec<String> {
-    let mut stmt = conn.prepare(sql).expect("prepare");
-    stmt.query_map([], |r| r.get::<_, String>(0))
-        .expect("query")
-        .map(|r| r.expect("row"))
-        .collect()
-}
-
 /// Probe a read of `items` naming `PROBE`, a declared column the caller has
 /// dropped physically (`drop_probe_column`). Returns `None` when the database
 /// refuses it with `no such column`, and the failure text otherwise.

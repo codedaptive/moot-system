@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Append-only tables: insert allowed, update and delete refused.
 
 use super::*;

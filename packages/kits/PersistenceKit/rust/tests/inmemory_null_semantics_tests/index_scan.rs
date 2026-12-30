@@ -1,3 +1,4 @@
+// codechi:test zit
 //! An indexed column gives the scan's answer for Eq Null and In with a Null member.
 
 use super::*;

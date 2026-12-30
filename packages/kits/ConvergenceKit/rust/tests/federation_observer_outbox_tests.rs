@@ -1,3 +1,4 @@
+// codechi:test rit
 // federation_observer_outbox_tests.rs
 //
 // Force-tests for the observer-driven outbox auto-population.

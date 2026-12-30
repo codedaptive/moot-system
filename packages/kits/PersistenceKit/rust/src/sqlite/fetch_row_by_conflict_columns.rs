@@ -38,7 +38,7 @@ pub(super) fn fetch_row_by_conflict_columns(
         return Ok(None);
     };
     // SQLite can reprepare a cached SELECT on its first step after DDL.
-    let col_names: Vec<String> = row.as_ref().column_names().iter().map(|s| s.to_string()).collect();
+    let col_names: Vec<String> = row.as_ref().column_names().map(|s| s.to_string()).collect();
     let mut result: BTreeMap<String, TypedValue> = BTreeMap::new();
     for (i, name) in col_names.iter().enumerate() {
         let vref = row.get_ref(i).map_err(|e| map_sql_err(e, table))?;

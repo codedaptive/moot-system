@@ -37,4 +37,5 @@ pub struct PostgresStorage {
     pub(super) dataset_schemas: Arc<Mutex<HashMap<String, crate::dataset_store::DatasetSchema>>>,
     pub(super) cache: Option<Arc<CachingRowStore>>,
     pub(super) invalidator: Option<crate::cache_invalidator::CacheInvalidatorRunner>,
+    pub(super) skip_summary_sink: SharedSkipSummarySink,
 }

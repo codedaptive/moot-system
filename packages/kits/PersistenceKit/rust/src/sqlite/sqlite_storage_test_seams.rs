@@ -3,6 +3,17 @@
 use super::*;
 
 impl SqliteStorage {
+    #[cfg(feature = "test-support")]
+    pub fn registered_schema_for_test(&self) -> (Option<SchemaDeclaration>, BTreeMap<String, String>) {
+        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        (inner.schema.clone(), inner.table_kit_ids.clone())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn cache_for_test(&self) -> Option<Arc<CachingRowStore>> {
+        self.cache.clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn cache_invalidator_probe(&self) -> Option<crate::cache_invalidator::InvalidatorProbe> {
         self.invalidator.as_ref().map(|runner| runner.probe())
@@ -77,5 +88,10 @@ impl SqliteStorage {
     #[cfg(any(test, feature = "test-support"))]
     pub fn fail_next_catalog_read_for_test(&self) {
         self.inner.lock().unwrap().fail_next_catalog_read = true;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_skip_summary_sink(&self, sink: Option<Arc<dyn Fn(&str) + Send + Sync>>) {
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).skip_summary_sink = sink;
     }
 }

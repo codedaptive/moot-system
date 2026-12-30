@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Row and blob changes are delivered at commit, in order, once; rollbacks and nested levels discard their own.
 
 use persistence_kit::{BlobEvent, IsolationLevel};

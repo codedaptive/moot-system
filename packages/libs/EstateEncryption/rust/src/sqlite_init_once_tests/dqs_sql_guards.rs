@@ -1,3 +1,4 @@
+// codechi:test zut
 //! S-74: double-quoted string literals are off for DML and DDL after every open, while
 //! single-quoted SQL and quoted identifiers still work.
 
@@ -42,9 +43,8 @@ fn assert_refused_as_unknown_column<T: std::fmt::Debug>(label: &str, outcome: ru
             msg: message,
             ..
         }) => {
-            // The primary code is the low byte of the extended code, as sqlite3_exec reports it.
             assert_eq!(
-                err.extended_code & 0xff,
+                i32::from(err.extended_code) & 0xff,
                 rusqlite::ffi::SQLITE_ERROR,
                 "{label}: refused, but not with the primary code SQLITE_ERROR"
             );

@@ -30,19 +30,7 @@ test-seams = []
 test-features = ["test-init-seam", "test-seams"]
 
 [dependencies]
-# SQLCipher 4.16.0 on SQLite 3.53.1, the same engine the Swift port links.
-# rusqlite's `sqlcipher` feature links the vendored amalgamation that the
-# `sqlcipher` path crate compiles, not a copy that libsqlite3-sys bundles:
-# libsqlite3-sys only requests `-lsqlcipher`. `extern crate sqlcipher;` in
-# src/lib.rs puts the engine on the link line; without the crate that request
-# fails to link or picks up a system libsqlcipher. A crate that reaches
-# `sqlcipher` through a dependency gets the engine with it; any other crate that
-# enables this feature must name it.
-# "modern_sqlite" enables rusqlite's post-3.38 API surface, including the
-# SqlInputError variant that this crate matches on. `bundled` implies it;
-# `sqlcipher` does not, so it is listed explicitly. It also selects libsqlite3-sys's
-# prebuilt bindings file, so no bindgen or libclang runs at build time.
-rusqlite = { version = "0.31", features = ["sqlcipher", "limits", "modern_sqlite"] }
+rusqlite = { workspace = true }
 # The vendored SQLCipher engine (packages/libs/SQLCipher): its build.rs compiles the amalgamation unedited
 # into OUT_DIR/libsqlcipher.a and links it whole (static:+whole-archive) in the sqlcipher crate's rlib,
 # to load it ahead of openssl-sys's bundled libcrypto; it also emits OUT_DIR as the search path for
@@ -50,9 +38,8 @@ rusqlite = { version = "0.31", features = ["sqlcipher", "limits", "modern_sqlite
 sqlcipher = { path = "../../SQLCipher/rust" }
 
 [dev-dependencies]
-# Must match the [dependencies] rusqlite entry exactly: the test and example
-# builds link the same engine as the library.
-rusqlite = { version = "0.31", features = ["sqlcipher", "limits", "modern_sqlite"] }
+rusqlite = { workspace = true }
+sqlcipher = { path = "../../SQLCipher/rust", features = ["test-support"] }
 
 [[test]]
 # The unit-group test program for the modules declared in tests/main.rs, including

@@ -1,3 +1,4 @@
+// codechi:test zit
 // novel_token_tagger_tests.rs — NovelTokenTaggerChoice on Rust
 //
 // Verifies:

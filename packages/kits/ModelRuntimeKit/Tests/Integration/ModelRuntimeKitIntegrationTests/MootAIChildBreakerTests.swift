@@ -4,15 +4,9 @@ import Testing
 @testable import ModelRuntimeKit
 
 /// The breaker: children ended in a row with no work answered between them.
-@Suite("MootAIChild breaker")
+@Suite("MootAIChild breaker", .processQuiet(.shared))
 struct MootAIChildBreakerTests: MootAIChildFixtures {
 
-/// A refusal the engine repeats on every load would have each request start,
-/// hash, load and lose a child. Three children that die with no work answered
-/// between them open the breaker: requests fail at once with
-/// `unavailableBackend` and start nothing, until the cooldown has passed. A
-/// clock moved back counts as elapsed. Each failed request takes two children:
-/// its first try and its resend.
 @Test("three children dead in a row open the breaker until the cooldown passes")
 func deathsInARowOpenTheBreaker() async throws {
     let root = try scratch()
@@ -22,24 +16,22 @@ func deathsInARowOpenTheBreaker() async throws {
     await #expect(throws: MootAIFailure.self) {
         _ = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
     }
-    #expect(await mootai.childLaunches() == 2)
-    await #expect(throws: RuntimeFailure.unavailableBackend) {
-        _ = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
-    }
     #expect(await mootai.childLaunches() == 3)
     await #expect(throws: RuntimeFailure.unavailableBackend) {
         _ = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
     }
     #expect(await mootai.childLaunches() == 3)
     clock.advance(MootAIChild.cooldownSeconds + 1)
-    // One child after the cooldown; its death opens the breaker again at once (the count stays past three).
+    await #expect(throws: MootAIFailure.self) {
+        _ = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
+    }
+    #expect(await mootai.childLaunches() == 4)
     await #expect(throws: RuntimeFailure.unavailableBackend) {
         _ = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
     }
     #expect(await mootai.childLaunches() == 4)
-    // A clock moved back does not hold the breaker open.
     clock.advance(-1_000)
-    await #expect(throws: RuntimeFailure.unavailableBackend) {
+    await #expect(throws: MootAIFailure.self) {
         _ = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
     }
     #expect(await mootai.childLaunches() == 5)

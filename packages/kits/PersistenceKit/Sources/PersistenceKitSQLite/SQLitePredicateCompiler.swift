@@ -79,6 +79,9 @@ enum SQLitePredicateCompiler {
         case .isNotNull(let col):
             try validateSQLIdentifier(col.name)
             return "\"\(col.name)\" IS NOT NULL"
+        case .isText(let col):
+            try validateSQLIdentifier(col.name)
+            return "typeof(\(SQLQuoting.identifier(col.name))) = 'text'"
         case .in(let col, let values):
             try validateSQLIdentifier(col.name)
             if values.isEmpty { return "1=0" }

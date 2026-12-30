@@ -1,8 +1,22 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, fs::File, io::Read, path::Path};
+use std::{collections::BTreeSet, fs::File, io::Read};
 use sha2::{Digest,Sha256};
 
+mod canonical_json;
+mod decode_json;
+mod derived_package_id;
+mod deserialize_bytes;
+mod deserialize_limit;
+mod validate_identity;
 mod model_locations;
+#[cfg(test)]
+mod derived_package_id_tests;
+#[cfg(test)]
+mod deserialize_bytes_tests;
+#[cfg(test)]
+mod deserialize_limit_tests;
+#[cfg(test)]
+mod validate_identity_tests;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuntimeFailure {
@@ -31,7 +45,11 @@ pub enum RuntimePriority { Foreground, Background }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="camelCase")]
-pub struct ModelAsset { pub name: String, pub path: String, pub sha256: String, pub bytes: i64 }
+pub struct ModelAsset {
+    pub name: String, pub path: String, pub sha256: String,
+    #[serde(deserialize_with = "deserialize_bytes::deserialize_bytes")]
+    pub bytes: i64,
+}
 impl ModelAsset {
     /// Builds an asset from its name, path (expected absolute), lowercase hex SHA-256 digest, and size in bytes.
     /// The fields are stored as given; nothing is checked here. `validate_identity` and `validate_assets` perform the checks.
@@ -49,40 +67,16 @@ pub struct ModelPackageDescriptor {
     #[serde(rename="backendABI")]
     pub backend_abi: String, pub adapter_version: String,
     pub supported_task_kinds: BTreeSet<String>, pub languages: BTreeSet<String>,
-    pub input_limit: usize, pub output_limit: usize,
-    pub installed_bytes: i64, pub estimated_peak_bytes: i64,
+    #[serde(deserialize_with = "deserialize_limit::deserialize_limit")]
+    pub input_limit: usize,
+    #[serde(deserialize_with = "deserialize_limit::deserialize_limit")]
+    pub output_limit: usize,
+    #[serde(deserialize_with = "deserialize_bytes::deserialize_bytes")]
+    pub installed_bytes: i64,
+    #[serde(deserialize_with = "deserialize_bytes::deserialize_bytes")]
+    pub estimated_peak_bytes: i64,
 }
 impl ModelPackageDescriptor {
-    /// Returns the package identity: the `raw_digest` of the descriptor's JSON with the `packageID` key omitted and `assets` replaced by entries sorted by name, each reduced to `name`, `sha256` and `bytes`.
-    /// Asset paths are left out of the identity. Returns `UnsupportedPackage` if serialization fails.
-    pub fn derived_package_id(&self) -> Result<String,RuntimeFailure> {
-        let mut value = serde_json::to_value(self).map_err(|_|RuntimeFailure::UnsupportedPackage)?;
-        let object = value.as_object_mut().ok_or(RuntimeFailure::UnsupportedPackage)?;
-        object.remove("packageID");
-        object.remove("packageId");
-        let mut assets = self.assets.clone(); assets.sort_by(|a,b|a.name.cmp(&b.name));
-        let identity_assets:Vec<_>=assets.iter().map(|asset|serde_json::json!({
-            "name":asset.name,"sha256":asset.sha256,"bytes":asset.bytes
-        })).collect();
-        object.insert("assets".into(),serde_json::Value::Array(identity_assets));
-        let bytes = serde_json::to_vec(&value).map_err(|_|RuntimeFailure::UnsupportedPackage)?;
-        Ok(raw_digest(&bytes))
-    }
-    /// Checks the descriptor's internal consistency; any failure returns `UnsupportedPackage`.
-    /// Requires non-empty `checkpoint_revision`, `architecture`, `precision`, `backend_abi`, `adapter_version` and `supported_task_kinds`; `input_limit` and `estimated_peak_bytes` above zero; `installed_bytes` not negative.
-    /// Also requires unique asset names, non-empty asset names, absolute asset paths, asset `bytes` not negative, lowercase hex SHA-256 digests, asset sizes summing (checked; overflow fails) to `installed_bytes`, an empty or lowercase hex `tokenizer_hash`, and `package_id` equal to `derived_package_id()`.
-    pub fn validate_identity(&self) -> Result<(),RuntimeFailure> {
-        if self.checkpoint_revision.is_empty() || self.architecture.is_empty() || self.precision.is_empty()
-            || self.backend_abi.is_empty() || self.adapter_version.is_empty() || self.supported_task_kinds.is_empty()
-            || self.input_limit == 0 || self.estimated_peak_bytes <= 0 || self.installed_bytes < 0
-            || self.assets.iter().map(|asset|&asset.name).collect::<BTreeSet<_>>().len()!=self.assets.len()
-            || self.assets.iter().any(|asset| asset.name.is_empty() || !Path::new(&asset.path).is_absolute()
-                || asset.bytes < 0 || !is_digest(&asset.sha256))
-            || self.assets.iter().try_fold(0i64,|sum,asset|sum.checked_add(asset.bytes))!=Some(self.installed_bytes)
-            || (!self.tokenizer_hash.is_empty() && !is_digest(&self.tokenizer_hash))
-            || self.package_id != self.derived_package_id()? { return Err(RuntimeFailure::UnsupportedPackage); }
-        Ok(())
-    }
     /// Runs `validate_identity`, then reads each asset file at its `path` and checks its size and SHA-256 against the asset. Failure of `validate_identity` returns `UnsupportedPackage`.
     /// Files are streamed in 1 MiB chunks and reading stops with `AssetMismatch` as soon as a file exceeds the declared `bytes`. A file that cannot be opened or read, or whose size or digest differs, returns `AssetMismatch`.
     /// If `tokenizer_hash` is non-empty, some asset whose name contains "tokenizer" (ASCII case-insensitive) must carry that digest, otherwise `AssetMismatch`.
@@ -107,8 +101,11 @@ impl ModelPackageDescriptor {
         }
         Ok(())
     }
+
+    pub(crate) fn has_ascii_identity_sets(&self) -> bool {
+        self.supported_task_kinds.iter().chain(&self.languages).all(|value| value.is_ascii())
+    }
 }
-fn is_digest(value:&str)->bool { value.len()==64 && value.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)) }
 /// Returns the SHA-256 digest of `bytes` as 64 lowercase hex characters, computed by `substrate_kernel::sha256::hash`.
 pub fn raw_digest(bytes:&[u8])->String {
     substrate_kernel::sha256::hash(bytes).iter().map(|b|format!("{b:02x}")).collect()

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Every change reaches a slow subscriber, past 1,024 changes (R-256 item 1).
 
 use persistence_kit::IsolationLevel;

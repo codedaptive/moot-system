@@ -6,7 +6,7 @@ import Testing
 
 /// A stop whose reap is held: a start is refused at once and launches
 /// nothing, and the actor is released within the stop's budget.
-@Suite("MootAIChild held reap")
+@Suite("MootAIChild held reap", .processQuiet(.shared))
 struct MootAIChildReapTests: MootAIChildFixtures {
 
 /// G1 (S-196): a start during a held reap is refused at once with the previous
@@ -21,7 +21,7 @@ func aStartDuringAHeldReapIsRefusedWithThePreviousChildPID() async throws {
         let p = try descriptor("p")
         timing.mark("unload-call")
         let stopBegan = ContinuousClock.now
-        await held.child.unload(packageID: "p")
+        await held.model.unload(packageID: "p")
         timing.mark("unload-return")
         var refusal: Error?
         timing.mark("refused-backend-call")
@@ -43,7 +43,7 @@ func aStartRefusedDuringAHeldReapLaunchesNoChild() async throws {
     try await withHeldReap(timing: timing) { held in
         let p = try descriptor("p")
         timing.mark("unload-call")
-        await held.child.unload(packageID: "p")
+        await held.model.unload(packageID: "p")
         timing.mark("unload-return")
         let launchesBefore = await held.child.childLaunches()
         var refused = false
@@ -89,7 +89,7 @@ func anActorCallDuringAHeldReapReturnsWithinTheBudget() async throws {
 
         let entryDeadline = ContinuousClock.now.advanced(by: .seconds(2))
         let stop = Task.detached {
-            await held.child.unload(packageID: "p")
+            await held.model.unload(packageID: "p")
             stopReturned.withLock { $0 = true }
         }
         while !reapEntered.withLock({ $0 }) && ContinuousClock.now < entryDeadline {

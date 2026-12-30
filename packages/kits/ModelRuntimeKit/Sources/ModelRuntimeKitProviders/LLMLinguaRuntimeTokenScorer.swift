@@ -126,12 +126,9 @@ public struct LLMLinguaRuntimeTokenScorer: TokenScorer {
                     // offsets. Retain the complete source through the declared fallback.
                     throw RuntimeFailure.inferenceFailed
                 }
-                // Microsoft takes an inclusive 511-token content window, then drops
-                // its EOS at the fixed 512 input limit. Every content token remains.
-                // A 511-token window is sent with `truncated_eos` true and no appended EOS.
                 let truncatedEOS = chunkIDs.count == 511
-                let ids = [Int32(bert != nil ? 101 : 3)] + chunkIDs
-                    + (truncatedEOS ? [] : [Int32(bert != nil ? 102 : 3)])
+                let ids = [Int32(bert != nil ? 101 : 0)] + chunkIDs
+                    + (truncatedEOS ? [] : [Int32(bert != nil ? 102 : 2)])
                 let data = try JSONSerialization.data(withJSONObject: ["ids": ids, "truncated_eos": truncatedEOS])
                 let output = try await manager.generate(request: .init(requestID: UUID(), renderedInput: data,
                     maximumOutputTokens: 512, deadline: request.deadline), session: session)

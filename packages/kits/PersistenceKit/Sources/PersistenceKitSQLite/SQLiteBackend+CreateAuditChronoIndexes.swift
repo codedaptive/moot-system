@@ -11,7 +11,7 @@ extension SQLiteBackend {
     /// Create `_storagekit_audit_row_chrono` and `_storagekit_audit_chrono` if
     /// absent. Does nothing when `main` holds no `_storagekit_audit` base
     /// table. Every SQLite error propagates.
-    func createAuditChronoIndexes() throws {
+    package func createAuditChronoIndexes() throws {
         guard try mainHasBaseTable("_storagekit_audit") else { return }
         try connection.exec(SQLiteSchema.auditIndexSQL)
         try connection.exec(SQLiteSchema.auditHLCIndexSQL)

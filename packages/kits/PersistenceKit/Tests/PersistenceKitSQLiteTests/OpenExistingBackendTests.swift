@@ -1,11 +1,5 @@
-// OpenExistingBackendTests.swift
-//
-// Read-only registration (`openExisting(schema:)`) on SQLite. The legacy layout is
-// created by a `.custom` hop, and one row is inserted by a second hop. Kit `legacy`
-// is then stamped at the version under test. A second store over the same file calls
-// `openExisting` with a declaration of that layout, and must register it without any
-// DDL, any ledger write, or any new `_storagekit_*` table.
-
+import PersistenceKitConformance
+import PersistenceKitSQLiteTestSupport
 import Foundation
 import PersistenceKit
 import PersistenceKitSQLite
@@ -39,9 +33,7 @@ struct OpenExistingSQLiteTests {
         await storage.close()
     }
 
-    /// A missing ledger reads as version zero, without creating it. A positive
-    /// declared version therefore requires migration, rather than a backend error.
-    @Test(arguments: [0, 1]) func openExistingWithoutLedgerUsesVersionZero(version: Int) async throws {
+    @Test(arguments: [0, 1]) func openExistingWithoutLedgerRefusesTheLayoutAtZero(version: Int) async throws {
         let url = PersistenceScratchDirectory.url("no-ledger.sqlite")
         try executeRawFixtureSQL(openExistingCreateLegacy, at: url)
         let storage = try makePlaintextSQLiteStorage(url)
@@ -51,11 +43,7 @@ struct OpenExistingSQLiteTests {
             try await storage.openExisting(schema: SchemaDeclaration(
                 kitID: "k", version: version, tables: version == 0 ? [] : [openExistingLegacyTable]))
         }
-        if version == 0 {
-            #expect(error == nil)
-        } else {
-            #expect(error == .constraintViolation(detail: "frozen schema requires migration: k"))
-        }
+        #expect(error == .storageLayoutRequiresMigration(storedVersion: 0, currentVersion: 1))
         #expect(try openExistingTableList(at: url) == before)
         await storage.close()
     }
@@ -83,6 +71,7 @@ struct OpenExistingSQLiteTests {
         let url = PersistenceScratchDirectory.url("corrupt-ledger-version.sqlite")
         try executeRawFixtureSQL("""
             CREATE TABLE _storagekit_migrations (kit_id TEXT PRIMARY KEY, version INTEGER);
+            INSERT INTO _storagekit_migrations VALUES ('persistence-kit-layout', 1);
             INSERT INTO _storagekit_migrations VALUES ('k', 'not-an-integer');
             """, at: url)
         let storage = try makePlaintextSQLiteStorage(url)
@@ -99,8 +88,6 @@ struct OpenExistingSQLiteTests {
         await storage.close()
     }
 
-    /// Only a table named `_storagekit_migrations` is a ledger. A view of that
-    /// name is a missing ledger, so the kit is at version zero.
     @Test func openExistingTreatsALedgerViewAsAMissingLedger() async throws {
         let url = PersistenceScratchDirectory.url("ledger-view.sqlite")
         try executeRawFixtureSQL(
@@ -109,7 +96,7 @@ struct OpenExistingSQLiteTests {
         let error = await thrownStorageError {
             try await storage.openExisting(schema: SchemaDeclaration(kitID: "k", version: 1, tables: []))
         }
-        #expect(error == .constraintViolation(detail: "frozen schema requires migration: k"))
+        #expect(error == .storageLayoutRequiresMigration(storedVersion: 0, currentVersion: 1))
         await storage.close()
     }
 
@@ -123,12 +110,9 @@ struct OpenExistingSQLiteTests {
             let made = "2024-01-02T03:04:05.000Z"
             let expectedDate = try #require(ISO8601.date(from: made))
             let setup = try makePlaintextSQLiteStorage(url)
-            try await setup.open(schema: SchemaDeclaration(kitID: "legacy", version: 1, tables: [], migrations: [
-                Migration(fromVersion: 0, toVersion: 1, operations: [
-                    .custom(sqlite: "CREATE TABLE legacy (id TEXT PRIMARY KEY, made TEXT); "
-                        + "INSERT INTO legacy VALUES ('row-1', '\(made)')", postgresql: ""),
-                ]),
-            ]))
+            try await setup.seedLegacy(
+                version: 1, create: "CREATE TABLE legacy (id TEXT PRIMARY KEY, made TEXT)",
+                seed: "INSERT INTO legacy VALUES ('row-1', '\(made)')")
             await setup.close()
 
             let storage = try makePlaintextSQLiteStorage(url)

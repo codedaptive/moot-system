@@ -11,9 +11,15 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 
+mod inmemory_run_admitted_ladder;
+#[cfg(test)]
+mod inmemory_run_admitted_ladder_tests;
 mod storage_impl;
+#[cfg(test)]
+mod storage_impl_open_existing_tests;
 mod storage_introspection_impl;
 mod storage_transaction_impl;
+pub use inmemory_run_admitted_ladder::inmemory_run_admitted_ladder;
 
 // ----- public storage type -----
 

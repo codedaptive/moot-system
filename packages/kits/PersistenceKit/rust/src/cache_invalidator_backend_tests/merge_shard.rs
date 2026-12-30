@@ -1,3 +1,4 @@
+// codechi:test zit
 //! B-14 wiring tests: `merge_shard` evicts the storage's own hot tier (F-8, K-397).
 
 use super::support_backends::{cache_on, sqlite_config, sqlite_config_at};

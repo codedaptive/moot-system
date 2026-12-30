@@ -44,7 +44,7 @@ pub(super) fn open_table(
         Shape::Declared => {
             let name = names.of(DECLARED);
             let table = TableDeclaration::new(name.as_str(), columns(row_id), vec![]);
-            let schema = SchemaDeclaration::new(KIT, 1, vec![table]).with_indices(indices);
+            let schema = SchemaDeclaration::new(name.as_str(), 1, vec![table]).with_indices(indices);
             ok(failures, &format!("{label}: open"), storage.open(&schema))?;
             Some(name)
         }

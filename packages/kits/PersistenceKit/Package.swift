@@ -34,6 +34,7 @@ let package = Package(
     ],
     products: [
         .library(name: "PersistenceKit", targets: ["PersistenceKit"]),
+        .library(name: "PersistenceKitSchemaMigrations", targets: ["PersistenceKitSchemaMigrations"]),
         .library(name: "PersistenceKitInMemory", targets: ["PersistenceKitInMemory"]),
         .library(name: "PersistenceKitSQLite", targets: ["PersistenceKitSQLite"]),
         .library(name: "PersistenceKitPostgreSQL", targets: ["PersistenceKitPostgreSQL"]),
@@ -81,15 +82,12 @@ let package = Package(
         .package(name: "IntellectusLib", path: "../../libs/IntellectusLib"),
     ],
     targets: [
-        // Core protocols and types.
         .target(
             name: "PersistenceKit",
             dependencies: [
+                .product(name: "EstateEncryption", package: "EstateEncryption"),
                 .product(name: "MootProductIdentity", package: "MootProductIdentity"),
                 "SubstrateTypes",
-                // IntellectusLib: reportStorageStats.swift emits storage-health
-                // metrics via Intellectus.report(_:). Zero cost when monitoring is
-                // disabled (the default). Authority: in-repository dependency direction.
                 "IntellectusLib",
             ],
             path: "Sources/PersistenceKit"
@@ -154,7 +152,37 @@ let package = Package(
             path: "Sources/PersistenceKitReplication"
         ),
 
-        // Tests.
+        .target(
+            name: "PersistenceKitSchemaMigrations",
+            dependencies: [
+                "PersistenceKitInMemory",
+                "PersistenceKit", "PersistenceKitSQLite", "PersistenceKitPostgreSQL",
+                .product(name: "PostgresNIO", package: "postgres-nio"),
+            ],
+            path: "Sources/PersistenceKitSchemaMigrations"
+        ),
+        .target(
+            name: "PersistenceKitSchemaMigrationsTestSupport",
+            dependencies: [
+                "PersistenceKitSchemaMigrations", "PersistenceKit", "PersistenceKitSQLite",
+                "PersistenceKitTestSupport", "PersistenceKitSQLiteConfig", "SubstrateTypes",
+                .product(name: "SQLCipher", package: "SQLCipher"),
+            ],
+            path: "Tests/PersistenceKitSchemaMigrationsTestSupport",
+            resources: [.copy("../Conformance")]
+        ),
+        .testTarget(
+            name: "PersistenceKitSchemaMigrationsTests",
+            dependencies: [
+                "PersistenceKitInMemory",
+                "PersistenceKitSchemaMigrationsTestSupport",
+                "PersistenceKitSchemaMigrations", "PersistenceKit", "PersistenceKitPostgreSQL",
+                "PersistenceKitSQLite", "PersistenceKitSQLiteTestSupport", "PersistenceKitTestSupport",
+                "PersistenceKitSQLiteConfig", .product(name: "SQLCipher", package: "SQLCipher"),
+                "PersistenceKitPostgreSQLTestSupport", "PersistenceKitConformance", "SubstrateTypes",
+            ],
+            path: "Tests/PersistenceKitSchemaMigrationsTests"
+        ),
         .testTarget(
             name: "PersistenceKitTests",
             dependencies: ["PersistenceKit", "SubstrateTypes"],
@@ -177,6 +205,7 @@ let package = Package(
         .target(
             name: "PersistenceKitSQLiteTestSupport",
             dependencies: [
+                .product(name: "SQLCipher", package: "SQLCipher"),
                 "PersistenceKit",
                 "PersistenceKitSQLite",
                 .product(name: "EstateEncryption", package: "EstateEncryption"),
@@ -186,7 +215,7 @@ let package = Package(
         .target(
             name: "PersistenceKitPostgreSQLTestSupport",
             dependencies: [
-                "PersistenceKit",
+                "PersistenceKit", "SubstrateTypes",
                 "PersistenceKitPostgreSQL",
                 .product(name: "PostgresNIO", package: "postgres-nio"),
             ],
@@ -289,9 +318,11 @@ if ProcessInfo.processInfo.environment["GROUP"] == "integration" {
     package.targets.append(.testTarget(
         name: "PersistenceKitIntegrationTests",
         dependencies: [
+            "PersistenceKitSchemaMigrationsTestSupport", "PersistenceKitSQLiteConfig", "SubstrateTypes",
             "PersistenceKit", "PersistenceKitSQLite", "PersistenceKitTestSupport",
             "PersistenceKitSQLiteTestSupport",
             "PersistenceKitPostgreSQL", "PersistenceKitPostgreSQLTestSupport",
+            "PersistenceKitConformance", "PersistenceKitSchemaMigrations",
             .product(name: "SQLCipher", package: "SQLCipher"),
         ],
         path: "Tests/Integration/PersistenceKitIntegrationTests"

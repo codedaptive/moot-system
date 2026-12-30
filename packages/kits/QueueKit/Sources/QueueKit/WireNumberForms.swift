@@ -4,16 +4,10 @@
 
 import Foundation
 
-/// The numbers of one JSON document, by position: for each value that is a
-/// container or a number, the first occurrence at its coding path. Built by
-/// `WireJSONScan.scan(_:)`, handed to one JSONDecoder call through its
-/// `userInfo`, and read by `CodableValue.init(from:)`.
-///
 /// `@unchecked Sendable`: `userInfo` values must be Sendable. An instance is
 /// created for one `decode` call, which runs synchronously on one thread, and
 /// is never shared; its lookup cache is mutated only during that call.
 final class WireNumberForms: @unchecked Sendable {
-    /// The `userInfo` key `CodableValue` reads the forms from.
     static let userInfoKey = CodingUserInfoKey(rawValue: "QueueKit.wireNumberForms")!
 
     enum Member: Hashable {
@@ -29,23 +23,16 @@ final class WireNumberForms: @unchecked Sendable {
     enum Slot {
         /// A container, by node id.
         case container(Int)
-        /// A number; `text` is nil when it was written as an integer, else
-        /// the number as written.
-        case number(text: String?)
+        case number(text: String)
+        case other
     }
 
-    /// How many values the map holds (containers, fractional numbers, numbers
-    /// that are object members).
     var recordedCount: Int { slots.count }
 
     /// The node id of the root container, nil when the root is a scalar.
     let root: Int?
     /// Whether each node id is an array (else an object).
     let isArray: [Bool]
-    /// The first value recorded at each edge: containers, fractional numbers,
-    /// and numbers that are object members. Strings, literals, and integral
-    /// array elements are not recorded; an unrecorded number reads as
-    /// written-as-integer.
     let slots: [Edge: Slot]
 
     /// The containers resolved by the previous lookup, root first.
@@ -95,14 +82,20 @@ final class WireNumberForms: @unchecked Sendable {
     /// False when the number at `path` was written with a fraction or an
     /// exponent; true when it was written as an integer or is unknown.
     func writtenAsInteger(at path: [CodingKey]) -> Bool {
-        if case .number(text: .some)? = slot(at: path) { return false }
-        return true
+        fractionalText(at: path) == nil
+    }
+
+    func numberText(at path: [CodingKey]) -> String? {
+        guard case .number(let text)? = slot(at: path) else { return nil }
+        return text
     }
 
     /// The text of the number at `path` when it was written with a fraction
     /// or an exponent.
     func fractionalText(at path: [CodingKey]) -> String? {
-        if case .number(let text?)? = slot(at: path) { return text }
-        return nil
+        guard let text = numberText(at: path),
+              text.utf8.contains(where: { $0 == 0x2E || $0 == 0x65 || $0 == 0x45 })
+        else { return nil }
+        return text
     }
 }

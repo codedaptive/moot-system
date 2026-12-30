@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Fence read and outbox delete errors at push, enqueue and observer capture.
 
 use super::fixtures::*;

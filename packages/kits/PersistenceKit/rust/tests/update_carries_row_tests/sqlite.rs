@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The update carries the row on SQLite: keyed tables, transactions, text keys, generated columns.
 
 use crate::common::uncached_sqlite_storage;

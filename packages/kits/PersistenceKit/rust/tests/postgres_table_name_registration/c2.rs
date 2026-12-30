@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The PostgreSQL C2 vectors.
 
 use persistence_kit::schema::{ColumnDeclaration, SchemaOperation};

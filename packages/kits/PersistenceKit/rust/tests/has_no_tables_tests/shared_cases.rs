@@ -1,13 +1,7 @@
-//! The trait default and the forwarding wrappers, across backends.
-
+// codechi:test zit
 use super::*;
 
-// ─────────────────────────────────────────────────────────────────
-// The default and the forwarding wrappers. Cross-backend.
-// ─────────────────────────────────────────────────────────────────
 
-/// A conformer that does not implement this fact reports `has_no_tables` as
-/// `FeatureGated("hasNoTables")`.
 #[test]
 fn default_is_feature_gated() {
     let conformer = MinimalConformer::new();
@@ -17,9 +11,6 @@ fn default_is_feature_gated() {
     );
 }
 
-/// The wrappers answer from their inner store, not with the trait default: an
-/// exact `true` and `false` come through with a query fault armed, and an inner
-/// catalog error comes through as `BackendError`.
 #[cfg(feature = "test-support")]
 #[test]
 fn wrappers_forward_facts_and_errors() {

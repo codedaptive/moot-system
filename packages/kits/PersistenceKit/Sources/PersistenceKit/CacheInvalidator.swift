@@ -1,28 +1,3 @@
-// CacheInvalidator.swift
-//
-// Invalidates a `CachingRowStore` from backing-store change events. In Swift,
-// B-13 synchronous write-path invalidation covers row writes, transaction ends,
-// schema evolution (migrate, open-time migration and SQLite replayLadder) and
-// SQLite shard merges (mergeShard). Transaction ends, schema evolution and merges
-// evict all present entries of the storage's own cache on success and failure.
-// A first open has an empty cache (a no-op). Schema evolution and merge emit no
-// TableChange; other observers are not notified. B-14 is the second line of
-// defence for bypass writes; it runs asynchronously. Dataset appendRows is covered
-// by B-14 on all backends; PostgreSQL also awaits synchronous cache eviction before
-// returning. The public-write claim stays narrowed (K-428): dropDataset emits no
-// TableChange on any backend and does not evict the row-store cache.
-//
-// before init returns. The public initializer instead registers the specified
-// table subscriptions synchronously. A detached root `Task` consumes the
-// streams through one child task per stream.
-// Cancellation (via `cancel()` or `deinit`) cancels the root task, which
-// propagates cancellation to every child and stops all observations.
-//
-// Each child records a consumed change after its eviction completes. Package
-// tests await a count of those through `waitForConsumedChanges`, which is
-// bounded by a timeout and ends early on task cancellation or when the root
-// task ends.
-
 import Foundation
 
 /// Drives invalidation of a `CachingRowStore` from backing-store change events.

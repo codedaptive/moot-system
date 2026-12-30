@@ -1,3 +1,4 @@
+// codechi:test zut
 //! What `migrate` preserves and reports: sensitivity tiers, the trash seam, the swap
 //! outcome, the headline-count failure and a dropped index.
 

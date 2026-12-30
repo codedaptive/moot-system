@@ -25,20 +25,6 @@ private let madeText = "2026-03-04T05:06:07.000Z"
 private let createLegacy = "CREATE TABLE legacy (id TEXT PRIMARY KEY, made TEXT)"
 private let seedLegacy = "INSERT INTO legacy (id, made) VALUES ('\(legacyID.uuidString)', '\(madeText)')"
 
-/// The raw setup under kit `legacy` at version 3: the hops are raw SQL, so the
-/// setup store declares no table.
-private let legacySetup = SchemaDeclaration(
-    kitID: "legacy", version: 3, tables: [],
-    migrations: [
-        Migration(fromVersion: 0, toVersion: 1, operations: [
-            .custom(sqlite: createLegacy, postgresql: createLegacy),
-        ]),
-        Migration(fromVersion: 1, toVersion: 2, operations: [
-            .custom(sqlite: seedLegacy, postgresql: seedLegacy),
-        ]),
-        Migration(fromVersion: 2, toVersion: 3, operations: []),
-    ])
-
 /// `legacy(id uuid, made timestamp)` as the registering store declares it.
 private func legacySchema(version: Int) -> SchemaDeclaration {
     SchemaDeclaration(
@@ -56,7 +42,7 @@ struct OpenExistingCacheSQLiteTests {
     private func writeLegacyEstate(_ url: URL) async throws {
         let setup = try SQLiteStorage(configuration: EstateConfiguration(
             estateID: UUID(), backend: .sqlite(url: url, busyTimeout: 5.0), cacheConfig: .disabled))
-        try await setup.open(schema: legacySetup)
+        try await setup.seedLegacy(version: 3, create: createLegacy, seed: seedLegacy)
         await setup.close()
     }
 

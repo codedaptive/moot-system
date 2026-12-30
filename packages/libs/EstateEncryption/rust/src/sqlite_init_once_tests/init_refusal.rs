@@ -1,3 +1,4 @@
+// codechi:test zut
 //! T1 to T7: a recorded initialization failure refuses every routed open, unchanged and
 //! without creating a file.
 

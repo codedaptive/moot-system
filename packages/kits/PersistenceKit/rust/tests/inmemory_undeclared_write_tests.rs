@@ -1,3 +1,4 @@
+// codechi:test zit
 //! InMemory refuses update and delete on a table it does not hold (K-536).
 //!
 //! InMemory's row store addresses only the tables of the opened declaration;

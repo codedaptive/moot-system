@@ -8,5 +8,5 @@ pub(crate) fn key_pragma_failure(context: &str, error: &rusqlite::Error) -> Stri
         rusqlite::Error::SqlInputError { error, msg, .. } => (error, msg.as_str()),
         _ => return format!("{context}PRAGMA key failed: key pragma execution failed; rc=unavailable extended=unavailable"),
     };
-    format!("{context}PRAGMA key failed: {message}; rc={} extended={}", code.extended_code & 0xff, code.extended_code)
+    format!("{context}PRAGMA key failed: {message}; rc={} extended={}", i32::from(code.extended_code) & 0xff, i32::from(code.extended_code))
 }

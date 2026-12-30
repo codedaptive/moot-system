@@ -9,7 +9,7 @@ use super::*;
 /// TEXT|REAL|BLOB|NULL", the text the Swift port uses), as is an integer
 /// outside `i32` and every statement error (a ledger table without a
 /// `version` column fails to prepare). Nothing is coerced to 0 or truncated.
-pub(super) fn sqlite_ledger_row_version(conn: &Connection, kit_id: &str) -> StorageResult<Option<i32>> {
+pub fn sqlite_ledger_row_version(conn: &Connection, kit_id: &str) -> StorageResult<Option<i32>> {
     let stored = conn
         .query_row(
             r#"SELECT "version" FROM "_storagekit_migrations" WHERE "kit_id" = ?"#,

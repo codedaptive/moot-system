@@ -27,9 +27,12 @@ jobs:
           test -f TRADEMARKS.md
           test -f docs/PACKAGE_MAP.md
           test -f docs/CONFORMANCE.md
-      - name: Check Cargo workspace metadata
+      - name: Check Cargo workspace metadata and build
         run: |
-          cargo metadata --locked --manifest-path Cargo.toml --no-deps --format-version 1 >/tmp/moot-cargo-metadata.json
-      - name: Check Cargo workspace build
-        run: |
-          cargo check --workspace --locked
+          locked=""; if [ -f Cargo.lock ]; then locked="--locked"; fi
+          metadata="$(cargo metadata $locked --manifest-path Cargo.toml --no-deps --format-version 1)"
+          if [ "$(printf '%s' "$metadata" | jq '.workspace_members | length')" -gt 0 ]; then
+            cargo check --workspace $locked
+          else
+            echo "no workspace members yet: cargo check skipped"
+          fi

@@ -1,3 +1,4 @@
+// codechi:test rit
 //! QUEUEKIT_SPEC "Retained operational checkpoints": `has_checkpoint` is one
 //! limit-1 probe that reads no payload, for the stream-qualified key and the
 //! legacy bare id alike. A recording row store sits between the checkpoint

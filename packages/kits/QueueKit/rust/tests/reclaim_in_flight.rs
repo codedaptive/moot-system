@@ -1,55 +1,11 @@
-// reclaim_in_flight.rs — integration tests for
-//
-// Success criteria:
-//      cur rows reset for the named stream.
-//   2. state after reclaim: reclaimed rows become "new" and are claimable again.
-//      "dreaming" cur rows.
-//   4. empty queue: returns 0 when no cur rows exist for the stream.
-//      PersistenceKitBackend and returns the correct count.
-//   6. done rows untouched: reclaim does NOT reset "done" rows.
-
-use queuekit::{HLC, Job, JobId, ObservationStatus, QueueBackend, StreamId};
-use serde_json::Map;
-use std::sync::Arc;
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-fn make_job(seq: u64, stream: &str) -> Job {
-    Job {
-        id: JobId(format!("job-{:04}-{}", seq, stream)),
-        stream_id: StreamId(stream.to_string()),
-        submitted_at: HLC {
-            physical_time: 1_700_000_000_000 + seq as i64,
-            logical_count: 0,
-            node_id: 1,
-        },
-        priority: 50,
-        payload: format!("payload-{}", seq).into_bytes(),
-        extensions: Map::new(),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// PersistenceKitBackend tests (requires --features persistencekit)
-// ---------------------------------------------------------------------------
+// codechi:test rit
+#[cfg(feature = "persistencekit")]
+use queuekit::{ObservationStatus, QueueBackend, StreamId};
 
 #[cfg(feature = "persistencekit")]
 mod pk {
+    use crate::kit_job_support::{make_backend, make_job};
     use super::*;
-    use persistence_kit::{BackendConfiguration, EstateConfiguration};
-    use persistence_kit::inmemory::InMemoryStorage;
-    use queuekit::persistencekit::PersistenceKitBackend;
-
-    fn make_backend() -> PersistenceKitBackend {
-        let cfg = EstateConfiguration::new(uuid::Uuid::new_v4(), BackendConfiguration::InMemory);
-        let storage = Arc::new(InMemoryStorage::new(cfg));
-        PersistenceKitBackend::open_schema(storage.as_ref()).expect("open_schema");
-        PersistenceKitBackend::new(storage)
-    }
-
-    // ── 1. Reclaim count ─────────────────────────────────────────────────────
 
     #[test]
     fn reclaim_count_accurate() {
@@ -160,28 +116,11 @@ mod pk {
     }
 }
 
-// ---------------------------------------------------------------------------
-// QueueKit facade tests (requires --features persistencekit)
-// ---------------------------------------------------------------------------
-
 #[cfg(feature = "persistencekit")]
 mod facade_tests {
-    use super::*;
-    use persistence_kit::{BackendConfiguration, EstateConfiguration};
-    use persistence_kit::inmemory::InMemoryStorage;
-    use queuekit::persistencekit::PersistenceKitBackend;
-    use queuekit::QueueKit;
+    use crate::kit_job_support::{make_job, make_kit};
+    use super::StreamId;
 
-    fn make_kit() -> QueueKit<PersistenceKitBackend> {
-        let cfg = EstateConfiguration::new(uuid::Uuid::new_v4(), BackendConfiguration::InMemory);
-        let storage = Arc::new(InMemoryStorage::new(cfg));
-        PersistenceKitBackend::open_schema(storage.as_ref()).expect("open_schema");
-        let backend = PersistenceKitBackend::new(storage);
-        QueueKit::new(backend)
-    }
-
-    // Wall-clock epoch seconds for the drain telemetry timestamp (infrastructure,
-    // not the deterministic engine).
     fn now_secs() -> f64 {
         use std::time::{SystemTime, UNIX_EPOCH};
         SystemTime::now()
@@ -205,29 +144,4 @@ mod facade_tests {
         assert_eq!(n, 2);
     }
 
-    // ── 7. live_jobs: the stream's claimed and pending jobs ──────────────────
-
-    /// live_jobs returns the stream's cur and new rows and nothing from other
-    /// streams; the facade routes to the same backend.
-    #[test]
-    fn live_jobs_are_cur_and_new_of_the_stream() {
-        let kit = make_kit();
-        let backend = kit.backend();
-        let encode = StreamId("encode".to_string());
-        let dreaming = StreamId("dreaming".to_string());
-
-        backend.write(&make_job(1, "encode")).unwrap();
-        backend.write(&make_job(2, "encode")).unwrap();
-        backend.write(&make_job(3, "dreaming")).unwrap();
-        backend.drain_available(100_000).unwrap(); // all three → cur
-        backend.write(&make_job(4, "encode")).unwrap(); // pending
-
-        let mut ids: Vec<String> =
-            backend.live_jobs(&encode).unwrap().into_iter().map(|j| j.id.0).collect();
-        ids.sort();
-        assert_eq!(ids, vec!["job-0001-encode", "job-0002-encode", "job-0004-encode"]);
-
-        assert_eq!(kit.live_jobs(&encode).unwrap().len(), 3);
-        assert_eq!(kit.live_jobs(&dreaming).unwrap().len(), 1);
-    }
 }

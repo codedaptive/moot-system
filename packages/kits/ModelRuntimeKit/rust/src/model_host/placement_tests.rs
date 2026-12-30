@@ -1,3 +1,4 @@
+// codechi:test zit
 use super::*;
 use ModelComputeUnit::*;
 
@@ -21,6 +22,22 @@ fn a_placement_crosses_the_wire_with_the_swift_keys() {
     let on = ModelPlacement { fallback_reason: None, unit: NeuralEngine, ..placement };
     assert_eq!(serde_json::to_value(&on).unwrap().get("fallbackReason"), None);
     assert_eq!(on.to_string(), "llmlingua: requested neural-engine, loaded on neural-engine");
+}
+
+#[test]
+fn record_for_keeps_the_latest_placement_per_model_and_start_unit() {
+    let record = ModelPlacements::default();
+    let placement = |model: &str, unit| ModelPlacement {
+        model: model.into(), requested_unit: NeuralEngine, unit, fallback_reason: None,
+    };
+    for (model, start, unit) in [
+        ("z", None, Cpu), ("a", Some(Cpu), Cpu), ("a", Some(Gpu), Gpu),
+        ("a", None, NeuralEngine), ("a", Some(Gpu), Cpu), ("a", Some(NeuralEngine), Gpu),
+    ] {
+        record.record_for(placement(model, unit), start);
+    }
+    assert_eq!(record.all(), [placement("a", Gpu), placement("a", Cpu),
+        placement("a", Cpu), placement("z", Cpu)]);
 }
 
 #[test]

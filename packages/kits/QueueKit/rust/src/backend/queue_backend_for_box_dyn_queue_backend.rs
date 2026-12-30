@@ -43,6 +43,9 @@ impl QueueBackend for Box<dyn QueueBackend> {
     ) -> Result<usize, QueueError> {
         (**self).complete_batch(completions)
     }
+    fn release(&self, job_id: &JobId, session: &SessionId) -> Result<(), QueueError> {
+        (**self).release(job_id, session)
+    }
     fn in_flight(&self) -> Result<Vec<Job>, QueueError> {
         (**self).in_flight()
     }
@@ -98,6 +101,13 @@ impl QueueBackend for Box<dyn QueueBackend> {
     }
     fn watch(&self, handler: WatchHandler) -> Result<(), QueueError> {
         (**self).watch(handler)
+    }
+    fn claim_pass(
+        &self,
+        stream: Option<&StreamId>,
+        limit: usize,
+    ) -> Result<Option<Vec<(Job, SessionId)>>, QueueError> {
+        (**self).claim_pass(stream, limit)
     }
     fn as_any(&self) -> &dyn Any {
         (**self).as_any()

@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn apply_migration_operation(
+pub fn apply_migration_operation(
     conn: &rusqlite::Connection,
     schema: &SchemaDeclaration,
     op: &crate::schema::SchemaOperation,

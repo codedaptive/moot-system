@@ -1,3 +1,4 @@
+// codechi:test zit
 //! B-14 wiring tests: close and drop stop the invalidator and release the cache.
 
 use super::support_backends::{cache_on, sqlite_config, inmemory_config, fixture, Backend};

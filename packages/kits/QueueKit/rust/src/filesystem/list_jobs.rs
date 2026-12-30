@@ -1,18 +1,15 @@
 // list_jobs: the decodable jobs in one maildir directory, in name order.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::Path;
 
+use super::frontier_entries;
 use crate::error::QueueError;
 use crate::job::{Job, StreamId};
 
-pub(super) fn list_jobs(dir: &PathBuf, stream_id: Option<&StreamId>) -> Result<Vec<Job>, QueueError> {
+pub(super) fn list_jobs(dir: &Path, stream_id: Option<&StreamId>) -> Result<Vec<Job>, QueueError> {
     let mut jobs: Vec<Job> = vec![];
-    if !dir.exists() { return Ok(jobs); }
-    let mut entries: Vec<String> = fs::read_dir(dir).map_err(QueueError::from)?
-        .filter_map(Result::ok)
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
+    let mut entries = frontier_entries(dir, "list_jobs")?;
     entries.sort();
     for entry in entries {
         if entry.ends_with(".signal") { continue; }

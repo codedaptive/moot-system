@@ -3,7 +3,8 @@ QUEUEKIT_SPEC C-7. The drain does not meet I-3 or B-2: it claims with a direct
 new/ to cur/ rename and has no limit, no reclaim and no stream-scoped drain.
 That is the known Python divergence recorded in QUEUEKIT_SPEC § 7.
 
-POSIX maildir. Atomic no-replace rename is the sole coordination primitive.
+POSIX maildir. Jobs move by atomic no-replace rename; the drain lease
+(acquire_drain_lease) by rename-replace.
 Zero required external dependencies (stdlib only). `watch()` uses a
 polling loop; `watchdog` is optional and not required.
 """
@@ -19,7 +20,15 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable
 
+from .acquire_drain_lease import acquire_drain_lease as _acquire_drain_lease
 from .advance_hlc import advance_hlc
+from .claim_gate import QueueClaimGate
+from .claim_gate_retry_interval import CLAIM_GATE_RETRY_INTERVAL
+from .claim_if_open import claim_if_open
+from .drain_lease import DrainLease
+from .find_claimed_file import find_claimed_file
+from .frontier_entries import frontier_entries
+from .release_claimed_job import release_claimed_job
 from .job import (
     Job,
     SignalFile,
@@ -117,9 +126,11 @@ class FilesystemBackend:
     no reclaim of orphaned claims, no stream-scoped drain, and no pending or
     in-flight counts. Do not read the drain as SPEC-compliant."""
 
-    def __init__(self, root: str | os.PathLike, node_id: int = 1):
+    def __init__(self, root: str | os.PathLike, node_id: int = 1,
+                 claim_gate: QueueClaimGate | None = None):
         self.root = Path(root)
         self.node_id = node_id
+        self.claim_gate = claim_gate
         self._hlc_last_physical: int = 0
         self._hlc_last_logical: int = 0
         self._ensure_maildir()
@@ -203,6 +214,11 @@ class FilesystemBackend:
                 f"longer than {MAX_CLAIM_IDENTIFIER_UTF8_BYTES} UTF-8 bytes, "
                 f"stream {stream_id!r}: {job_id!r}")
 
+    def acquire_drain_lease(self, stream: str) -> DrainLease | None:
+        """Hold `stream`'s drain lease with a running heartbeat, or None while another live drainer holds it."""
+        self._validate_identifier(stream)
+        return _acquire_drain_lease(self.root, stream)
+
     # --- HLC ---
 
     def _next_hlc(self) -> HLC:
@@ -275,9 +291,11 @@ class FilesystemBackend:
         except OSError:
             pass
 
-    # --- drain_available (known divergence from SPEC I-3 and B-2; see QUEUEKIT_SPEC § 7) ---
-
     def drain_available(self) -> list[tuple[Job, str]]:
+        claimed = claim_if_open(self)
+        return [] if claimed is None else claimed
+
+    def _claim_from_new(self) -> list[tuple[Job, str]]:
         try:
             entries = sorted(os.listdir(self.new_dir))
         except OSError as e:
@@ -293,9 +311,6 @@ class FilesystemBackend:
             except FileNotFoundError:
                 continue
             except OSError as e:
-                # The one-step claim can report EEXIST after another drainer
-                # moved the source. Only an absent source is a lost race;
-                # a source still in new/ is a collision and must be reported.
                 if e.errno == errno.EEXIST and not src.exists():
                     continue
                 raise RenameFailed(f"{src} -> {dst}: {e}") from e
@@ -311,16 +326,10 @@ class FilesystemBackend:
                 job = decode_job(data)
                 results.append((job, new_session_id()))
             except Exception:
-                # Decode failure (QUEUEKIT_SPEC B-6): try to retire the file
-                # without handing it out. Log its name on success or failure;
-                # ENOENT is silent only when the source is gone. A failed move
-                # never aborts the drain and leaves any present file in cur/.
                 try:
                     _rename_no_replace(str(path), str(self.done_dir / entry))
                 except OSError as e:
                     if e.errno == errno.ENOENT:
-                        # lstat sees dangling symlinks; only a missing source
-                        # silences the move error, not other probe failures.
                         try:
                             os.lstat(path)
                         except FileNotFoundError:
@@ -338,8 +347,6 @@ class FilesystemBackend:
         ))
         return results
 
-    # --- watch (SPEC B-3) ---
-
     def watch(self, handler: Callable[[Job, str], None],
               poll_interval: float = 0.2) -> None:
         last_snapshot: set[str] = set()
@@ -347,51 +354,31 @@ class FilesystemBackend:
             last_snapshot = set(os.listdir(self.new_dir))
         except OSError:
             pass
-        for pair in self.drain_available():
-            handler(pair[0], pair[1])
-
+        claimed = claim_if_open(self)
         while True:
-            time.sleep(poll_interval)
+            for job, session in claimed or []:
+                handler(job, session)
+            time.sleep(CLAIM_GATE_RETRY_INTERVAL if claimed is None else poll_interval)
             try:
-                current = set(os.listdir(self.new_dir))
+                current: set[str] | None = set(os.listdir(self.new_dir))
             except OSError:
-                continue
-            if current != last_snapshot:
+                current = None
+            changed = current is not None and current != last_snapshot
+            if changed:
                 last_snapshot = current
-                for pair in self.drain_available():
-                    handler(pair[0], pair[1])
-
-    # --- complete (SPEC B-4) ---
+            claimed = claim_if_open(self) if changed or claimed is None else []
 
     def complete(self, job_id: str, status: ObservationStatus,
                  artifacts: Iterable[ArtifactRef]) -> None:
-        # Validate before signal file path construction.
         self._validate_identifier(job_id)
         if not status.is_terminal():
             raise InvalidTerminalStatus(status)
         artifacts = list(artifacts)
 
-        # cur/ is shared across streams, and identifiers may contain '-': a
-        # suffix is only a candidate. Decode before any signal write and take
-        # the first exact stored-id match in ascending filename order.
-        match = None
-        try:
-            for entry in sorted(os.listdir(self.cur_dir)):
-                if not entry.endswith(f"-{job_id}"):
-                    continue
-                try:
-                    job = decode_job((self.cur_dir / entry).read_bytes())
-                except Exception:
-                    continue
-                if job.id == job_id:
-                    match = entry
-                    break
-        except OSError as e:
-            raise QueueError(f"cannot list cur/: {e}") from e
+        match = find_claimed_file(self.cur_dir, job_id)
         if match is None:
             raise JobNotFound(job_id)
 
-        # Write signal file BEFORE renaming job per SPEC B-4
         completed = self._next_hlc()
         signal = SignalFile(
             job_id=job_id, status=status,
@@ -399,7 +386,6 @@ class FilesystemBackend:
         signal_data = encode_signal(signal)
         signal_tmp = self.tmp_dir / f"{job_id}.signal"
         signal_final = self.done_dir / f"{job_id}.signal"
-        # 0o600 (owner read/write only), as for job files.
         fd = os.open(str(signal_tmp),
                      os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:
@@ -418,19 +404,20 @@ class FilesystemBackend:
             _rename_no_replace(str(self.cur_dir / match),
                                str(self.done_dir / match))
         except OSError as e:
-            # This call published the signal, but the job did not move. Remove
-            # that signal so the refused completion leaves no marker and can retry.
             try: os.unlink(str(signal_final))
             except OSError: pass
             raise RenameFailed(f"complete rename: {e}") from e
 
+    def release(self, job_id: str, session_id: str) -> None:
+        release_claimed_job(self, job_id, _rename_no_replace)
+
     # --- inFlight / completed ---
 
     def in_flight(self) -> list[Job]:
-        return self._list_jobs(self.cur_dir, stream_id=None)
+        return self._list_jobs(self.cur_dir, stream_id=None, probe="in_flight")
 
     def completed(self, stream_id: str | None = None) -> list[Job]:
-        return self._list_jobs(self.done_dir, stream_id=stream_id)
+        return self._list_jobs(self.done_dir, stream_id=stream_id, probe="completed")
 
     # --- purge_completed (SPEC B-10) ---
 
@@ -480,14 +467,8 @@ class FilesystemBackend:
         stays. A file that does not read or decode stays, and so does one with
         no done/<job_id>.signal: without its signal it is not a done job.
         """
-        try:
-            entries = sorted(os.listdir(self.done_dir))
-        except FileNotFoundError:
-            return []
-        except OSError as e:
-            raise QueueError(f"cannot list done/: {e}") from e
         candidates: list[tuple[str, Job]] = []
-        for entry in entries:
+        for entry in sorted(frontier_entries(self.done_dir, "purge_completed")):
             if entry.endswith(".signal"):
                 continue
             try:
@@ -519,13 +500,9 @@ class FilesystemBackend:
             raise WriteFailed(f"cannot remove done/{name}: {e}") from e
         return True
 
-    def _list_jobs(self, dir: Path, stream_id: str | None) -> list[Job]:
+    def _list_jobs(self, dir: Path, stream_id: str | None, probe: str) -> list[Job]:
         jobs: list[Job] = []
-        try:
-            entries = sorted(os.listdir(dir))
-        except OSError:
-            return []
-        for entry in entries:
+        for entry in sorted(frontier_entries(dir, probe)):
             if entry.endswith(".signal"):
                 continue
             path = dir / entry

@@ -1,5 +1,7 @@
+// codechi:test zit
 //! open_existing accepts every column type that open created, on SQLite and PostgreSQL.
 
+use crate::common::sqlite_at::sqlite_at;
 use crate::common::{ScratchDir, TestDatabase};
 use persistence_kit::Storage;
 use super::support::*;

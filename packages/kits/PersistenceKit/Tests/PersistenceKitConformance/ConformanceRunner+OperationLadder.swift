@@ -72,7 +72,7 @@ extension ConformanceRunner {
         ])
         _ = try await storage.rowStore.insert(table: "ops_doomed", values: ["id": .uuid(UUID())])
 
-        try await storage.migrate(to: schemaV2)
+        try await migrate(storage, schemaV2)
         #expect(try await storage.currentSchemaVersion(for: kit) == 2, "\(backendName): version 2")
 
         // createTable / dropTable.
@@ -111,7 +111,7 @@ extension ConformanceRunner {
             }
         }
         // A second migrate is a no-op.
-        try await storage.migrate(to: schemaV2)
+        try await migrate(storage, schemaV2)
         #expect(try await storage.currentSchemaVersion(for: kit) == 2)
         await storage.close()
     }
@@ -134,7 +134,7 @@ extension ConformanceRunner {
         )
         let storage = try await factory()
         try await storage.open(schema: v1)
-        try await storage.migrate(to: v3)
+        try await migrate(storage, v3)
         #expect(try await storage.currentSchemaVersion(for: kit) == 3, "\(backendName): the declared version is recorded")
         #expect(try await storage.currentSchemaVersion() >= 3, "\(backendName): the global key is at least 3")
         _ = try await storage.rowStore.insert(table: "short_items", values: ["id": .uuid(UUID()), "note": .text("added")])

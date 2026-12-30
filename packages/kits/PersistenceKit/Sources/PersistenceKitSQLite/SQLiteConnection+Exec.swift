@@ -54,7 +54,7 @@ extension SQLiteConnection {
     /// within the bound plus one transaction.
     static let bulkWriteWALPages = 32_768
 
-    func exec(_ sql: String) throws {
+    package func exec(_ sql: String) throws {
         guard let handle else { throw StorageError.backendError(underlying: "connection closed") }
         var errMsg: UnsafeMutablePointer<CChar>? = nil
         let rc = sqlite3_exec(handle, sql, nil, nil, &errMsg)

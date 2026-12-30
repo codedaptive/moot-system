@@ -50,7 +50,7 @@ extension SQLiteBackend {
     /// first, before any check: the repair checkpoints, swaps the file and reopens
     /// it in WAL.
     func normalizeGeometry() throws -> GeometryNormalizationReport {
-        try refuseSetupChangeBeforeActivation(operation: "normalizeGeometry()")
+        try refuseWriteBeforeActivation(operation: "normalizeGeometry()")
         // Skip encrypted estates — their reserve bytes belong to SQLCipher.
         guard encryptionConfig.mode != .fullDatabase else {
             return .noOp()

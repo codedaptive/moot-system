@@ -5,9 +5,8 @@
 // iCloud container or network; the CKRecord objects are built and read in process.
 //
 // Related suites live beside it: CorruptRemoteIdentityTests.swift (corrupt
-// recordName rejection), LWWDurableHLCTests.swift (durable LWW HLC),
-// CKRecordTypeFidelityTests.swift (moot_sync_type_tags round-trips) and
-// CKSideSchemaHLCRepairTests.swift (sync_hlc_wire repair).
+// recordName rejection), LWWDurableHLCTests.swift (durable LWW HLC) and
+// CKRecordTypeFidelityTests.swift (moot_sync_type_tags round-trips).
 
 import Testing
 import Foundation

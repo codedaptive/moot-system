@@ -1,3 +1,4 @@
+// codechi:test zut
 //! T1 to T4: the aside alone refuses; the canonical file present, neither file, or
 //! only the aside's `-wal` and `-shm` pass.
 

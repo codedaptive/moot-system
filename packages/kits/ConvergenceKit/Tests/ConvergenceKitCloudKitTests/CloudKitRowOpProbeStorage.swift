@@ -146,6 +146,7 @@ final class CloudKitRowOpProbeStorage: Storage, @unchecked Sendable {
     }
     func migrate(to schema: SchemaDeclaration) async throws { try await base.migrate(to: schema) }
     func openExisting(schema: SchemaDeclaration) async throws { try await base.openExisting(schema: schema) }
+    func openExistingForUpgrade(schema: SchemaDeclaration) async throws { try await base.openExistingForUpgrade(schema: schema) }
     func tableExists(_ name: String) async throws -> Bool { try await base.tableExists(name) }
     func transaction<T: Sendable>(isolation: IsolationLevel,
                                   _ block: @Sendable (any StorageTransaction) async throws -> T) async throws -> T {

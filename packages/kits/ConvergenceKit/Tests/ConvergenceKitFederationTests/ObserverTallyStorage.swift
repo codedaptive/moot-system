@@ -47,6 +47,7 @@ final class ObserverTallyStorage: Storage, @unchecked Sendable {
     var encryptionPending: Bool { base.encryptionPending }
     func open(schema: SchemaDeclaration) async throws { try await base.open(schema: schema) }
     func openExisting(schema: SchemaDeclaration) async throws { try await base.openExisting(schema: schema) }
+    func openExistingForUpgrade(schema: SchemaDeclaration) async throws { try await base.openExistingForUpgrade(schema: schema) }
     func close() async { await base.close() }
     func captureInventorySnapshot(limits: InventorySnapshotLimits) async throws -> InventorySnapshot {
         try await base.captureInventorySnapshot(limits: limits)

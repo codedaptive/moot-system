@@ -1,3 +1,4 @@
+// codechi:test zut
 //! T22 (R-93 ruling 5): a relative canonical path is joined to the current directory.
 
 use super::support::{

@@ -1,3 +1,4 @@
+// codechi:test zit
 use super::*;
 
 const DIGEST: &str = "8bb38b85313bb46a1d96648fbb6dfcb109d0e96780d9bf4f2894fea10fab9aac";

@@ -17,13 +17,6 @@ extension EstateConfiguration {
     /// processes — all processes that open the same estate file share exactly
     /// one queue file (recall-driven dreaming: one per-estate queue).
     ///
-    /// The encryption configuration is carried over verbatim — an encrypted
-    /// estate produces an encrypted queue, sharing the cipher key so QueueKit
-    /// can open the queue file without additional key distribution. The
-    /// `cacheConfig`, `novelTokenTagger`, `residencyHint`, `sqliteCacheSize`
-    /// and `sqliteTempStore` are carried over the same way, in both the
-    /// `.sqlite` and `.inMemory` cases.
-    ///
     /// # Backend behaviour
     ///
     /// - `.sqlite(url:busyTimeout:)` — returns a new `.sqlite` config at
@@ -62,10 +55,6 @@ extension EstateConfiguration {
 
         switch backend {
         case let .sqlite(url, busyTimeout):
-            // Derive the per-estate sibling filename from the estate's own DB
-            // stem so two estates in the same directory never share a queue.
-            // Estate: <dir>/<stem>.sqlite → sibling: <dir>/<stem>.<filename>
-            // E.g. <dir>/abc123.sqlite + "queue.sqlite" → <dir>/abc123.queue.sqlite
             let stem = url.deletingPathExtension().lastPathComponent
             let perEstateName = "\(stem).\(filename)"
             let siblingURL = url.deletingLastPathComponent().appendingPathComponent(perEstateName)
@@ -77,13 +66,11 @@ extension EstateConfiguration {
                 novelTokenTagger: novelTokenTagger,
                 residencyHint: residencyHint,
                 sqliteCacheSize: sqliteCacheSize,
-                sqliteTempStore: sqliteTempStore
+                sqliteTempStore: sqliteTempStore,
+                sqliteSynchronous: sqliteSynchronous
             )
 
         case .inMemory:
-            // An InMemory estate gets an InMemory queue: both are ephemeral and
-            // live only for the duration of the session. Correct for tests and
-            // transient session estates.
             return EstateConfiguration(
                 estateID: siblingID,
                 backend: .inMemory,
@@ -92,7 +79,8 @@ extension EstateConfiguration {
                 novelTokenTagger: novelTokenTagger,
                 residencyHint: residencyHint,
                 sqliteCacheSize: sqliteCacheSize,
-                sqliteTempStore: sqliteTempStore
+                sqliteTempStore: sqliteTempStore,
+                sqliteSynchronous: sqliteSynchronous
             )
 
         case .postgresql:

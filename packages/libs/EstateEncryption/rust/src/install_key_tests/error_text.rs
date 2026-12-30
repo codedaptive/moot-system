@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Error text (P-1: fixed literals, pinned verbatim below)
 
 use crate::*;

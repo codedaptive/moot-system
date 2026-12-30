@@ -1,3 +1,4 @@
+// codechi:test zut
 //! S-74: a failed or mismatched DQS configuration closes the connection and stays an
 //! inner `Err`, after any initialization refusal.
 
@@ -112,7 +113,7 @@ fn check_dqs_configuration_refusal(effective_mismatch: bool) {
                 .expect("configuration failure is not process initialization refusal");
             match result {
                 Err(rusqlite::Error::SqliteFailure(error, message)) => {
-                    assert_eq!(error.extended_code, rusqlite::ffi::SQLITE_ERROR);
+                    assert_eq!(i32::from(error.extended_code), rusqlite::ffi::SQLITE_ERROR);
                     assert!(
                         message.is_some(),
                         "retain the configuration error diagnostic"

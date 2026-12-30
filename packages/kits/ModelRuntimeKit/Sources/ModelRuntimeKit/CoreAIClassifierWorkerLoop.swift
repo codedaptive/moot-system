@@ -11,41 +11,47 @@ public enum CoreAIClassifierWorkerLoop {
     public typealias Load = @Sendable (ModelPackageDescriptor, String?) async throws -> any ModelRuntimeBackend
 
     private typealias P = MootAIProtocol
+    private static let servingName = "classifier worker"
 
-    /// Serves until the parent closes stdin. Every response carries the
-    /// placements `placements` recorded since the last one, so a load's
-    /// placement reaches the parent with its acknowledgement.
     public static func serve(input: FileHandle, output: FileHandle, load: @escaping Load,
                              placements: ModelPlacements = .shared) async throws {
         var backends: [String: any ModelRuntimeBackend] = [:]
-        while let request = try P.read(P.Request.self, from: input, allowCleanEOF: true) {
-            let response = await answer(request, backends: &backends, load: load)
+        while let frame = try P.readRequest(from: input, allowCleanEOF: true) {
+            let response: P.Response
+            switch frame {
+            case .request(let request):
+                response = await answer(request, backends: &backends, load: load)
+            case .refusedClassifierLoad(let refused):
+                if let failure = P.envelopeFailure(requestID: refused.requestID, protocolVersion: refused.protocolVersion,
+                                                   operationCount: refused.operationCount, serving: servingName) {
+                    response = failure
+                } else {
+                    response = .classifierFailure(requestID: refused.requestID, RuntimeFailure.unsupportedPackage)
+                }
+            }
             try P.write(response.carryingPlacements(from: placements), to: output)
         }
         for backend in backends.values { await backend.unload() }
     }
 
-    /// The answer to one request. Loading a package already loaded and
-    /// unloading one not loaded are acknowledged without work, so the parent's
-    /// retries are safe.
     public static func answer(_ request: MootAIProtocol.Request, backends: inout [String: any ModelRuntimeBackend],
                               load: Load) async -> MootAIProtocol.Response {
         let id = request.requestID
-        guard request.protocolVersion == P.version else {
-            return .failure(requestID: id, error: "unsupported classifier worker protocol \(request.protocolVersion)")
-        }
-        guard request.operationCount == 1 else {
-            return .failure(requestID: id, error: "classifier worker request must select exactly one operation")
+        if let failure = P.envelopeFailure(requestID: id, protocolVersion: request.protocolVersion,
+                                           operationCount: request.operationCount, serving: servingName) {
+            return failure
         }
         guard !request.isModelOperation else {
             return .failure(requestID: id, error: "the classifier worker serves no encode, score or health operation")
         }
         if let loadRequest = request.classifierLoad {
             let packageID = loadRequest.descriptor.packageID
-            if backends[packageID] == nil {
-                do { backends[packageID] = try await load(loadRequest.descriptor, loadRequest.judgeTemplateSHA256) }
-                catch { return .classifierFailure(requestID: id, error) }
-            }
+            do {
+                try loadRequest.descriptor.validateIdentity()
+                if backends[packageID] == nil {
+                    backends[packageID] = try await load(loadRequest.descriptor, loadRequest.judgeTemplateSHA256)
+                }
+            } catch { return .classifierFailure(requestID: id, error) }
             return .acknowledgement(requestID: id, packageID: packageID)
         }
         if let unload = request.classifierUnload {

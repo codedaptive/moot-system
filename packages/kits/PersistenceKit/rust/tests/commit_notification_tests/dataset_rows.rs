@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `append_rows` notifications on SQLite: once per row after its commit, keyed by `row_id`, none on rollback.
 
 use persistence_kit::{ColumnDeclaration, IsolationLevel, StorageEvent, TypedValue};

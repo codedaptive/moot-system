@@ -1,3 +1,4 @@
+// codechi:test zit
 // row_key_public_api_agreement_tests.rs
 //
 // Gate: public deterministic_row_key returns THE SAME value the SQLite

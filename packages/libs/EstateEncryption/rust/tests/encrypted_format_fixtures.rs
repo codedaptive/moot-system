@@ -1,3 +1,4 @@
+// codechi:test zut
 //! The cross-port file-format gate (encrypted-format-gate, Part B; SPEC § 10.2).
 //!
 //! The pairs under `conformance/fixtures/encrypted-format/` are read here from temp copies,

@@ -1,5 +1,7 @@
+// codechi:test zit
 //! A column added by a migration reads as NULL and is UNKNOWN for comparisons.
 
+use persistence_kit::schema_migrations_seam::inmemory_run_admitted_ladder;
 use super::*;
 
 // ─────────────────────────────────────────────────────────────────
@@ -42,8 +44,7 @@ fn column_added_later_is_unknown_for_comparisons() {
             column: added,
         }],
     };
-    storage
-        .migrate(&SchemaDeclaration::new(KIT, 2, vec![version_2]).with_migrations(vec![migration]))
+    inmemory_run_admitted_ladder(&storage, &SchemaDeclaration::new(KIT, 2, vec![version_2]).with_migrations(vec![migration]))
         .expect("migrate version 1 to version 2");
     storage
         .row_store()

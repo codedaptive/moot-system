@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Two SQLite handles on one encrypted estate both open with the key.
 
 use crate::common;
@@ -36,20 +37,16 @@ fn encrypted_estate_second_sqlite_handle_opens_with_key() {
     use persistence_kit::schema::{ColumnDeclaration, SchemaDeclaration, TableDeclaration};
     use std::collections::BTreeMap;
 
-    // A scratch directory of its own, removed when the test ends, pass or fail.
     let scratch = ScratchDir::new("pk_twohandle");
-    let dir = scratch.path().to_path_buf();
+    let dir = scratch.path().join("estates");
+    let backup = persistence_kit::InstallKeyBackup::Directory(scratch.path().join("key-backup"));
     let db_path = dir.join("estate.sqlite");
     let db_path_str = db_path.to_string_lossy().into_owned();
 
-    // Step 1: Write the install key, as the resident service does in production.
-    ensure_install_key(&dir).expect("ensure_install_key must succeed");
+    ensure_install_key(&dir, &backup).expect("ensure_install_key must succeed");
 
     // Step 2: Open the first handle (DrawerStore path), migrate schema, write a row.
     // This creates the encrypted database file with PRAGMA key.
-    // Keyed opens keep the install key's backup record in the scratch
-    // directory, never in `$HOME`.
-    let backup = persistence_kit::InstallKeyBackup::Directory(dir.join("key-backup"));
     let config1 = EstateConfiguration::new(
         uuid::Uuid::new_v4(),
         BackendConfiguration::Sqlite {

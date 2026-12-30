@@ -1,3 +1,4 @@
+// codechi:test rit
 //! DirtyChainEvent construction and DirtyChainHub delivery.
 
 use super::*;

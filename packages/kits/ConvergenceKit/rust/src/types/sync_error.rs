@@ -11,6 +11,8 @@ pub enum SyncError {
     PeerUnreachable { identity: String },
     AuthenticationFailed { detail: String },
     UnsupportedTable { name: String },
+    SchemaUpgradeRequired { detail: String },
+    SchemaNewerThanBuild { detail: String },
     /// The HLC generator's clock cannot advance: its last stamp is physical
     /// `i64::MAX` with logical `i32::MAX`, which has no successor. The
     /// Federation push returns it before any fence purge or send, so the

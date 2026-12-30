@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Incremental replication tests: the full snapshot beside a session, and abort-then-retry of dirty keys.
 
 use super::support::{item_row, make_storage, synthetic_schema};

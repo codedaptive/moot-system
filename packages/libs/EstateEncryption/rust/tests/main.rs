@@ -25,8 +25,10 @@
 
 mod common;
 mod convert_cli;
+mod display_helpers_public;
 mod encrypted_estate_scan;
 mod encrypted_format_fixtures;
+mod pre_encryption_aside_public;
 mod sqlcipher_engine_version_tests;
 #[cfg(feature = "test-init-seam")]
 mod init_seam_feature;

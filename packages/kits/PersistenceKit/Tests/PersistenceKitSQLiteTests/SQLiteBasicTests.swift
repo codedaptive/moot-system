@@ -1,4 +1,4 @@
-// SQLiteBasicTests.swift
+import PersistenceKitSQLiteTestSupport
 
 import Testing
 import Foundation
@@ -7,15 +7,9 @@ import PersistenceKit
 @testable import PersistenceKitSQLite
 import SQLCipher
 import PersistenceKitTestSupport
-// ─────────────────────────────────────────────────────────────────
-// DO NOT REIMPLEMENT SUBSTRATE MATH.
-//
-// Substrate primitives (SimHash, Hamming, HLC and the like) are published by
-// SubstrateTypes / SubstrateKernel / SubstrateML; do not reimplement them here.
-// ─────────────────────────────────────────────────────────────────
 
 @Suite(.persistenceScratchDirectory)
-struct SQLiteBasicTests {
+struct SQLiteBasicTests: SQLiteBasicFixtures {
 
     @Test func openAndSchemaVersion() async throws {
         let storage = try makeStorage()
@@ -180,45 +174,4 @@ struct SQLiteBasicTests {
         await storage.close()
     }
 
-    @Test func schemaMigration() async throws {
-        let storage = try makeStorage()
-        // Open at version 1
-        try await storage.open(schema: makeSchema(version: 1))
-        let v1 = try await storage.currentSchemaVersion()
-        #expect(v1 == 1)
-
-        // Open at version 2 with an added column
-        let v2 = SchemaDeclaration(
-            kitID: "TestKit",
-            version: 2,
-            tables: [
-                TableDeclaration(
-                    name: "drawers",
-                    columns: [
-                        .uuid("row_id"),
-                        .bitmap("adjective"),
-                        .bitmap("operational"),
-                        .bitmap("provenance"),
-                        .text("verbatim"),
-                        .timestamp("captured_at"),
-                        .text("notes", nullable: true)
-                    ],
-                    primaryKey: ["row_id"]
-                )
-            ],
-            migrations: [
-                Migration(
-                    fromVersion: 1,
-                    toVersion: 2,
-                    operations: [
-                        .addColumn(table: "drawers", column: .text("notes", nullable: true))
-                    ]
-                )
-            ]
-        )
-        try await storage.migrate(to: v2)
-        let v2Version = try await storage.currentSchemaVersion()
-        #expect(v2Version == 2)
-        await storage.close()
-    }
 }

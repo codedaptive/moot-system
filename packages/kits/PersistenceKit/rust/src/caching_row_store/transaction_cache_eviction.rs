@@ -3,11 +3,6 @@
 use super::CachingRowStore;
 use substrate_types::AsOfCoordinate;
 
-/// Declared before a backend's rollback guard, so eviction follows rollback
-/// on unwind as well as normal commit/error returns. Also declared first in
-/// `migrate`, `open` (including open-time migration), `SqliteStorage::replay_ladder`
-/// and `SqliteStorage::merge_shard`: eviction runs at scope end on every return,
-/// including refusal and failure after an earlier migration hop committed.
 pub(crate) struct TransactionCacheEviction<'a>(pub(crate) Option<&'a CachingRowStore>);
 
 impl Drop for TransactionCacheEviction<'_> {

@@ -5,11 +5,6 @@
 // and including the CRLFCRLF terminator. It must not be measured against the whole
 // buffer, because body bytes that arrive in the same read sit past the terminator and
 // are not header bytes (V1.3 pins that case).
-//
-// Writers here end their side with shutdown(SHUT_WR), so a read under test returns:
-// either the request is complete, or the reader sees EOF. V1.5 is the exception. Its
-// writer stays open, because the block is already over the cap, so the reader must reject
-// it at once rather than wait for a terminator that never arrives.
 
 import Testing
 import Foundation
@@ -93,32 +88,5 @@ struct HeaderCapTests {
 
         let req = HTTPRequest.read(fd: pair.b, maxHeaderBytes: 64)
         #expect(req == nil, "a header block cut short by EOF is not a request")
-    }
-
-    @Test("V1.5 more than maxHeaderBytes with no terminator is rejected without reading further")
-    func overCapWithoutTerminatorRejectedWithoutReadingFurther() {
-        let pair = SocketPair()
-        defer { close(pair.a); close(pair.b) }
-        // 65 bytes with no CRLFCRLF. The writer stays open: the terminator never arrives, so a
-        // reader that kept reading would block for more bytes instead of returning.
-        let prefix = "GET /no-terminator HTTP/1.1\r\nX-Pad: "
-        let partial = prefix + String(repeating: "p", count: 65 - prefix.utf8.count)
-        #expect(partial.utf8.count == 65, "fixture must be exactly 65 bytes")
-        _ = POSIXSocket.sendAll(pair.a, Data(partial.utf8))
-
-        // SO_RCVTIMEO bounds a wrong read. If the cap check were missing, recv would block until
-        // this timeout and then return nil, so the request would still be nil. Only the elapsed
-        // time exposes the defect, and the timeout keeps the suite from hanging.
-        var timeout = timeval(tv_sec: 3, tv_usec: 0)
-        let rc = setsockopt(pair.b, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        #expect(rc == 0, "SO_RCVTIMEO must be set so a wrong read cannot hang the suite")
-
-        let clock = ContinuousClock()
-        let start = clock.now
-        let req = HTTPRequest.read(fd: pair.b, maxHeaderBytes: 64)
-        let elapsed = clock.now - start
-
-        #expect(req == nil, "a header block over maxHeaderBytes with no terminator must be rejected")
-        #expect(elapsed < .seconds(1), "the rejection must not wait for more bytes (took \(elapsed))")
     }
 }

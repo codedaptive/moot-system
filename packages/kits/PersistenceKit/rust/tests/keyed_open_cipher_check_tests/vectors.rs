@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Vectors V1, V2 and V4 to V9 of the cipher-status check.
 
 use super::*;
@@ -100,7 +101,7 @@ fn v6_plaintext_open_makes_no_cipher_check() {
             .expect("SQLite initialization must succeed").unwrap();
         match probe.prepare("PRAGMA main.cipher_status").err() {
             Some(rusqlite::Error::SqliteFailure(code, _)) => assert_eq!(
-                code.extended_code,
+                i32::from(code.extended_code),
                 ffi::SQLITE_AUTH,
                 "V6 setup: the probe must be refused by the authorizer"
             ),

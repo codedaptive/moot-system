@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Health, the idle exit, the hosting's start options, and protocol faults.
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -54,7 +55,7 @@ fn an_idle_child_exits_and_health_then_reports_no_child() {
     frames(&[ack(1, "p")], root, "ack.bin");
     frames(&[health], root, "health.bin");
     let mootai = child_with(r#"next; /bin/cat "$0/ack.bin"; next; /bin/cat "$0/health.bin"; exec /bin/cat > /dev/null"#, root,
-        MootAIChildLimits::new(1, 0, 0), None, None);
+        MootAIChildLimits::new(1, 0), None, None);
     let _backend = mootai.backend(&descriptor("p"), None).unwrap();
     let reported = mootai.health().unwrap();
     assert_eq!(reported.slots, Some(ChipSlotCount { neural_engine: 2, gpu: 2, cpu: 2 }));
@@ -88,9 +89,13 @@ fn the_hostings_start_arguments() {
     let hosting = MootAIHosting { span_encoder: Some("/e".into()), pair_scorer: Some("/s".into()),
         worker_arguments: Some(vec!["--gguf".into(), "/a.gguf".into()]) };
     let gpu_first: BTreeSet<String> = ["nuextract".to_string(), "arctic".to_string()].into();
-    assert_eq!(hosting.arguments(&gpu_first), ["--span-encoder", "/e", "--pair-scorer", "/s", "--gpu-first", "arctic",
+    assert_eq!(hosting.arguments(&gpu_first, None), ["--span-encoder", "/e", "--pair-scorer", "/s", "--gpu-first", "arctic",
         "--gpu-first", "nuextract", "--", "--gguf", "/a.gguf"].map(OsString::from));
-    assert!(MootAIHosting::default().arguments(&BTreeSet::new()).is_empty() && MootAIHosting::default().is_empty());
+    assert!(MootAIHosting::default().arguments(&BTreeSet::new(), None).is_empty() && MootAIHosting::default().is_empty());
+    let encoder = MootAIHosting { span_encoder: Some("/e".into()), pair_scorer: None, worker_arguments: Some(vec!["x".into()]) };
+    let gpu_first: BTreeSet<String> = ["b".to_string(), "a".to_string()].into();
+    assert_eq!(encoder.arguments(&gpu_first, Some(ModelComputeUnit::Cpu)), ["--span-encoder", "/e", "--gpu-first", "a",
+        "--gpu-first", "b", "--start-unit", "cpu", "--", "x"].map(OsString::from));
 }
 
 /// A mootai of another protocol refuses this one ("unsupported mootai protocol
@@ -147,4 +152,15 @@ fn an_answer_to_no_request_in_flight_is_a_protocol_fault_and_is_not_resent() {
     assert_eq!(mootai.child_launches(), 1, "{failure:?}");
     assert_eq!(std::fs::read_to_string(root.join("starts")).unwrap(), "started\n");
     assert!(matches!(failure, MootAIFailure::MalformedResponse(_)), "{failure:?}");
+}
+
+#[test]
+fn a_request_with_no_model_and_no_running_child_is_unavailable() {
+    let dir = scratch();
+    let mootai = supervisor("exec /bin/cat > /dev/null", dir.path());
+    let health = mootai.exchange(None, None, Duration::from_secs(1), false,
+        &|id| crate::protocol::WorkerRequest { health: Some(crate::protocol::HealthRequest {}), ..crate::protocol::WorkerRequest::empty(id) },
+        &never());
+    assert_eq!(health.err(), Some(MootAIFailure::Unavailable("no mootai child runs".into())));
+    assert_eq!((mootai.health(), mootai.child_launches()), (None, 0));
 }

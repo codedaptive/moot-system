@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Other shapes still scan, and every indexed shape returns what the scan returns.
 
 use super::scan_helpers::{all_rows, count_counted, notice_lines, notices, query_counted, query_rows, scan};

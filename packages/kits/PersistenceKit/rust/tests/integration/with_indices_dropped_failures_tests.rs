@@ -60,25 +60,7 @@ fn a_failed_drop_recreates_the_names_already_dropped_and_skips_the_block() {
     assert!(index_sql(&path, B).is_some(), "the failed drop must leave the second index present");
 }
 
-#[test]
-fn a_declared_index_whose_table_a_later_migration_dropped_reports_the_recreate_failure() {
-    let path = scratch_path();
-    let storage = open_storage(&path);
-    let mut dropped = SchemaDeclaration::new("indices_dropped", 2, vec![]);
-    dropped.migrations = vec![Migration {
-        from_version: 1, to_version: 2,
-        operations: vec![SchemaOperation::DropTable { name: "items".into() }],
-    }];
-    storage.migrate(&dropped).unwrap();
-    let mut ran = false;
-    let result = storage.with_indices_dropped(&[A], &mut || { ran = true; Ok(()) });
-    assert!(ran);
-    match result {
-        Err(StorageError::BackendError { underlying }) => assert_eq!(underlying,
-            "with_indices_dropped: recreate index \"idx_a\" failed: no such table: main.items"),
-        other => panic!("expected recreate BackendError, got {other:?}"),
-    }
-}
+
 
 #[test]
 fn a_create_that_cannot_be_built_reports_its_own_error() {

@@ -2,35 +2,18 @@
 
 use std::path::Path;
 
-use super::{estate_encryption_error, install_key_path, install_key_path_occupied, FileKeyDecision};
+use super::{
+    estate_encryption_error, install_key_path, install_key_path_occupied, key_directory,
+    FileKeyDecision,
+};
 use crate::{StorageError, StorageResult};
 
-/// Decide how the admission open keys the file at `db_path`, already
-/// classified as `state` (PERSISTENCEKIT_SPEC B-35, B-12). The same arms as
-/// `decide_file_key`, LOAD-ONLY: nothing is written beside the file.
-///
-/// - `Plaintext`: open plaintext, pending when a key is configured or
-///   something is at the install key path (`install_key_path_occupied`).
-/// - `Absent` / `Empty`: the configured key; else the install key, read with
-///   `read_install_key_load_only`, when something is at the install key path;
-///   else plaintext.
-/// - `Ciphertext`: the configured key, else the install key read with
-///   `read_install_key_load_only`.
-///
-/// The install key is read with EstateEncryption's `read_install_key`, which
-/// never creates, mints or restores `db.key` and never reads or writes a backup
-/// record; `load_install_key` (which can write both) is never called. The R-55
-/// and R-93 guards are not run here: the admission open runs them before it
-/// classifies the file.
 pub(crate) fn decide_admission_key(
     db_path: &Path,
     configured_key: Option<&[u8]>,
     state: estate_encryption::EstateFileState,
 ) -> StorageResult<FileKeyDecision> {
-    let directory = match db_path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
+    let directory = key_directory(db_path);
     match state {
         estate_encryption::EstateFileState::Plaintext => Ok(FileKeyDecision::Plaintext {
             pending: configured_key.is_some() || install_key_path_occupied(directory),

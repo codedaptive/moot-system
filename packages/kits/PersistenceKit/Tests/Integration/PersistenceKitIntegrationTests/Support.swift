@@ -56,6 +56,12 @@ extension WithIndicesDroppedFixture {
             ])
     }
 
+    static var schemaV2: SchemaDeclaration {
+        SchemaDeclaration(
+            kitID: schema.kitID, version: 2, tables: schema.tables, indices: schema.indices,
+            migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [])])
+    }
+
     static var table: TableDeclaration {
         TableDeclaration(name: "items", columns: [.text("id"), .text("value")], primaryKey: ["id"])
     }

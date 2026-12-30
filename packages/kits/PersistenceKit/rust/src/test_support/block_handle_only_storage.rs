@@ -90,6 +90,12 @@ impl Storage for BlockHandleOnlyStorage {
     fn has_no_tables(&self) -> StorageResult<bool> {
         self.inner.has_no_tables()
     }
+    fn schema_ladder_base(&self) -> Option<crate::storage::SchemaLadderBase<'_>> {
+        self.inner.schema_ladder_base()
+    }
+    fn database_has_user_tables(&self) -> StorageResult<bool> {
+        self.inner.database_has_user_tables()
+    }
     /// Forwards to the inner storage, not the trait's `FeatureGated` default.
     fn schema_ledger_version_for(&self, kit_id: &str) -> StorageResult<SchemaLedgerVersion> {
         self.inner.schema_ledger_version_for(kit_id)
@@ -98,12 +104,17 @@ impl Storage for BlockHandleOnlyStorage {
     fn open_existing(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         self.inner.open_existing(schema)
     }
+    fn open_existing_for_upgrade(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
+        self.inner.open_existing_for_upgrade(schema)
+    }
     fn rename_schema_kit(&self, old_kit_id: &str, new_kit_id: &str) -> StorageResult<SchemaKitRenameOutcome> {
         self.inner.rename_schema_kit(old_kit_id, new_kit_id)
     }
     fn migrate(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         self.inner.migrate(schema)
     }
+
+
     /// The block receives the inner transaction's own handles, unchanged.
     fn transaction(
         &self,

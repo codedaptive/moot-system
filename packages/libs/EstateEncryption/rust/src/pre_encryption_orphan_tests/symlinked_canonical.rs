@@ -1,3 +1,4 @@
+// codechi:test zut
 //! T20 and T21 (unix): a link at the canonical path to a non-empty file, and a link
 //! loop, both pass.
 

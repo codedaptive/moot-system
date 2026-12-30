@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The golden-pair and NaN comparison matrices, and In with a NaN member or an empty list.
 
 use super::*;

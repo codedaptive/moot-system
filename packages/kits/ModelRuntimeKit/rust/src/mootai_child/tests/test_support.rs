@@ -4,7 +4,6 @@
 //! an answer never precedes its request. Request ids run on across children.
 //! Where a test needs a request held in the child, the script marks a file and
 //! waits for the test's go-ahead file, so no test depends on a sleep's length.
-//! Swift twins of the tests: `MootAIChild*Tests.swift`.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -14,7 +13,8 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 use crate::protocol::{write_frame, ClassifierOutput, ClassifierScore, WorkerResponse};
 use crate::{now_millis, ClassificationRequest, ModelPackageDescriptor, RuntimeLabel, RuntimeScore};
-use super::super::{monotonic_seconds, FallbackStop, MootAIChild, MootAIChildLimits, MootAIDeathReport, MootAIUptime, ReapPolicy};
+use super::super::{monotonic_seconds, ChildSetup, FallbackStop, MootAIChild, MootAIModelChild, MootAIChildLimits, MootAIDeathReport, MootAIUptime,
+    ReapPolicy};
 
 mod held_stop;
 pub(super) use held_stop::*;
@@ -46,18 +46,29 @@ pub(super) fn frames(responses: &[WorkerResponse], root: &Path, name: &str) {
 /// A child of `/bin/sh` running `script` (after the `next` helper) with the
 /// fixture directory as `$0`.
 pub(super) fn child_with(script: &str, root: &Path, limits: MootAIChildLimits, uptime: Option<MootAIUptime>,
-              deaths: Option<&DeathLog>) -> MootAIChild {
+              deaths: Option<&DeathLog>) -> MootAIModelChild {
     let prefix: Vec<OsString> = vec!["-c".into(), format!("{NEXT}{script}").into(), root.as_os_str().to_owned()];
     let report = deaths.map(|log| { let log = log.clone(); Arc::new(move |d: &ModelPackageDescriptor| log.add(d)) as MootAIDeathReport });
-    MootAIChild::with_clock("/bin/sh", prefix, limits, uptime.unwrap_or_else(|| Arc::new(monotonic_seconds)), report).unwrap()
+    model_child("/bin/sh", prefix, limits, uptime, report)
 }
 
-pub(super) fn child(script: &str, root: &Path) -> MootAIChild { child_with(script, root, MootAIChildLimits::default(), None, None) }
+pub(super) fn model_child(executable: &str, prefix: Vec<OsString>, limits: MootAIChildLimits, uptime: Option<MootAIUptime>,
+                          report: Option<MootAIDeathReport>) -> MootAIModelChild {
+    let uptime = uptime.unwrap_or_else(|| Arc::new(monotonic_seconds));
+    MootAIModelChild::new("p", None, Arc::new(ChildSetup::new(executable.into(), prefix, limits, uptime, report).unwrap()))
+}
+
+pub(super) fn child(script: &str, root: &Path) -> MootAIModelChild { child_with(script, root, MootAIChildLimits::default(), None, None) }
+
+pub(super) fn supervisor(script: &str, root: &Path) -> MootAIChild {
+    let prefix: Vec<OsString> = vec!["-c".into(), format!("{NEXT}{script}").into(), root.as_os_str().to_owned()];
+    MootAIChild::new("/bin/sh", prefix, MootAIChildLimits::default(), None).unwrap()
+}
 
 pub(super) fn descriptor(package_id: &str) -> ModelPackageDescriptor {
     let mut value: serde_json::Value = serde_json::from_str(r#"{"packageID":"p","checkpointRevision":"r","assets":[],"tokenizerHash":"","architecture":"arctic-finder-member-v1","precision":"fp16","backendABI":"arctic-finder-member-v1","adapterVersion":"a","supportedTaskKinds":["classification"],"languages":["en"],"inputLimit":65536,"outputLimit":0,"installedBytes":2,"estimatedPeakBytes":100}"#).unwrap();
     value["packageID"] = serde_json::json!(package_id);
-    serde_json::from_value(value).unwrap()
+    serde_json::from_str(&value.to_string()).unwrap()
 }
 
 pub(super) fn request() -> ClassificationRequest {
@@ -121,14 +132,12 @@ pub(super) enum Teardown {
 /// reap this process (the teardown, its reaper, and for a running child its
 /// pipe reader and writer, whose ends poll the real `Child::try_wait`) reaps it
 /// through this same handle, so a reap by any of them is cached in the handle.
-pub(super) fn teardown_fixture(case: &Teardown, root: &Path, seams: impl FnOnce(&MootAIChild))
-    -> (MootAIChild, Arc<Mutex<std::process::Child>>) {
+pub(super) fn teardown_fixture(case: &Teardown, root: &Path, seams: impl FnOnce(&MootAIModelChild))
+    -> (MootAIModelChild, Arc<Mutex<std::process::Child>>) {
     match case {
         Teardown::Running => {
             frames(&[ack(1, "p")], root, "ack1.bin");
-            // A ten-second load watchdog: nothing here measures the load, and a slow
-            // shell start on a busy machine must not fail the gate.
-            let mootai = child_with(HELD_CHILD, root, MootAIChildLimits::new(0, 0, 10), None, None);
+            let mootai = child_with(HELD_CHILD, root, MootAIChildLimits::new(0, 0), None, None);
             seams(&mootai);
             // The load starts the child and returns after its answer.
             drop(mootai.backend(&descriptor("p"), None).unwrap());
@@ -137,7 +146,7 @@ pub(super) fn teardown_fixture(case: &Teardown, root: &Path, seams: impl FnOnce(
             (mootai, process)
         }
         Teardown::Retained { signalled } => {
-            let mootai = MootAIChild::new("/bin/sleep", vec!["30".into()], MootAIChildLimits::new(0, 0, 1), None).unwrap();
+            let mootai = model_child("/bin/sleep", vec!["30".into()], MootAIChildLimits::new(0, 0), None, None);
             seams(&mootai);
             let process = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
             let pid = process.id();

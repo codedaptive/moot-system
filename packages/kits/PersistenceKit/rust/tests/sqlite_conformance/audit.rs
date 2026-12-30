@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Audit-log reason round trips and chronological order on SQLite.
 
 use persistence_kit::Storage;

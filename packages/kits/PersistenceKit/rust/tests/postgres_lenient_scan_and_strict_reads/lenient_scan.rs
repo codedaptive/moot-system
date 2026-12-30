@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The lenient scan skips only the unreadable row; blob reads raise instead of panicking.
 
 use persistence_kit::{IsolationLevel, Storage};

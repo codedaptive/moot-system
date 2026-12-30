@@ -8,31 +8,16 @@
 import Testing
 import Foundation
 import SubstrateTypes
-// ─────────────────────────────────────────────────────────────────
-// DO NOT REIMPLEMENT SUBSTRATE MATH.
-//
-// Substrate primitives (SimHash, Hamming, HLC, and the rest) live in
-// SubstrateTypes, SubstrateKernel, and SubstrateML. The inventory is in
-// docs/engineering/HARNESS_REFERENCE.md.
-// ─────────────────────────────────────────────────────────────────
 import PersistenceKit
 import PersistenceKitInMemory
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 @Suite("PersistenceKitBackend (QUEUEKIT_SPEC I-3, B-1 to B-6)")
 struct PersistenceKitBackendTests {
 
-    func makeBackend() async throws -> PersistenceKitBackend {
-        let storage = InMemoryStorage(
-            configuration: EstateConfiguration(
-                estateID: UUID(),
-                backend: .inMemory))
-        try await PersistenceKitBackend.openSchema(on: storage)
-        return PersistenceKitBackend(storage: storage)
-    }
-
     @Test func checkpointCASIsRetainedAndNotRunnable() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let queue = QueueKit(backend: backend)
         let store = try QueueCheckpointStore(queue: queue)
         let id = JobID.generate(), stream = StreamID(rawValue: "checkpoints")
@@ -48,11 +33,8 @@ struct PersistenceKitBackendTests {
         #expect(try await reopened.read(id: id, stream: stream) == second)
     }
 
-    /// Two streams may use the same checkpoint id (`state`, `cursor`): the row
-    /// key is stream-qualified, so the second stream's first swap is an insert
-    /// back its own payload.
     @Test func sameCheckpointIDOnTwoStreamsDoesNotCollide() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let store = try QueueCheckpointStore(queue: QueueKit(backend: backend))
         let id = JobID(rawValue: "state")
         let refresh = StreamID(rawValue: "p05-container-refresh"), sweep = StreamID(rawValue: "anomaly-sweep-checkpoints")
@@ -66,11 +48,8 @@ struct PersistenceKitBackendTests {
         #expect(try await store.read(id: id, stream: refresh) == Data("dirty".utf8))
     }
 
-    /// `commit` applies every write or none: a precondition that does not
-    /// hold leaves every row as it was, including the unfenced writes queued
-    /// beside it; a nil payload deletes.
     @Test func commitIsAllOrNothing() async throws {
-        let store = try QueueCheckpointStore(queue: QueueKit(backend: try await makeBackend()))
+        let store = try QueueCheckpointStore(queue: QueueKit(backend: try await makeInMemoryPersistenceKitBackend()))
         let summary = StreamID(rawValue: "summary"), details = StreamID(rawValue: "details")
         let stamp = HLC(physicalTime: 1, logicalCount: 0, nodeID: 1)
         func w(_ id: String, _ stream: StreamID, _ pre: QueueCheckpointWrite.Precondition, _ payload: String?) -> QueueCheckpointWrite {
@@ -81,15 +60,12 @@ struct PersistenceKitBackendTests {
         }
         #expect(try await store.commit([w("lane", summary, .payload(nil), "v1"),
             w("s1|lane", details, .none, "m1"), w("s2|lane", details, .none, "m2")], stamp: stamp))
-        // A stale fence: nothing lands, not even the unfenced rows.
         #expect(!(try await store.commit([w("s3|lane", details, .none, "m3"), w("s1|lane", details, .none, nil),
             w("lane", summary, .payload(Data("stale".utf8)), "v2")], stamp: stamp)))
         #expect(try await read("lane", summary) == "v1")
         #expect(try await read("s1|lane", details) == "m1")
         #expect(try await read("s3|lane", details) == nil)
-        // An absent-expected row that exists is a stale fence too.
         #expect(!(try await store.commit([w("lane", summary, .payload(nil), "v2")], stamp: stamp)))
-        // The current fence: replace, insert, and delete together.
         #expect(try await store.commit([w("lane", summary, .payload(Data("v1".utf8)), "v2"),
             w("s1|lane", details, .none, nil), w("s2|lane", details, .none, "m2b"), w("s3|lane", details, .none, "m3")], stamp: stamp))
         #expect(try await read("lane", summary) == "v2")
@@ -98,9 +74,8 @@ struct PersistenceKitBackendTests {
         #expect(try await store.commit([], stamp: stamp))
     }
 
-    /// The prefix read returns exactly the rows whose id starts with the
     @Test func prefixReadReturnsOnlyMatchingIDs() async throws {
-        let store = try QueueCheckpointStore(queue: QueueKit(backend: try await makeBackend()))
+        let store = try QueueCheckpointStore(queue: QueueKit(backend: try await makeInMemoryPersistenceKitBackend()))
         let members = StreamID(rawValue: "members"), other = StreamID(rawValue: "other")
         let stamp = HLC(physicalTime: 1, logicalCount: 0, nodeID: 1)
         let rows = [("a|lane:1", members), ("a|lane:2", members), ("ab|lane:1", members), ("b|lane:1", members), ("a|lane:3", other)]
@@ -111,18 +86,11 @@ struct PersistenceKitBackendTests {
         #expect(try await store.payloads(stream: members, idPrefix: "c|").isEmpty)
     }
 
-    /// The keyed read returns only the named checkpoints of the named stream,
-    /// across more than one query chunk, including a legacy bare-id row, and
-    /// omits absent ids. `hasCheckpoint` answers the prefix probe per stream.
-    // slow: 451 checkpoints is the smallest seed that splits payloadsByID: the 450-id keyed-read idsPerQuery (Sources/QueueKit/QueueCheckpointStore.swift:261) plus one.
-    // Its cost is PersistenceKit InMemory (copy-on-write snapshot, then touched table and index copied on first write, InMemoryStorage.swift:477,1559; linear IN-list checks per candidate row, PredicateEvaluator.swift:99), reported to that lane (QueueKit NOTE #9667).
     @Test func keyedPayloadReadAndPrefixProbe() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let store = try QueueCheckpointStore(queue: QueueKit(backend: backend))
         let stream = StreamID(rawValue: "keyed"), other = StreamID(rawValue: "other")
         let stamp = HLC(physicalTime: 1, logicalCount: 0, nodeID: 1)
-        // 451 is one more than the 450-id keyed-read chunk, idsPerQuery
-        // (Sources/QueueKit/QueueCheckpointStore.swift:261; QUEUEKIT_SPEC.md:53).
         #expect(try await store.commit((0..<451).map { i in
             QueueCheckpointWrite(id: JobID(rawValue: "lane:\(i)"), stream: stream,
                 precondition: .payload(nil), payload: Data("p\(i)".utf8))
@@ -146,10 +114,8 @@ struct PersistenceKitBackendTests {
         #expect(!(try await store.hasCheckpoint(stream: StreamID(rawValue: "empty"), idPrefix: "lane:")))
     }
 
-    /// A checkpoint row keyed by the bare id, not the stream-qualified key, is
-    /// read, swapped and deleted under its stream.
     @Test func legacyBareIDCheckpointRowIsStillReachable() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let stream = StreamID(rawValue: "fact-extraction-sweep")
         _ = try await backend.storage.rowStore.insert(table: queueKitTableName, values: [
             "id": .text("legacy"), "stream_id": .text(stream.rawValue), "physical_time": .int(1), "logical_count": .int(0),
@@ -165,10 +131,8 @@ struct PersistenceKitBackendTests {
         #expect(try await store.read(id: id, stream: stream) == nil)
     }
 
-    /// `delete` removes a retained checkpoint outright, so a permanently retired
-    /// subject (an expunged source drawer) does not keep its checkpoint row forever.
     @Test func deleteRemovesRetainedCheckpoint() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let queue = QueueKit(backend: backend)
         let store = try QueueCheckpointStore(queue: queue)
         let id = JobID.generate(), stream = StreamID(rawValue: "checkpoints")
@@ -181,15 +145,12 @@ struct PersistenceKitBackendTests {
         #expect(try await store.read(id: id, stream: stream) == nil,
             "the checkpoint must be gone, not merely marked done")
 
-        // Idempotent: deleting an already-absent checkpoint is not an error.
         #expect(!(try await store.delete(id: id, stream: stream)),
             "deleting an absent checkpoint must report false, not throw")
     }
 
-    /// `delete` must not touch a different job's checkpoint on the same
-    /// exactly as `read` and `compareAndSwap` do.
     @Test func deleteIsScopedToExactID() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let queue = QueueKit(backend: backend)
         let store = try QueueCheckpointStore(queue: queue)
         let stream = StreamID(rawValue: "checkpoints")
@@ -208,7 +169,7 @@ struct PersistenceKitBackendTests {
     }
 
     @Test func writeThenDrain() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let job = Job(
             id: JobID.generate(),
             streamID: StreamID(rawValue: "s"),
@@ -223,13 +184,13 @@ struct PersistenceKitBackendTests {
     }
 
     @Test func drainOnEmpty() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let claimed = try await backend.drainAvailable(limit: 100_000)
         #expect(claimed.isEmpty)
     }
 
     @Test func completeMovesToDone() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let job = Job(
             id: JobID.generate(),
             streamID: StreamID(rawValue: "s"),
@@ -245,46 +206,32 @@ struct PersistenceKitBackendTests {
     }
 
     @Test func completeJobNotFound() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         do {
             try await backend.complete(
                 JobID(rawValue: "deadbeef000000000000000000000000"),
                 status: .done, artifacts: [])
             Issue.record("expected throw")
         } catch QueueError.jobNotFound {
-            // expected
         }
     }
 
     @Test func completeRejectsRunning() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         do {
             try await backend.complete(
                 JobID(rawValue: "x"),
                 status: .running, artifacts: [])
             Issue.record("expected throw")
         } catch QueueError.invalidTerminalStatus {
-            // expected
         }
     }
 
     // MARK: - Single-pass claim + batch complete-by-session
 
-    private func makeJob(_ i: Int) -> Job {
-        Job(
-            id: JobID.generate(),
-            streamID: StreamID(rawValue: "s"),
-            submittedAt: HLC(physicalTime: 1_700_000_000_000 + Int64(i),
-                             logicalCount: 0, nodeID: 1),
-            priority: 50, payload: Data(), extensions: [:])
-    }
-
-    /// Single-pass claim: every job claimed in one drain shares ONE batch session
-    /// (the bulk new→cur update tags them all), so the batch completes in one
-    /// session-scoped update.
     @Test func drainSinglePassSharesOneSession() async throws {
-        let backend = try await makeBackend()
-        for i in 0..<5 { try await backend.write(makeJob(i)) }
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        for i in 0..<5 { try await backend.write(indexedJob(i, stream: "s")) }
         let claimed = try await backend.drainAvailable(limit: 100_000)
         #expect(claimed.count == 5)
         let s0 = claimed[0].1
@@ -293,11 +240,9 @@ struct PersistenceKitBackendTests {
         #expect(!s0.rawValue.isEmpty)
     }
 
-    /// completeSession retires every still-"cur" job of a batch's session in one
-    /// pass.
     @Test func completeSessionRetiresWholeBatch() async throws {
-        let backend = try await makeBackend()
-        for i in 0..<4 { try await backend.write(makeJob(i)) }
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        for i in 0..<4 { try await backend.write(indexedJob(i, stream: "s")) }
         let claimed = try await backend.drainAvailable(limit: 100_000)
         let session = claimed[0].1
         #expect(try await backend.inFlight().count == 4)
@@ -308,15 +253,13 @@ struct PersistenceKitBackendTests {
         #expect(try await backend.completed(streamID: nil).count == 4)
     }
 
-    /// completeSession is session-scoped: completing one batch's session leaves a
-    /// second batch (different session) in flight.
     @Test func completeSessionLeavesOtherSessions() async throws {
-        let backend = try await makeBackend()
-        try await backend.write(makeJob(1))
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        try await backend.write(indexedJob(1, stream: "s"))
         let first = try await backend.drainAvailable(limit: 100_000)
         let sessionA = first[0].1
 
-        try await backend.write(makeJob(2))
+        try await backend.write(indexedJob(2, stream: "s"))
         let second = try await backend.drainAvailable(limit: 100_000)
         let sessionB = second[0].1
         #expect(sessionA != sessionB, "distinct drains → distinct sessions")
@@ -327,26 +270,20 @@ struct PersistenceKitBackendTests {
         #expect(inFlight.count == 1, "session B job must remain in flight")
     }
 
-    /// completeSession rejects a non-terminal status (as complete() does).
     @Test func completeSessionRejectsNonTerminal() async throws {
-        let backend = try await makeBackend()
-        try await backend.write(makeJob(1))
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        try await backend.write(indexedJob(1, stream: "s"))
         let claimed = try await backend.drainAvailable(limit: 100_000)
         do {
             _ = try await backend.completeSession(claimed[0].1, status: .running)
             Issue.record("expected throw")
         } catch QueueError.invalidTerminalStatus {
-            // expected
         }
     }
 
-    /// Concurrent drainers never double-claim a job. Eight tasks drain the same
-    /// backend at once; the single-pass bulk update atomically flips new→cur, so
-    /// each job is claimed by exactly one session and the drainers partition the
-    /// frontier with zero overlap.
     @Test func concurrentDrainersNoDoubleClaim() async throws {
-        let backend = try await makeBackend()
-        for i in 0..<200 { try await backend.write(makeJob(i)) }
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        for i in 0..<200 { try await backend.write(indexedJob(i, stream: "s")) }
 
         let claimed = await withTaskGroup(of: [(job: Job, sessionID: SessionID)].self) { group in
             for _ in 0..<8 {
@@ -362,11 +299,6 @@ struct PersistenceKitBackendTests {
         #expect(Set(ids).count == ids.count, "duplicate claim detected across drainers")
     }
 
-    /// Deterministic counterpart of `concurrentDrainersNoDoubleClaim`: four drainers are
-    /// forced to read the same 200-row frontier before any flips it (see
-    /// `ClaimReadGate`). The guarded flip gives each row to one session; the claim
-    /// must return only what its session won. A claim that returns its read rows
-    /// hands every drainer all 200 jobs, on every run.
     @Test func forcedOverlappingDrainersPartitionTheFrontier() async throws {
         let drainers = 4
         let inner = InMemoryStorage(
@@ -374,7 +306,7 @@ struct PersistenceKitBackendTests {
         try await PersistenceKitBackend.openSchema(on: inner)
         let backend = PersistenceKitBackend(
             storage: GatedClaimStorage(inner: inner, gate: ClaimReadGate(arrivals: drainers)))
-        for i in 0..<200 { try await backend.write(makeJob(i)) }
+        for i in 0..<200 { try await backend.write(indexedJob(i, stream: "s")) }
 
         let batches = try await withThrowingTaskGroup(
             of: [(job: Job, sessionID: SessionID)].self
@@ -392,7 +324,6 @@ struct PersistenceKitBackendTests {
         #expect(Set(ids).count == 200, "no job claimed twice, none missed")
         for batch in batches {
             #expect(Set(batch.map(\.sessionID)).count <= 1, "a drainer's batch shares one session")
-            // HLC order holds after the unordered read-back (SPEC I-4).
             #expect(zip(batch, batch.dropFirst()).allSatisfy {
                 $0.job.submittedAt < $1.job.submittedAt })
         }
@@ -400,13 +331,9 @@ struct PersistenceKitBackendTests {
         #expect(try await backend.pendingCount() == 0)
     }
 
-    /// At volume, one drain pass claims the whole frontier in a single batch
-    /// session and completeSession retires it in one update.
-    // slow: 901 jobs is the floor: InList.chunkSize of 900 (packages/kits/PersistenceKit/Sources/PersistenceKit/InListChunking.swift:26) plus one, crossing the claim chunk.
-    // Its cost is PersistenceKit InMemory (copy-on-write snapshot, then touched table and index copied on first write, InMemoryStorage.swift:477,1559; linear IN-list checks per candidate row, PredicateEvaluator.swift:99), reported to that lane (QueueKit NOTE #9667).
     @Test func singlePassClaimAndCompleteAtVolume() async throws {
-        let backend = try await makeBackend()
-        _ = try await backend.writeBatch((0..<901).map { makeJob($0) })
+        let backend = try await makeInMemoryPersistenceKitBackend()
+        _ = try await backend.writeBatch((0..<901).map { indexedJob($0, stream: "s") })
         let drained = try await backend.drainAvailable(limit: 100_000)
         #expect(drained.count == 901, "one pass claims the whole frontier")
         let session = drained[0].1
@@ -419,12 +346,12 @@ struct PersistenceKitBackendTests {
     // MARK: - pendingCount()
 
     @Test func pendingCountOnEmptyQueue() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         #expect(try await backend.pendingCount() == 0)
     }
 
     @Test func pendingCountReflectsWrittenJobs() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let hlc = HLC(physicalTime: 1, logicalCount: 0, nodeID: 1)
         let j1 = Job(id: JobID.generate(), streamID: StreamID(rawValue: "s"),
                      submittedAt: hlc, priority: 50, payload: Data(), extensions: [:])
@@ -436,7 +363,7 @@ struct PersistenceKitBackendTests {
     }
 
     @Test func pendingCountDropsToZeroAfterDrain() async throws {
-        let backend = try await makeBackend()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let hlc = HLC(physicalTime: 1, logicalCount: 0, nodeID: 1)
         let job = Job(id: JobID.generate(), streamID: StreamID(rawValue: "s"),
                       submittedAt: hlc, priority: 50, payload: Data(), extensions: [:])

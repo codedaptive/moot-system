@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Drop queued outbound entries and held skew records by
 //! (application table, row keys), inside the caller's transaction. Names are
 //! twinned with the Swift suite.

@@ -4,11 +4,28 @@
 //! rusqlite's `sqlcipher` feature. This crate builds the archive and links it
 //! whole through its rlib, aiming to load its objects before the static libcrypto
 //! bundled in openssl-sys's rlib. It also keeps libcrypto on the link line.
-//! The one public item below reports the libcrypto this build resolved.
 //!
 //! The engine's version is pinned by the PersistenceKit tests, not here. Those
 //! tests read `PRAGMA cipher_version` and `sqlite_version()` from a live
 //! connection, so they check the engine that is actually linked.
+
+#[cfg(feature = "test-support")]
+mod vendored_define;
+#[cfg(feature = "test-support")]
+mod vendored_engine_version;
+#[cfg(feature = "test-support")]
+mod vendored_engine_version_error;
+#[cfg(feature = "test-support")]
+mod vendored_engine_version_from_sources;
+#[cfg(feature = "test-support")]
+mod vendored_engine_version_type;
+
+#[cfg(feature = "test-support")]
+pub use vendored_engine_version::vendored_engine_version;
+#[cfg(feature = "test-support")]
+pub use vendored_engine_version_error::VendoredEngineVersionError;
+#[cfg(feature = "test-support")]
+pub use vendored_engine_version_type::VendoredEngineVersion;
 
 /// Returns the version of the libcrypto this build links, in OpenSSL 3's
 /// encoding, `0xMNN00PP0L` (major<<28 | minor<<20 | patch<<4). For

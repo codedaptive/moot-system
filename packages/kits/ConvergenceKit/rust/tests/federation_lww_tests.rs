@@ -1,3 +1,4 @@
+// codechi:test rit
 // federation_lww_tests.rs
 //
 // Force-tests for FederationSyncEngine last-writer-wins-by-HLC semantics.

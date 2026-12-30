@@ -9,17 +9,8 @@ import EstateEncryption
 import SubstrateTypes
 
 extension SQLiteBackend {
-    /// Move the ledger row for `oldKitID` to `newKitID` (SPEC I-7a). The
-    /// presence checks and the UPDATE all run on this actor, so no other
-    /// ledger write can interleave between the conflict check and the
-    /// rewrite; `kit_id` is the table's primary key and the presence checks
-    /// guarantee the UPDATE cannot collide. `version` and `applied_at` are
-    /// untouched. After the UPDATE succeeds, move the old id's registered table
-    /// ownership immediately. The shared registry undo log restores ownership
-    /// and any subsequent declaration replacements on transaction rollback.
-    /// `.noRow`, `.conflict` and a failed UPDATE move nothing.
     func renameSchemaKit(from oldKitID: String, to newKitID: String) throws -> SchemaKitRenameOutcome {
-        guard let oldVersion = try ledgerVersion(kitID: oldKitID) else { return .noRow }
+        guard try hasMigrationsLedger(), let oldVersion = try ledgerVersion(kitID: oldKitID) else { return .noRow }
         if let newVersion = try ledgerVersion(kitID: newKitID) {
             return .conflict(oldVersion: oldVersion, newVersion: newVersion)
         }
@@ -72,7 +63,7 @@ extension SQLiteBackend {
         pendingTableRegistryChanges.removeSubrange(mark...)
     }
 
-    func recordSchemaVersion(kitID: String, version: Int) throws {
+    package func recordSchemaVersion(kitID: String, version: Int) throws {
         let stmt = try connection.prepare("""
             INSERT INTO "_storagekit_migrations" ("kit_id", "version", "applied_at")
             VALUES (?, ?, ?)

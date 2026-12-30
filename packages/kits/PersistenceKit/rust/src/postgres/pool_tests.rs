@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The PostgreSQL connection pool's construction, capacity, exhaustion timeout and close, without a server.
 
 use super::*;
@@ -143,4 +144,44 @@ fn idle_timeout_accepted_in_config() {
     // Construction must succeed; idle_timeout is stored, not acted on.
     let result = PostgresStorage::new(cfg);
     assert!(result.is_ok());
+}
+
+#[test]
+fn parse_reason_names_no_input_character() {
+    let cases = [
+        (
+            "host=db password Q9Z7XW",
+            "invalid connection string: unexpected character",
+        ),
+        (
+            "host=db password=ab Q9Z7XW=x",
+            "invalid connection string: unknown option",
+        ),
+        (
+            "host=db port=notaport",
+            "invalid connection string: invalid value for option `port`",
+        ),
+    ];
+
+    for (index, (input, expected)) in cases.iter().enumerate() {
+        let row = index + 1;
+        let err = match parse_connection_string(input) {
+            Ok(_) => panic!("row {row}: expected an error"),
+            Err(err) => err,
+        };
+        match &err {
+            StorageError::InvalidConfiguration { reason } => {
+                assert!(reason.as_str() == *expected, "row {row}: incorrect reason");
+            }
+            _ => panic!("row {row}: incorrect error variant"),
+        }
+        if row <= 2 {
+            let display = format!("{err}");
+            let debug = format!("{err:?}");
+            for ch in "Q9Z7XW".chars() {
+                assert!(!display.contains(ch), "row {row}: display contains secret character");
+                assert!(!debug.contains(ch), "row {row}: debug contains secret character");
+            }
+        }
+    }
 }

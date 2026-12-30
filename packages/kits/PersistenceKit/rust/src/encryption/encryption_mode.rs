@@ -1,10 +1,5 @@
 //! `EncryptionMode`: the estate's at-rest encryption mode.
 
-/// The estate's at-rest encryption mode. One AEAD mechanism, three
-/// key-distribution choices — not three systems.
-///
-/// Mode 4 (database + threshold) is deliberately absent: adding a fourth
-/// case is a deliberate, reviewed act, not a silent extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncryptionMode {
     /// Mode 1 — plaintext at rest; encryption happens only at the share
@@ -19,4 +14,5 @@ pub enum EncryptionMode {
     /// seam is a no-op for this mode because the file itself — schema and
     /// content — is ciphertext on disk.
     FullDatabase,
+    Off,
 }

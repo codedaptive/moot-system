@@ -50,7 +50,7 @@ extension ConformanceRunner {
             try await storage.open(schema: SchemaDeclaration(
                 kitID: "ConformanceRowKeyKit", version: 1, tables: declared, indices: indices))
             if !undeclaredCreates.isEmpty {
-                try await storage.migrate(to: SchemaDeclaration(
+                try await migrate(storage, SchemaDeclaration(
                     kitID: "ConformanceRowKeyKit", version: 2, tables: declared, indices: indices,
                     migrations: [Migration(fromVersion: 1, toVersion: 2, operations: undeclaredCreates.map {
                         SchemaOperation.custom(sqlite: $0, postgresql: $0)

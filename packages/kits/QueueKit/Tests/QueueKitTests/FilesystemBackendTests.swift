@@ -14,6 +14,7 @@ import SubstrateTypes
 // docs/engineering/HARNESS_REFERENCE.md.
 // ─────────────────────────────────────────────────────────────────
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 @Suite("FilesystemBackend (QUEUEKIT_SPEC I-2, I-3, B-1 to B-7)")
 final class FilesystemBackendTests {
@@ -21,25 +22,15 @@ final class FilesystemBackendTests {
     let root: URL
 
     init() throws {
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queuekit-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(
-            at: tmp, withIntermediateDirectories: true)
-        root = tmp
+        root = try makeQueueRoot()
     }
 
     deinit {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func makeKit(nodeID: Int32 = 1) throws -> QueueKit {
-        try QueueKit(
-            root: root,
-            hlcGenerator: HLCGenerator(nodeID: nodeID))
-    }
-
     @Test func maildirInitCreatesFourDirs() throws {
-        _ = try makeKit()
+        _ = try makeFilesystemKit(root: root)
         for sub in ["tmp", "new", "cur", "done"] {
             var isDir: ObjCBool = false
             let p = root.appendingPathComponent(sub).path
@@ -50,7 +41,7 @@ final class FilesystemBackendTests {
     }
 
     @Test func sendThenDrainRoundTrip() async throws {
-        let kit = try makeKit()
+        let kit = try makeFilesystemKit(root: root)
         let job = Job(
             id: JobID.generate(),
             streamID: StreamID(rawValue: "stream-a"),
@@ -79,24 +70,24 @@ final class FilesystemBackendTests {
         // Claim it — simulates an in-flight job at crash time.
         let claimed = try await fs.drainAvailable(limit: 100_000)
         #expect(claimed.count == 1)
-        #expect(filesIn("cur").count == 1)
-        #expect(filesIn("new").count == 0)
+        #expect(filesIn(root, "cur").count == 1)
+        #expect(filesIn(root, "new").count == 0)
         // Restart recovery.
         let reclaimed = try await fs.reclaimInFlight()
         #expect(reclaimed == 1)
-        #expect(filesIn("new").count == 1)
-        #expect(filesIn("cur").count == 0)
+        #expect(filesIn(root, "new").count == 1)
+        #expect(filesIn(root, "cur").count == 0)
         // The reclaimed job is re-drivable.
         let again = try await fs.drainAvailable(limit: 100_000)
         #expect(again.count == 1)
         #expect(again[0].job.id == job.id)
         // The re-drained job is in cur again; reclaim returns it.
         let none = try await fs.reclaimInFlight()
-        #expect(none == 1)  // it is back in cur after the re-drain; reclaim returns it again
+        #expect(none == 1)
     }
 
     @Test func transitionsAreAtomic() async throws {
-        let kit = try makeKit()
+        let kit = try makeFilesystemKit(root: root)
         let job = Job(
             id: JobID.generate(),
             streamID: StreamID(rawValue: "x"),
@@ -104,22 +95,21 @@ final class FilesystemBackendTests {
             priority: 50, payload: Data(),
             extensions: [:])
         try await kit.send(job)
-        #expect(filesIn("new").count == 1)
-        #expect(filesIn("cur").count == 0)
+        #expect(filesIn(root, "new").count == 1)
+        #expect(filesIn(root, "cur").count == 0)
         let claimed = try await kit.drain(limit: 100_000)
         #expect(claimed.count == 1)
-        #expect(filesIn("new").count == 0)
-        #expect(filesIn("cur").count == 1)
+        #expect(filesIn(root, "new").count == 0)
+        #expect(filesIn(root, "cur").count == 1)
         try await kit.reply(
             to: job.id, status: .done, artifacts: [])
-        #expect(filesIn("cur").count == 0)
-        // done/ contains the job file + the signal file
-        let done = filesIn("done")
+        #expect(filesIn(root, "cur").count == 0)
+        let done = filesIn(root, "done")
         #expect(done.contains { $0.hasSuffix(".signal") })
     }
 
     @Test func signalWrittenBeforeJobMoved() async throws {
-        let kit = try makeKit()
+        let kit = try makeFilesystemKit(root: root)
         let job = Job(
             id: JobID.generate(),
             streamID: StreamID(rawValue: "x"),
@@ -136,7 +126,7 @@ final class FilesystemBackendTests {
     }
 
     @Test func replyRejectsNonTerminalStatus() async throws {
-        let kit = try makeKit()
+        let kit = try makeFilesystemKit(root: root)
         let job = Job(
             id: JobID.generate(),
             streamID: StreamID(rawValue: "x"),
@@ -149,46 +139,41 @@ final class FilesystemBackendTests {
                 to: job.id, status: .running, artifacts: [])
             Issue.record("expected throw")
         } catch QueueError.invalidTerminalStatus {
-            // expected
         }
     }
 
     @Test func replyJobNotFound() async throws {
-        let kit = try makeKit()
+        let kit = try makeFilesystemKit(root: root)
         do {
             try await kit.reply(
                 to: JobID(rawValue: "deadbeef000000000000000000000000"),
                 status: .done, artifacts: [])
             Issue.record("expected throw")
         } catch QueueError.jobNotFound {
-            // expected
         }
     }
 
     @Test func staleTmpCleanup() async throws {
-        _ = try makeKit()
+        _ = try makeFilesystemKit(root: root)
         let stale = root.appendingPathComponent("tmp/stale-file").path
         FileManager.default.createFile(
             atPath: stale, contents: Data("stale".utf8))
-        // Backdate it
         let ancient = Date(timeIntervalSinceNow: -10 * 60)
         try FileManager.default.setAttributes(
             [.modificationDate: ancient],
             ofItemAtPath: stale)
-        // Re-init: this should clean it up
-        _ = try makeKit()
+        _ = try makeFilesystemKit(root: root)
         #expect(!FileManager.default.fileExists(atPath: stale))
     }
 
     @Test func drainOnEmpty() async throws {
-        let kit = try makeKit()
+        let kit = try makeFilesystemKit(root: root)
         let claimed = try await kit.drain(limit: 100_000)
         #expect(claimed.isEmpty)
     }
 
     @Test func hlcOrderInDrain() async throws {
-        let kit = try makeKit()
-        // Insert in reverse order; expect drain to return in HLC order.
+        let kit = try makeFilesystemKit(root: root)
         let later = Job(
             id: JobID(rawValue: "bb" + String(repeating: "0", count: 30)),
             streamID: StreamID(rawValue: "x"),
@@ -210,12 +195,12 @@ final class FilesystemBackendTests {
     // MARK: - pendingCount()
 
     @Test func pendingCountOnEmptyQueue() async throws {
-        let kit = try makeKit()
+        let kit = try makeFilesystemKit(root: root)
         #expect(try await kit.backend.pendingCount() == 0)
     }
 
     @Test func pendingCountReflectsSentJobs() async throws {
-        let kit = try makeKit()
+        let kit = try makeFilesystemKit(root: root)
         let j1 = Job(id: JobID.generate(), streamID: StreamID(rawValue: "s"),
                      submittedAt: HLC(physicalTime: 1, logicalCount: 0, nodeID: 1),
                      priority: 50, payload: Data(), extensions: [:])
@@ -228,7 +213,7 @@ final class FilesystemBackendTests {
     }
 
     @Test func pendingCountDropsToZeroAfterDrain() async throws {
-        let kit = try makeKit()
+        let kit = try makeFilesystemKit(root: root)
         let job = Job(id: JobID.generate(), streamID: StreamID(rawValue: "s"),
                       submittedAt: HLC(physicalTime: 1, logicalCount: 0, nodeID: 1),
                       priority: 50, payload: Data(), extensions: [:])
@@ -253,7 +238,7 @@ final class FilesystemBackendTests {
     /// it is only compiled and run on Apple platforms.
     #if canImport(Darwin)
     @Test func queueFilesCreatedWithMode0600() async throws {
-        let kit = try makeKit()
+        let kit = try makeFilesystemKit(root: root)
         let job = Job(
             id: JobID.generate(),
             streamID: StreamID(rawValue: "mode-check"),
@@ -263,18 +248,15 @@ final class FilesystemBackendTests {
             extensions: [:])
         try await kit.send(job)
 
-        // Exactly one file should be in new/ after a single send.
         let newDir = root.appendingPathComponent("new").path
         let names = (try FileManager.default.contentsOfDirectory(atPath: newDir))
         #expect(names.count == 1, "Expected exactly one file in new/ after send")
         guard let name = names.first else { return }
 
         let filePath = (newDir as NSString).appendingPathComponent(name)
-        // stat(2) the file to read POSIX permission bits.
         var st = stat()
         let rc = stat(filePath, &st)
         #expect(rc == 0, "stat(\(filePath)) failed: \(errno)")
-        // Mask off the file-type bits — keep only the 12 permission bits.
         let mode = st.st_mode & 0o7777
         #expect(
             mode == 0o600,
@@ -285,79 +267,58 @@ final class FilesystemBackendTests {
 
     // MARK: - Identifier validation
 
-    /// Helper: build a minimal Job using the given rawStreamID and rawJobID.
-    private func makeJob(streamID: String, jobID: String) -> Job {
-        Job(
-            id: JobID(rawValue: jobID),
-            streamID: StreamID(rawValue: streamID),
-            submittedAt: HLC(physicalTime: 1, logicalCount: 0, nodeID: 1),
-            priority: 50, payload: Data(), extensions: [:])
-    }
-
     @Test func rejectsDotDotStreamID() async throws {
-        // ".." as a stream_id would allow escaping the queue root via path
-        // traversal when embedded in the job filename.
         let fs = try FilesystemBackend(
             root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-        let job = makeJob(streamID: "..", jobID: JobID.generate().rawValue)
+        let job = namedJob(stream: "..", id: JobID.generate().rawValue)
         await #expect(throws: QueueError.self) {
             try await fs.write(job)
         }
     }
 
     @Test func rejectsDotDotJobID() async throws {
-        // ".." as a job id would allow escaping the queue root in signal
-        // file names (e.g. "..".signal resolved against done/).
         let fs = try FilesystemBackend(
             root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-        let job = makeJob(
-            streamID: "encode", jobID: "..")
+        let job = namedJob(
+            stream: "encode", id: "..")
         await #expect(throws: QueueError.self) {
             try await fs.write(job)
         }
     }
 
     @Test func rejectsForwardSlashInStreamID() async throws {
-        // A stream_id containing "/" would inject a directory separator
-        // into the job filename component, allowing path escape.
         let fs = try FilesystemBackend(
             root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-        let job = makeJob(streamID: "evil/stream", jobID: JobID.generate().rawValue)
+        let job = namedJob(stream: "evil/stream", id: JobID.generate().rawValue)
         await #expect(throws: QueueError.self) {
             try await fs.write(job)
         }
     }
 
     @Test func rejectsBackslashInJobID() async throws {
-        // A job id containing "\" would inject a Windows path separator
-        // into the signal filename.
         let fs = try FilesystemBackend(
             root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-        let job = makeJob(
-            streamID: "encode", jobID: "bad\\id")
+        let job = namedJob(
+            stream: "encode", id: "bad\\id")
         await #expect(throws: QueueError.self) {
             try await fs.write(job)
         }
     }
 
     @Test func rejectsAbsolutePathAsStreamID() async throws {
-        // An absolute path as stream_id starts with "/" — caught by the
-        // path-separator check (any "/" makes it unsafe, including a leading one).
         let fs = try FilesystemBackend(
             root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-        let job = makeJob(streamID: "/etc/passwd", jobID: JobID.generate().rawValue)
+        let job = namedJob(stream: "/etc/passwd", id: JobID.generate().rawValue)
         await #expect(throws: QueueError.self) {
             try await fs.write(job)
         }
     }
 
     @Test func rejectsControlCharacterInJobID() async throws {
-        // Control characters (0x00–0x1F) in a job id could produce filenames
-        // that are difficult to inspect and may trigger OS-level issues.
         let fs = try FilesystemBackend(
             root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-        let job = makeJob(
-            streamID: "encode", jobID: "bad\u{01}id")
+        let job = namedJob(
+            stream: "encode", id: "bad\u{01}id")
         await #expect(throws: QueueError.self) {
             try await fs.write(job)
         }
@@ -366,9 +327,9 @@ final class FilesystemBackendTests {
     @Test func acceptsLegitimateIdentifiers() async throws {
         let fs = try FilesystemBackend(
             root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-        let job = makeJob(
-            streamID: "encode-corpus",
-            jobID: JobID.generate().rawValue)
+        let job = namedJob(
+            stream: "encode-corpus",
+            id: JobID.generate().rawValue)
         // Must not throw — legitimate identifiers pass through cleanly.
         try await fs.write(job)
         let claimed = try await fs.drainAvailable(limit: 100_000)
@@ -395,13 +356,5 @@ final class FilesystemBackendTests {
                 JobID(rawValue: "a/b"),
                 status: .done, artifacts: [])
         }
-    }
-
-    // MARK: - helpers
-
-    private func filesIn(_ sub: String) -> [String] {
-        let dir = root.appendingPathComponent(sub).path
-        return (try? FileManager.default.contentsOfDirectory(
-            atPath: dir)) ?? []
     }
 }

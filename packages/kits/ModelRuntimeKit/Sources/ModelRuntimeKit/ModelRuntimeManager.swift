@@ -31,6 +31,7 @@ public actor ModelRuntimeManager {
     private var idleWakeups: [String: Task<Void, Never>] = [:]
     private var idleEpochs: [String: UInt64] = [:]
     private var externalAllocations: [String: ExternalRuntimeAllocation] = [:]
+    private var adapterCharges: [String: Int64] = [:]
 
     /// Creates a manager that admits models within `limitBytes`. `hostPolicy` is
     /// recorded on every session it creates. `factory` loads a backend the first
@@ -117,6 +118,14 @@ public actor ModelRuntimeManager {
     /// Removes the external record for `id`. An unknown id does nothing and does not throw.
     public func releaseExternalAllocation(id: String) { externalAllocations[id] = nil }
 
+    func chargeAdapter(id: String, bytes: Int64) throws {
+        guard !id.isEmpty, bytes > 0, adapterCharges[id] == nil else { throw RuntimeFailure.unsupportedPackage }
+        guard bytes <= limitBytes, accountedBytes() <= limitBytes - bytes else { throw RuntimeFailure.resourceDenied }
+        adapterCharges[id] = bytes
+    }
+
+    func releaseAdapterCharge(id: String) { adapterCharges[id] = nil }
+
     private func validateExternal(_ allocation: ExternalRuntimeAllocation) throws {
         guard !allocation.id.isEmpty, !allocation.ownerID.isEmpty, allocation.estimatedPeakBytes > 0,
               allocation.observedResidentBytes.map({ $0 >= 0 }) ?? true,
@@ -194,7 +203,7 @@ public actor ModelRuntimeManager {
             $0 + max($1.estimatedPeakBytes,
                      ($1.observedResidentBytes ?? 0) + ($1.workerIncluded ? 0 : ($1.observedWorkerBytes ?? 0)))
         }
-        return resident + scratch + external
+        return resident + scratch + external + adapterCharges.values.reduce(0, +)
     }
 
     /// Admit `request` against the process budget. When it does not fit, the
@@ -381,37 +390,14 @@ public actor ModelRuntimeManager {
         }
     }
 
-    /// Runs one classification on the backend that the session's lease holds. A request
-    /// for a package that is busy waits in the queue; foreground requests are admitted
-    /// ahead of background ones. Successful backend output is checked for cancellation,
-    /// then deadline, before result validation. Backend throws bypass these post-return checks.
-    ///
-    /// - Throws: `RuntimeFailure.unsupportedPackage` when the session is not current, the
-    ///   package is not registered for classification, no backend is loaded, or the session
-    ///   was acquired before an engine refusal unloaded its package's backend.
-    ///   `RuntimeFailure.deadlineExceeded` when `request.deadline` passes before admission,
-    ///   while queued, before backend invocation, or when successful backend output is checked.
-    ///   `RuntimeFailure.cancelled` when cancelled while queued, when the session is released
-    ///   before backend invocation, or when cancellation is recorded on successful backend return.
-    ///   `RuntimeFailure.inferenceFailed` when the request is invalid (no labels, more labels
-    ///   than `limit`, a `limit` that is not positive, duplicate label IDs, or text larger
-    ///   than the descriptor's `inputLimit`), when `requestID` is already in flight, when the
-    ///   result is invalid (a different `requestID`, `coveredLabels` outside 0...`labels.count`,
-    ///   a non-finite score, or label IDs that are not the leading request labels in order),
-    ///   or when the backend throws anything other than a `RuntimeFailure` or a
-    ///   `ModelEngineRefusal`. `RuntimeFailure.resourceDenied` when the backend throws a
-    ///   `ModelEngineRefusal`; the backend is then unloaded and its loaded entry removed, and
-    ///   a run on a session acquired before that, including one queued behind the refused run,
-    ///   throws `RuntimeFailure.unsupportedPackage`. A `RuntimeFailure` from the backend is
-    ///   rethrown unchanged.
     public func classify(request: ClassificationRequest, session: RuntimeSession) async throws -> RuntimeClassification {
         guard sessions[session.sessionID] == session, !dropped.contains(session.sessionID),
               let entry = registered[session.packageID], entry.descriptor.supportedTaskKinds.contains("classification"),
               loaded[session.packageID] != nil else { throw RuntimeFailure.unsupportedPackage }
         guard request.deadline > Date() else { throw RuntimeFailure.deadlineExceeded }
-        guard request.limit > 0, request.labels.count <= request.limit,
-              !request.labels.isEmpty, request.text.utf8.count <= entry.descriptor.inputLimit,
+        guard request.limit > 0, request.labels.count <= request.limit, !request.labels.isEmpty,
               Set(request.labels.map(\.id)).count == request.labels.count else { throw RuntimeFailure.inferenceFailed }
+        guard request.text.utf8.count <= entry.descriptor.inputLimit else { throw RuntimeFailure.requestLimitExceeded }
         let priority = leases.values.first(where: { $0.sessions.contains(session.sessionID) })?.value.priority ?? .background
         try await acquire(session.packageID, requestID: request.requestID,
                           sessionID: session.sessionID, priority: priority, deadline: request.deadline)
@@ -441,29 +427,6 @@ public actor ModelRuntimeManager {
         } catch { throw RuntimeFailure.inferenceFailed }
     }
 
-    /// Runs one structured generation on the backend that the session's lease holds.
-    /// Admission and queueing follow `classify(request:session:)`. Successful backend output
-    /// is checked for cancellation, then deadline, before token-count validation. Backend
-    /// throws bypass these post-return checks.
-    ///
-    /// - Throws: `RuntimeFailure.unsupportedPackage` when the session is not current, the
-    ///   package is not registered for structured generation, no backend is loaded, or the
-    ///   session was acquired before an engine refusal unloaded its package's backend.
-    ///   `RuntimeFailure.deadlineExceeded` when the deadline passes before admission, while
-    ///   queued, before backend invocation, or when successful backend output is checked.
-    ///   `RuntimeFailure.requestLimitExceeded` when `renderedInput` is larger than the
-    ///   descriptor's `inputLimit`.
-    ///   `RuntimeFailure.cancelled` when cancelled while queued, when the session is released
-    ///   before backend invocation, or when cancellation is recorded on successful backend return.
-    ///   `RuntimeFailure.inferenceFailed` when `maximumOutputTokens` is not within
-    ///   1...`outputLimit`, when `inputTokens` is negative, when `outputTokens` is negative
-    ///   or exceeds `maximumOutputTokens`, when `requestID` is already in flight, or when the
-    ///   backend throws anything other than a `RuntimeFailure` or a `ModelEngineRefusal`.
-    ///   `RuntimeFailure.resourceDenied` when the backend throws a `ModelEngineRefusal`; the
-    ///   backend is then unloaded and its loaded entry removed, and a run on a session acquired
-    ///   before that, including one queued behind the refused run, throws
-    ///   `RuntimeFailure.unsupportedPackage`. A `RuntimeFailure` from the backend is rethrown
-    ///   unchanged.
     public func generate(request: StructuredGenerationRequest, session: RuntimeSession) async throws -> RuntimeGeneration {
         guard sessions[session.sessionID] == session, !dropped.contains(session.sessionID),
               let entry = registered[session.packageID], entry.descriptor.supportedTaskKinds.contains("structured-generation"),
@@ -593,22 +556,13 @@ public actor ModelRuntimeManager {
         }
     }
 
-    /// Returns a non-atomic snapshot of loaded copies, reserved bytes, queue depth, active requests
-    /// and measurements using the caller's `now`. A busy backend is skipped and counted in
-    /// `unobservedBackends`, as is a sampler returning neither byte count. Resident and worker totals
-    /// sum only observed backends' present values; each is nil when no backend supplied that field.
-    /// Samplers must return promptly; this call imposes no deadline. External allocations count their
-    /// `estimatedPeakBytes` in full, and their observed bytes are summed over records carrying a sample.
-    /// `externalSamplesAt` is the latest of those sample times.
     public func status(now: Date) async -> RuntimeStatus {
-        // Keep copy counts and observations on one loaded set across reentrant sampler awaits.
         let snapshot = loaded
         var resident: Int64 = 0; var worker: Int64 = 0
         var hasResident = false; var hasWorker = false
         var unobserved = 0
         for (package, entry) in snapshot {
-            // Recheck per backend: an earlier await can let another package enter inference.
-            guard !busy.contains(package) else { unobserved += 1; continue }
+            guard !busy.contains(package), !unloading.contains(package) else { unobserved += 1; continue }
             let sample = await entry.backend.observedMemory(now: now)
             guard sample.residentBytes != nil || sample.workerBytes != nil else {
                 unobserved += 1

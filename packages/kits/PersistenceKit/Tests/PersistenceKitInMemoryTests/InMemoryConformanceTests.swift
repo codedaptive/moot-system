@@ -1,7 +1,3 @@
-// InMemoryConformanceTests.swift
-// Runs the full ConformanceRunner fixture suite against InMemory, and each row-key
-// fixture (settled rule S-55, V1 to V6, and the B-11 cases) as its own test so a failure names the fixture.
-
 import Testing
 import Foundation
 import PersistenceKit
@@ -9,15 +5,16 @@ import PersistenceKit
 import PersistenceKitConformance
 
 struct InMemoryConformanceTests {
-    /// A runner over a fresh InMemory estate.
     private func makeRunner() -> ConformanceRunner {
-        // InMemory cannot hold a table created outside the opened schema; see ConformanceRunner.supportsUndeclaredTables.
         ConformanceRunner(backendName: "InMemory", supportsUndeclaredTables: false, marker: { storage, change in
             guard let storage = storage as? InMemoryStorage else {
                 Issue.record("Unexpected conformance backend")
                 return
             }
             await storage.observerRegistry.notify(change)
+        }, migrate: { storage, schema in
+            let memory = try #require(storage as? InMemoryStorage)
+            try await memory.runAdmittedLadder(schema)
         }) {
             InMemoryStorage(configuration: EstateConfiguration(
                 estateID: UUID(),
@@ -30,7 +27,30 @@ struct InMemoryConformanceTests {
         try await makeRunner().runAll()
     }
 
-    // Row-key parity (S-55). The fixtures live in ConformanceRunner, which says what each one covers.
+    @Test func textPredicateFixtures() async throws {
+        try await makeRunner().textPredicateFixtures()
+    }
+
+    @Test func bitmapCastFixtures() async throws {
+        try await makeRunner().bitmapCastFixtures()
+    }
+
+    @Test(arguments: KitAdmissionCase.rows)
+    func openExistingAndKitAdmission(_ scenario: KitAdmissionCase, migrate: Bool) async throws {
+        try await scenario.check(makeRunner().factory(), migrate: migrate)
+    }
+
+    @Test func schemaFirewall() async throws {
+        let storage = try await makeRunner().factory()
+        try await checkSchemaFirewall(storage) {
+            try await storage.currentSchemaVersion(for: "k")
+        }
+    }
+
+    @Test func countGroupedFixtures() async throws {
+        try await makeRunner().countGroupedFixtures()
+    }
+
 
     @Test func noKeyRowIdInsertUpdateDeleteShareOneKey() async throws {
         try await makeRunner().noKeyRowIdInsertUpdateDeleteShareOneKey()
@@ -52,7 +72,6 @@ struct InMemoryConformanceTests {
         try await makeRunner().noKeyNoRowIdKeepsS45Rule()
     }
 
-    // The B-11 cases beyond V1 to V6: post-update key, composite key, undecodable row_id, and upserts.
 
     @Test func updateCarriesPostUpdateKey() async throws {
         try await makeRunner().updateCarriesPostUpdateKey()

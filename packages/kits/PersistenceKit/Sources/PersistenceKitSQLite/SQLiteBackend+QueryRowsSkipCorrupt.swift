@@ -9,17 +9,6 @@ import EstateEncryption
 import SubstrateTypes
 
 extension SQLiteBackend {
-    /// SQLite-cursor-level skip-corrupt scan.
-    ///
-    /// Iterates the result set row by row; when `readColumn` returns a
-    /// `.corruptStoredValue` error (e.g. a `+58432-...` poison timestamp that
-    /// `ISO8601DateFormatter` cannot parse back), the row is logged via OSLog
-    /// and skipped. Any other error (engine failure, locking) is re-thrown.
-    ///
-    /// Point lookups use strict `queryRows` — a corrupt value in a point-lookup
-    /// row is an unambiguous data-integrity failure and the caller must know.
-    /// Corpus scans (all drawers, wing scans) use this method so one bad row
-    /// does not brick the entire estate.
     func queryRowsSkipCorrupt(
         table: String,
         where predicate: StoragePredicate?,
@@ -28,18 +17,12 @@ extension SQLiteBackend {
         offset: Int?,
         columns: [String]?
     ) throws -> (rows: [StorageRow], skipped: Int) {
-        // SQL-identifier injection guard: validate the table
-        // name before it is interpolated. Mirrors queryRows and all write paths.
         try validateSQLIdentifier(table)
         let resolvedSchema = tableDeclarations[table]?.table
-        // The same projection check queryRows runs: malformed names fail as
-        // `invalidIdentifier`, a name the table's declaration does not carry
-        // fails as `undeclaredColumn` (S-190). The whole scan fails; no row is
-        // skipped or counted for it. It runs before keyID is added below and
-        // before SQL is built. A table with no declaration passes (nil set).
         try validateProjectedColumns(
             table: table, columns: columns ?? [],
             declared: resolvedSchema?.projectableColumnNames)
+        try validateTextPredicate(table: table, predicate: predicate)
         // Key-identifier augmentation: `decryptedForRead` cannot open a
         // sealed value without the row's keyID, and a caller's projection
         // has no reason to know that. When the projection reads a protected
@@ -91,7 +74,10 @@ extension SQLiteBackend {
 
         var rows: [StorageRow] = []
         var skipped = 0
-
+        var log = LenientScanSkipLog(
+            table: table,
+            sink: skipSummarySink ?? { line in sqliteConnectionLog.warning("\(line, privacy: .public)") })
+        defer { log.emit() }
         while try stmt.step() {
             let colCount = stmt.columnCount()
             var values: [String: TypedValue] = [:]
@@ -102,26 +88,17 @@ extension SQLiteBackend {
                     values[name] = try readColumn(
                         stmt: stmt, index: i,
                         schema: resolvedSchema, columnName: name, table: table)
-                } catch StorageError.corruptStoredValue(let t, let c, let s) {
-                    // Log and mark row as corrupt; break out of the column loop
-                    // and continue to the next row.
-                    sqliteConnectionLog.warning(
-                        "[queryRowsSkipCorrupt] Skipping corrupt row in table '\(t, privacy: .public)' (column='\(c, privacy: .public)' storedText='\(s, privacy: .public)'). Row skipped until repaired."
-                    )
+                } catch StorageError.corruptStoredValue(_, let c, let s) {
+                    let cell = sqliteSkippedCell(
+                        type: declaredColumnType(schema: resolvedSchema, columnName: c), storedText: s)
+                    log.record(column: c, failure: cell.failure, outOfRangeTimestamp: cell.outOfRangeTimestamp)
                     skipped += 1
                     rowIsCorrupt = true
                     break
-                } catch {
-                    throw error // systemic failure — re-throw
                 }
             }
             if rowIsCorrupt { continue }
-            // At-rest decryption seam: decrypt this table's protected columns
-            // when the row carries a key identifier. No-op for Plaintext mode
-            // and for tables with no protected columns.
             var decoded = try decryptedForRead(values, table: table, config: encryptionConfig)
-            // Drop the keyID this query added on the caller's behalf, so a
-            // projected read returns exactly the columns that were asked for.
             if injectedKeyID { decoded[rowCryptoKeyIDColumn] = nil }
             rows.append(StorageRow(values: decoded))
         }

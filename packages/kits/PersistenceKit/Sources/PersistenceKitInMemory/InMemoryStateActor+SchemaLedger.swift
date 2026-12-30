@@ -55,9 +55,7 @@ extension InMemoryStateActor {
     /// tables are accepted. Reads state only; a refusal and a success both leave
     /// it unchanged.
     func validateExistingSchema(_ schema: SchemaDeclaration) throws {
-        guard (state.kitSchemaVersions?[schema.kitID] ?? 0) == schema.version else {
-            throw StorageError.constraintViolation(detail: "frozen schema requires migration: \(schema.kitID)")
-        }
+        try schema.requireFrozenVersion(schemaVersion(for: schema.kitID))
         for table in schema.tables {
             guard let held = state.tables[table.name]?.declaration,
                   table.columns.allSatisfy({ declared in

@@ -45,7 +45,7 @@ fn execute(inner: &mut Inner, sql: &str) -> rusqlite::Result<()> {
 fn sqlite_message(error: rusqlite::Error) -> String {
     match error {
         rusqlite::Error::SqliteFailure(_, Some(message)) => message,
-        rusqlite::Error::SqliteFailure(code, None) => rusqlite::ffi::code_to_str(code.extended_code).to_string(),
+        rusqlite::Error::SqliteFailure(code, None) => rusqlite::ffi::code_to_str(i32::from(code.extended_code)).to_string(),
         rusqlite::Error::SqlInputError { msg, .. } => msg,
         other => other.to_string(),
     }

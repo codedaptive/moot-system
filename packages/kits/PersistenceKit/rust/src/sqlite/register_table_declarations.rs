@@ -2,32 +2,6 @@
 
 use super::*;
 
-/// Register table declarations for typed reads and inventory snapshots.
-///
-/// `inner.schema` accumulates table declarations across all kits on this storage
-/// instance. The first kit to register a table owns its declaration in
-/// `inner.table_kit_ids`: that kit's subsequent declarations replace the table
-/// layout so ADD/DROP COLUMN migrations update the read-time view. A different
-/// kit's same-name table leaves the registered declaration unchanged. New tables
-/// and name-distinct indices are merged in, preserving other kits' typed columns.
-/// A successful `rename_schema_kit` moves that kit's ownership entries with its
-/// ledger row. Registration publishes each committed hop's layout, then the full
-/// declaration after schema application succeeds, or after a successful replay.
-/// Gated writes (`open`, `migrate`, `replay_ladder` and `rename_schema_kit`)
-/// record declaration and ownership changes in their level's shared undo log.
-/// Snapshots include owner-matched DropTable pruning. Rollback restores layouts,
-/// owners and registration identities in reverse write order only while the
-/// identity and owner match what the write published, preserving later
-/// `open_existing` registrations even with identical layouts. The latter takes
-/// only the inner lock, not a write turn, and records no undo.
-/// The first schema supplies the primary metadata; each kit's version is
-/// recorded independently under its own `kit_id`.
-///
-/// `record_undo` is false only for `open_existing`, whose registration writes
-/// nothing persistent and is deliberately not undone: rolling back an enclosing
-/// transaction level leaves it in place. Every other entry passes true. Its
-/// index declarations are also kept in `open_existing_indices` (first per name,
-/// even a name already declared), which rollback re-declares where missing.
 pub(super) fn register_table_declarations(inner: &mut Inner, schema: &SchemaDeclaration, record_undo: bool) {
     let previous = (record_undo && inner.tx_depth > 0).then(|| (
         inner.schema.clone(), inner.table_kit_ids.clone(), inner.table_registration_ids.clone(),
@@ -71,10 +45,6 @@ pub(super) fn register_table_declarations(inner: &mut Inner, schema: &SchemaDecl
             }
         }
     }
-    // Prune after registration, within its undo snapshot: a drop only retires
-    // this kit's declaration and owner when this call does not re-declare it.
-    // Hop callers supply only their committed operations; replay and final
-    // registration supply the full schema after their fallible work succeeds.
     if let Some(existing) = &mut inner.schema {
         let dropped: Vec<String> = schema
             .migrations

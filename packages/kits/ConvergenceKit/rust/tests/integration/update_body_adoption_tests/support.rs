@@ -86,6 +86,7 @@ impl Storage for ReadFaultStorage {
     fn migrate(&self, schema: &SchemaDeclaration) -> StorageResult<()> { self.inner.migrate(schema) }
     fn table_exists(&self, name: &str) -> StorageResult<bool> { self.inner.table_exists(name) }
     fn open_existing(&self, schema: &SchemaDeclaration) -> StorageResult<()> { self.inner.open_existing(schema) }
+    fn open_existing_for_upgrade(&self, schema: &SchemaDeclaration) -> StorageResult<()> { self.inner.open_existing_for_upgrade(schema) }
     fn transaction(&self, isolation: IsolationLevel, block: &mut dyn FnMut(&dyn StorageTransaction) -> StorageResult<()>) -> StorageResult<()> {
         self.inner.transaction(isolation, &mut |txn| block(&ReadFaultTransaction { inner: txn, hits: self.hits.clone() }))
     }

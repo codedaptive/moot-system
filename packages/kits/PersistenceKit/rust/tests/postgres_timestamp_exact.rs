@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A timestamp written through PostgreSQL reads back as exactly the epoch
 //! millisecond the timestamp codec gives the same instant, and as the same
 //! value SQLite and InMemory read back (PERSISTENCEKIT_SPEC I-3). The writer

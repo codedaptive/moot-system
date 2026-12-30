@@ -204,7 +204,7 @@ struct SnapshotRegistryTests {
         let columns = ["physical_time", "logical_count", "node_id"].map {
             ColumnDeclaration(name: $0, type: .int, defaultValue: .int(0))
         }
-        try await storage.migrate(to: SchemaDeclaration(
+        try await storage.runAdmittedLadder(SchemaDeclaration(
             kitID: "LegacySnapshot", version: 2,
             tables: [SnapshotSchema.registryTable, SnapshotSchema.attestationsTable],
             migrations: [Migration(fromVersion: 1, toVersion: 2, operations: columns.map {

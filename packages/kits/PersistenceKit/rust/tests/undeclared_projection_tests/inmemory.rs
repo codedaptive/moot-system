@@ -1,7 +1,9 @@
+// codechi:test zit
 //! Projected reads on InMemory refuse an undeclared column on every route.
 
+use persistence_kit::dataset_store::dataset_table_name;
 use persistence_kit::error::StorageError;
-use persistence_kit::{IsolationLevel, Storage};
+use persistence_kit::{Column, IsolationLevel, Storage, StoragePredicate};
 
 use super::support::*;
 use super::support_asserts::*;
@@ -124,4 +126,17 @@ fn inmemory_projection_refuses_a_malformed_column_name() {
     let malformed = || StorageError::InvalidIdentifier { name: "bad-name".into() };
     assert_refused(rows.query_projected("items", &columns, None, &[], None, None), malformed());
     assert_refused(rows.query_projected_skip_corrupt("items", &columns, None, &[], None, None), malformed());
+}
+
+#[test]
+fn in_memory_dataset_reads_check_the_projection_before_is_text() {
+    let storage = inmemory_estate();
+    let id = create_dataset(&storage);
+    let datasets = storage.dataset_store().expect("dataset store");
+    let predicate = StoragePredicate::IsText(Column::new("", "nope"));
+    let columns = ["id".to_owned(), UNDECLARED.to_owned()];
+    assert_refused(
+        datasets.query_rows(id, Some(&predicate), &[], None, None, Some(&columns)),
+        StorageError::UndeclaredColumn { table: dataset_table_name(id), column: "ghost".into() },
+    );
 }

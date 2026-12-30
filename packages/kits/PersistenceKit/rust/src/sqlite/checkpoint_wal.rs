@@ -10,7 +10,6 @@ use crate::{StorageError, StorageResult, WalCheckpointMode, WalCheckpointResult}
 
 const OP: &str = "checkpoint_wal";
 
-/// Run one checkpoint in `mode`. The contract: `Storage::checkpoint_wal`.
 pub(super) fn checkpoint_wal(
     storage: &SqliteStorage,
     mode: WalCheckpointMode,
@@ -19,10 +18,7 @@ pub(super) fn checkpoint_wal(
         underlying: format!("{OP}: the connection lock is poisoned"),
     })?;
     inner.require_activated(OP)?;
-    // `transaction` releases the lock while its block runs, so an open
-    // transaction (this thread's or another's) is seen here; a checkpoint on
-    // its connection would run inside it.
-    if inner.tx_depth > 0 {
+    if inner.tx_depth > 0 || inner.read_snapshot_owner.is_some() {
         return Err(StorageError::BackendError {
             underlying: format!("{OP}: a transaction is open on this storage"),
         });

@@ -39,10 +39,21 @@ let package = Package(
             // the resource bundle so Xcode's privacy report aggregates it.
             resources: [.copy("PrivacyInfo.xcprivacy")]
         ),
+        .target(
+            name: "QueueKitSharedTestSupport",
+            dependencies: [
+                "QueueKit",
+                .product(name: "SubstrateTypes", package: "SubstrateTypes"),
+                .product(name: "PersistenceKit", package: "PersistenceKit"),
+                .product(name: "PersistenceKitInMemory", package: "PersistenceKit"),
+            ],
+            path: "Tests/QueueKitSharedTestSupport"
+        ),
         .testTarget(
             name: "QueueKitTests",
             dependencies: [
                 "QueueKit",
+                "QueueKitSharedTestSupport",
                 .product(name: "SubstrateTypes", package: "SubstrateTypes"),
                 .product(name: "PersistenceKit", package: "PersistenceKit"),
                 .product(name: "PersistenceKitInMemory", package: "PersistenceKit"),
@@ -61,7 +72,10 @@ if ProcessInfo.processInfo.environment["GROUP"] == "integration" {
         name: "QueueKitIntegrationTests",
         dependencies: [
             "QueueKit",
+            "QueueKitSharedTestSupport",
             .product(name: "SubstrateTypes", package: "SubstrateTypes"),
+            .product(name: "PersistenceKit", package: "PersistenceKit"),
+            .product(name: "PersistenceKitInMemory", package: "PersistenceKit"),
         ],
         path: "Tests/Integration/QueueKitIntegrationTests"
     ))

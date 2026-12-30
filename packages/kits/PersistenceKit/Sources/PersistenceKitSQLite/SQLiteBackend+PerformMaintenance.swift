@@ -28,7 +28,7 @@ extension SQLiteBackend {
         progress: (@Sendable (StorageMaintenanceProgress) -> Void)?,
         shouldCancel: (@Sendable () -> Bool)?
     ) throws -> StorageMaintenanceReport {
-        try refuseSetupChangeBeforeActivation(operation: "performMaintenance()")
+        try refuseWriteBeforeActivation(operation: "performMaintenance()")
         let started = Date()
         let totalPhases = StorageMaintenancePhase.allCases.count
         var completed = 0

@@ -1,5 +1,7 @@
+// codechi:test zut
 //! platform_default
 
+use super::support::*;
 use crate::*;
 use std::path::PathBuf;
 
@@ -71,18 +73,6 @@ fn platform_default_is_the_home_dot_folder_and_missing_home_is_loud() {
 // no test here changes the process environment (see PLATFORM_DEFAULT_ROLE above
 // for why the environment must not be changed in this process).
 
-/// The B detail for a relative `HOME`: the verbatim text, with the value in it.
-/// The B values carry no control characters, so the value is not escaped here;
-/// the escape is pinned by `a_relative_home_with_control_characters_is_escaped_in_the_detail`.
-/// The text is pinned here, so a change of wording fails this test.
-#[cfg(not(windows))]
-fn relative_home_detail(value: &str) -> String {
-    format!(
-        "HOME is \"{value}\", which is not an absolute path, so the install key backup folder \
-         would depend on the current directory; set HOME to your home directory and start again"
-    )
-}
-
 /// B: a `HOME` that is not absolute is refused as `InstallKeyUnavailable` at
 /// the existing `$HOME/.mootx01-key-backup` path, with the value in the detail. A
 /// relative folder would resolve against whatever the current directory is at
@@ -100,16 +90,6 @@ fn a_relative_home_is_refused_and_the_error_names_the_value() {
             "HOME={value:?}"
         );
     }
-}
-
-/// B: an absolute `HOME` still names the dot-folder under it, unchanged.
-#[cfg(not(windows))]
-#[test]
-fn an_absolute_home_names_the_dot_folder_under_it() {
-    assert_eq!(
-        platform_default_from_home(Some(std::ffi::OsString::from("/tmp/h"))).unwrap(),
-        InstallKeyBackup::Directory(PathBuf::from("/tmp/h/.mootx01-key-backup"))
-    );
 }
 
 /// B: an unset `HOME` and an empty `HOME` keep the existing missing-HOME error,

@@ -92,6 +92,7 @@ struct SchemaLedgerVersionInMemoryTests {
         #expect(reads.current == .success(1))
     }
 
+
     /// G7. An open refused for an invalid table name does not pass validation, so
     /// the ledger stays absent.
     @Test func refusedOpenLeavesLedgerAbsent() async throws {

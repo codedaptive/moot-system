@@ -10,19 +10,15 @@ import Logging
 
 extension PostgreSQLStorage {
 
-    /// Apply `schema`, evicting this storage's present-read cache on success or failure.
-    /// Emits no `TableChange`; a first open's cache is empty, so eviction is a no-op.
     public func open(schema: SchemaDeclaration) async throws {
         let caching = rowStore as? CachingRowStore
         do {
-            // Validate all SQL identifiers, then the kit ID, before any SQL runs.
-            // The backend publishes each committed hop's layout, then the full schema on success.
             try schema.validateTableNames()
             try await backend.open(schema: schema)
             await caching?.invalidateAllPresent()
         } catch {
             await caching?.invalidateAllPresent()
-            throw error
+            throw postgresRedacted(error, pool.secretForms)
         }
     }
 
@@ -49,29 +45,31 @@ extension PostgreSQLStorage {
     /// a declaration, and reads now decode by the registered types, so a surviving
     /// entry would answer with the old decoding. Emits no `TableChange`.
     public func openExisting(schema: SchemaDeclaration) async throws {
+        try await registerExisting(schema, checkingLayout: true)
+    }
+
+    public func openExistingForUpgrade(schema: SchemaDeclaration) async throws {
+        try await registerExisting(schema, checkingLayout: false)
+    }
+
+    private func registerExisting(_ schema: SchemaDeclaration, checkingLayout: Bool) async throws {
         let caching = rowStore as? CachingRowStore
         do {
             try schema.validateTableNames()
-            try await backend.openExistingSchema(schema)
+            try await backend.openExistingSchema(schema, checkingLayout: checkingLayout)
             await caching?.invalidateAllPresent()
         } catch {
             await caching?.invalidateAllPresent()
-            throw error
+            throw postgresRedacted(error, pool.secretForms)
         }
     }
 
-    /// Whether a base table named `name` resolves on the pool; see
-    /// `Storage.tableExists(_:)`. Case-sensitive, and the `_storagekit_` refusal is
-    /// exact.
     public func tableExists(_ name: String) async throws -> Bool {
-        try await backend.tableExists(name)
+        try await withPostgresRedaction(pool.secretForms) { try await backend.tableExists(name) }
     }
 
-    /// Whether every user schema of the database holds no ordinary, partitioned
-    /// or foreign table; see `Storage.hasNoTables()`. Independent of search_path.
-    /// Issues no DDL of its own; the pool creates `moot` on its first connection.
     public func hasNoTables() async throws -> Bool {
-        try await backend.hasNoTables()
+        try await withPostgresRedaction(pool.secretForms) { try await backend.hasNoTables() }
     }
 
     public func close() async {

@@ -10,5 +10,6 @@ impl Inner {
         let base:i64=packages.iter().map(|id|self.registered.get(*id).map(|r|r.descriptor.estimated_peak_bytes).unwrap_or(0)).sum();
         let external:i64=self.external.values().map(external_charge).sum();
         base+self.leases.values().map(|v|v.reservation.reserved_bytes).sum::<i64>()+external
+            +self.adapter_charges.values().sum::<i64>()
     }
 }

@@ -10,17 +10,6 @@ use std::collections::BTreeMap;
 #[derive(Clone, Default)]
 pub(super) struct State {
     pub(super) schema_version: i32,
-    /// The schema ledger: per-kit schema versions, read by
-    /// `schema_ledger_version_for` and `current_schema_version_for`. `None`
-    /// means the ledger is absent. `open` and `migrate` make it `Some` right
-    /// after identifier validation (the point where the SQL backends run the
-    /// ledger DDL) and before any migration, so an open refused by identifier
-    /// validation leaves it `None`, while one that fails later (a ladder hole,
-    /// a failed hop) leaves it `Some`. `open_existing` never creates it. `Some`
-    /// of an empty map is a present ledger with no rows. Once `Some` it stays
-    /// so for the life of the instance, except that a transaction rollback
-    /// restores the whole state the transaction started with, ledger included,
-    /// as SQLite's ledger DDL rolls back with its transaction.
     pub(super) kit_schema_versions: Option<BTreeMap<String, i32>>,
     pub(super) tables: BTreeMap<String, Table>,
     pub(super) blobs: BTreeMap<String, Vec<u8>>,
@@ -51,9 +40,6 @@ impl State {
         self.kit_schema_versions.as_ref().and_then(|m| m.get(kit_id).copied()).unwrap_or(0)
     }
 
-    /// The ledger's rows, creating an empty ledger when it is absent. `open`
-    /// and `migrate` call it right after validation, so every later write to
-    /// the ledger finds it present.
     pub(super) fn ledger_mut(&mut self) -> &mut BTreeMap<String, i32> {
         self.kit_schema_versions.get_or_insert_with(BTreeMap::new)
     }

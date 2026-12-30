@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Failure-injection gates for `swap_files_in_place_with` (work order
 //! ee-swap-in-place). They run on every platform: plain byte files in a temp
 //! directory, no SQLite. Each test `SwapOps` delegates to `std::fs` except for

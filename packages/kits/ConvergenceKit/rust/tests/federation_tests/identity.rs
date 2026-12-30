@@ -1,3 +1,4 @@
+// codechi:test rit
 use std::sync::Arc;
 use persistence_kit::{inmemory::InMemoryStorage, Storage};
 use convergence_kit::{verify_signature, LocalIdentity};
@@ -119,4 +120,42 @@ fn distinct_estates_get_distinct_identities() {
         id_b.public_key_bytes(),
         "distinct estates must produce distinct Ed25519 identities"
     );
+}
+
+#[test]
+fn load_or_mint_identity_reports_schema_refusals() {
+    use convergence_kit::{fed_sync_schema_declaration, load_or_mint_identity, SyncError};
+    use persistence_kit::SchemaDeclaration;
+
+    let rows = [("older", 7), ("newer", 9)];
+    let mut failed = Vec::new();
+    for (label, version) in rows {
+        let result = std::panic::catch_unwind(|| {
+            let storage = InMemoryStorage::with_estate(Uuid::new_v4());
+            let current = fed_sync_schema_declaration();
+            let tables = current.tables.into_iter()
+                .filter(|table| version != 7 || table.name != "_fed_outbound_fence")
+                .collect();
+            let schema = SchemaDeclaration::new(current.kit_id, version, tables);
+            storage.migrate(&schema).expect("prepare schema");
+            let error = match load_or_mint_identity(&storage) {
+                Err(error) => error,
+                Ok(_) => panic!("{label}: expected schema refusal"),
+            };
+            match (version, error) {
+                (7, SyncError::SchemaUpgradeRequired { detail }) => assert_eq!(
+                    detail,
+                    "ensure _fed_sync_meta: frozen schema requires migration: ConvergenceKitFederation; run mootx01 upgrade",
+                    "{label}"
+                ),
+                (9, SyncError::SchemaNewerThanBuild { detail }) => {
+                    assert_eq!(detail, "ensure _fed_sync_meta: schema mismatch: expected v8, got v9", "{label}");
+                    assert!(!detail.contains("mootx01 upgrade"), "{label}");
+                }
+                (_, error) => panic!("{label}: unexpected error: {error:?}"),
+            }
+        });
+        if result.is_err() { failed.push(label); }
+    }
+    assert!(failed.is_empty(), "failed cases: {failed:?}");
 }

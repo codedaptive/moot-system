@@ -1,8 +1,5 @@
-//! Setup for the has_no_tables tests: the kit, table, dataset and event fixtures, and the SQLite, PostgreSQL and InMemory openers.
-
 use super::*;
 
-/// The kit that declares the table `t`.
 pub(super) const KIT: &str = "tx";
 
 // ─────────────────────────────────────────────────────────────────

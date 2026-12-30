@@ -15,22 +15,6 @@ enum PredicateEvaluator {
         evaluateThreeValued(predicate, against: row) == true
     }
 
-    /// The result of `predicate` on `row` under SQLite three-valued logic:
-    /// `true`, `false`, or nil for UNKNOWN.
-    ///
-    /// A column absent from the row reads as NULL. The rules:
-    /// - `eq`, `neq` and the orderings are UNKNOWN when either side is NULL
-    ///   or a scalar NaN. Ints and floats compare by exact numeric value;
-    ///   other pairs use `TypedValueComparator`.
-    /// - `in` over an empty list is FALSE, NULL and NaN columns included.
-    ///   Otherwise a matching member makes it TRUE; else any UNKNOWN member
-    ///   comparison makes it UNKNOWN; else FALSE.
-    /// - `like` and the bitmask tests are UNKNOWN on a NULL column.
-    /// - `isNull`, `isNotNull`, `isTrue` and `isFalse` are never UNKNOWN.
-    /// - `not` keeps UNKNOWN. `and` is FALSE if any operand is FALSE, else
-    ///   UNKNOWN if any is UNKNOWN, else TRUE (empty: TRUE). `or` is TRUE if
-    ///   any operand is TRUE, else UNKNOWN if any is UNKNOWN, else FALSE
-    ///   (empty: FALSE).
     static func evaluateThreeValued(_ predicate: StoragePredicate, against row: [String: TypedValue]) -> Bool? {
         switch predicate {
         case .and(let preds):
@@ -88,6 +72,8 @@ enum PredicateEvaluator {
             return (row[col.name] ?? .null).isNull
         case .isNotNull(let col):
             return !(row[col.name] ?? .null).isNull
+        case .isText(let col):
+            return row[col.name]?.isStoredAsText ?? false
         case .in(let col, let values):
             // SQLite: `x IN ()` is FALSE for every x, NULL and NaN included.
             if values.isEmpty { return false }
@@ -110,17 +96,13 @@ enum PredicateEvaluator {
             guard case .text(let s) = v else { return false }
             return LikeMatcher.matches(s, pattern: pattern, escape: escape)
         case .bitmaskAll(let col, let mask):
-            guard let cv = bitmaskOperand(row[col.name]) else { return nil }
-            return cv.map { ($0 & mask) == mask } ?? false
+            return sqliteIntegerCast(row[col.name] ?? .null).map { ($0 & mask) == mask }
         case .bitmaskAny(let col, let mask):
-            guard let cv = bitmaskOperand(row[col.name]) else { return nil }
-            return cv.map { ($0 & mask) != 0 } ?? false
+            return sqliteIntegerCast(row[col.name] ?? .null).map { ($0 & mask) != 0 }
         case .bitmaskNone(let col, let mask):
-            guard let cv = bitmaskOperand(row[col.name]) else { return nil }
-            return cv.map { ($0 & mask) == 0 } ?? false
+            return sqliteIntegerCast(row[col.name] ?? .null).map { ($0 & mask) == 0 }
         case .bitwiseEq(let col, let expected, let mask):
-            guard let cv = bitmaskOperand(row[col.name]) else { return nil }
-            return cv.map { ($0 & mask) == expected } ?? false
+            return sqliteIntegerCast(row[col.name] ?? .null).map { ($0 & mask) == expected }
         }
     }
 }

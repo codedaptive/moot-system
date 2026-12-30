@@ -19,6 +19,8 @@ impl std::fmt::Display for SyncError {
                 write!(f, "authentication failed: {}", detail)
             }
             SyncError::UnsupportedTable { name } => write!(f, "unsupported table: {}", name),
+            SyncError::SchemaUpgradeRequired { detail } => write!(f, "schema upgrade required: {}", detail),
+            SyncError::SchemaNewerThanBuild { detail } => write!(f, "schema newer than this build: {}", detail),
             SyncError::HlcCounterExhausted => write!(f, "hlc counter exhausted"),
             // Slot-registry errors
             SyncError::ReenrollRequired { slot, stale_epoch, current_epoch } => {

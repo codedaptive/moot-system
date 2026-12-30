@@ -1,7 +1,3 @@
-// SQLiteBackend+DatasetHelpers.swift
-//
-// Dataset helpers: catalog column names, the PK column and aggregate reads.
-
 import Foundation
 import SQLCipher
 import PersistenceKit
@@ -10,13 +6,7 @@ extension SQLiteBackend {
 
     // MARK: - Dataset helpers
 
-    /// The column names the catalog holds for a dataset table (PRAGMA
-    /// table_info, name at index 1), or nil when the catalog holds no such
-    /// table (PRAGMA returns no rows for an absent table). A failure preparing
-    /// or stepping the PRAGMA throws `backendError` prefixed "PRAGMA table_info: "
-    /// or "PRAGMA table_info query: ", as the Rust port's discovery does, so a
-    /// discovery failure is told apart from a later row-SELECT failure.
-    func datasetCatalogColumnNames(_ tableName: String) throws -> Set<String>? {
+    func catalogColumnTypes(_ tableName: String) throws -> [String: ColumnType]? {
         let stmt: SQLiteStatement
         do {
             stmt = try connection.prepare("PRAGMA table_info(\(SQLQuoting.identifier(tableName)))")
@@ -24,15 +14,23 @@ extension SQLiteBackend {
             throw StorageError.backendError(underlying: "PRAGMA table_info: \(underlying)")
         }
         defer { stmt.finalize() }
-        var names = Set<String>()
+        var types: [String: ColumnType] = [:]
         do {
             while try stmt.step() {
-                if let name = stmt.columnText(1) { names.insert(name) }
+                if let name = stmt.columnText(1) { types[name] = Self.columnType(declaredType: stmt.columnText(2) ?? "") }
             }
         } catch StorageError.backendError(let underlying) {
             throw StorageError.backendError(underlying: "PRAGMA table_info query: \(underlying)")
         }
-        return names.isEmpty ? nil : names
+        return types.isEmpty ? nil : types
+    }
+
+    private static func columnType(declaredType: String) -> ColumnType {
+        let declared = declaredType.uppercased()
+        if declared.contains("INT") { return .int }
+        if ["CHAR", "CLOB", "TEXT"].contains(where: declared.contains) { return .text }
+        if declared.isEmpty || declared.contains("BLOB") { return .blob }
+        return .float
     }
 
     /// Recover the primary-key column name for a dataset table via PRAGMA

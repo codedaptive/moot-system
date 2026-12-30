@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Integration tests for the encrypted-estate scan, `encrypted_estate_in` (SPEC § 8.6
 //! step 3; R-78; R-92, no widening). The scan decides whether a key directory
 //! already holds an encrypted estate, and so whether an install key may be created

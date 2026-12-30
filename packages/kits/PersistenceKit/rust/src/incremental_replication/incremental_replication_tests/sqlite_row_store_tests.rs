@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Incremental replication tests: updates and deletes through the SQLite row store.
 
 use super::support::{item_row, make_sqlite_storage, synthetic_schema};

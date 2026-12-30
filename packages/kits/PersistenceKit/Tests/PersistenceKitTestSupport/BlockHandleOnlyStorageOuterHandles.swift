@@ -54,6 +54,9 @@ struct OuterRows: RowStore {
     func count(table: String, where predicate: StoragePredicate?) async throws -> Int {
         try await inner.count(table: table, where: predicate)
     }
+    func countGrouped(table: String, groupBy: GroupKey, where predicate: StoragePredicate?) async throws -> [RowGroupCount] {
+        try await inner.countGrouped(table: table, groupBy: groupBy, where: predicate)
+    }
 }
 
 struct OuterBlobs: BlobStore {

@@ -20,6 +20,7 @@ pub enum StoragePredicate {
     Gte(Column, TypedValue),
     IsNull(Column),
     IsNotNull(Column),
+    IsText(Column),
     In(Column, Vec<TypedValue>),
     /// `column LIKE pattern`, with an optional escape character. Every
     /// backend applies one rule, SQLite's built-in LIKE: `%` matches any run
@@ -56,18 +57,6 @@ pub enum StoragePredicate {
     },
 
     // Rendering
-    /// The wrapped predicate, compiled with every value written into the SQL
-    /// as a literal instead of bound as a parameter. Use it for a query a
-    /// partial index must answer from the index alone: SQLite uses a partial
-    /// index for a bound query (it re-prepares with the bound values), but it
-    /// re-checks every bound term against the table row, while a term written
-    /// as the same literal the index's WHERE holds is known true for every
-    /// index entry and is not evaluated. Holds the subset an index predicate
-    /// holds (`StoragePredicate::literal_sql`): integers and text only, no
-    /// `Not`, `In`, `Like` or `LikePattern`; compiling anything else is an error. A statement
-    /// carrying it is cached per distinct literal text, so wrap only fixed
-    /// predicates, never caller-supplied values. The InMemory backends
-    /// evaluate the wrapped predicate unchanged.
     Literal(Box<StoragePredicate>),
 }
 

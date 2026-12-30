@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The PostgreSQL timestamp writer and error mapping, without a server.
 
 use super::*;
@@ -73,4 +74,31 @@ fn typed_pg_error_maps_by_sqlstate() {
     // Message text alone does not map: the SQLSTATE decides.
     assert!(typed_pg_error(Some(&SqlState::SYNTAX_ERROR), "duplicate key value", "t").is_none());
     assert!(typed_pg_error(None, "duplicate key value violates unique constraint", "t").is_none());
+}
+
+#[test]
+fn server_error_text_withholds_22_and_23() {
+    let rows = [
+        (
+            "22001",
+            "value too long for type character varying(3): 'secret'",
+            "SQLSTATE 22001 (message withheld: it can quote row values)",
+        ),
+        (
+            "23505",
+            "duplicate key value violates unique constraint \"t_pkey\"",
+            "SQLSTATE 23505 (message withheld: it can quote row values)",
+        ),
+        ("3D000", "database \"estate\" does not exist", "database \"estate\" does not exist"),
+        (
+            "28P01",
+            "password authentication failed for user \"moot\"",
+            "password authentication failed for user \"moot\"",
+        ),
+        ("02000", "no data", "no data"),
+        ("", "server closed", "server closed"),
+    ];
+    for (code, message, expected) in rows {
+        assert_eq!(server_error_text(code, message), expected, "SQLSTATE {code:?}");
+    }
 }

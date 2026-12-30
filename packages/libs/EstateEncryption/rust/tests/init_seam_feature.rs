@@ -1,3 +1,4 @@
+// codechi:test zut
 //! External-crate proof of S-84's opt-in, thread-local initialization refusal seam.
 
 use estate_encryption::{

@@ -31,10 +31,4 @@ extension DoubleQuotedStringsOffTests {
         kitID: "DQSOffThings", version: 1,
         tables: [TableDeclaration(name: "things", columns: [.uuid("id"), .text("name")], primaryKey: ["id"])]
     )
-
-    /// `notes` has an `extra` column for test 3 to rename and drop.
-    static let notesSchema = SchemaDeclaration(
-        kitID: "DQSOffNotes", version: 1,
-        tables: [TableDeclaration(name: "notes", columns: [.uuid("id"), .text("extra")], primaryKey: ["id"])]
-    )
 }

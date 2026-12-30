@@ -4,31 +4,11 @@ use super::non_null::non_null;
 use super::predicate_comparison_null::predicate_comparison_null;
 use super::predicate_eq::predicate_eq;
 use super::predicate_order::predicate_order;
+use super::sqlite_integer_cast::sqlite_integer_cast;
 use crate::predicate::{like_matches, StoragePredicate};
 use crate::types::TypedValue;
 use std::collections::BTreeMap;
 
-/// `predicate` on `row` under SQLite three-valued logic: `Some(true)` TRUE,
-/// `Some(false)` FALSE, `None` UNKNOWN.
-///
-/// - A comparison (`Eq`, `Neq`, `Lt`, `Lte`, `Gt`, `Gte`) is UNKNOWN for an
-///   absent column, `Null` or scalar NaN on either side. Int and Float compare
-///   by exact numeric value. Other pairs use `stored_eq` /
-///   `compare_typed_values`, including their nested-array policy; a pair that
-///   does not order makes an ordering predicate FALSE.
-/// - `In(column, values)`: an empty list is FALSE on every row, NULL and NaN
-///   included (SQLite `x IN ()`; the SQLite compilers render `1=0`, the
-///   PostgreSQL compilers `FALSE`). Otherwise a NULL or scalar NaN column is
-///   UNKNOWN. A matching member is TRUE, including across Int and Float;
-///   failing that, a `Null` or scalar NaN member makes it UNKNOWN, and none
-///   FALSE.
-/// - `LikePattern` and the bitmask operators are UNKNOWN on a NULL column and
-///   otherwise their two-valued result (FALSE on a value of the wrong type).
-/// - `IsNull`, `IsNotNull`, `IsTrue` and `IsFalse` are never UNKNOWN.
-/// - `Not` keeps UNKNOWN; `And` is FALSE if any conjunct is FALSE, else
-///   UNKNOWN if any is UNKNOWN, else TRUE (an empty `And` is TRUE); `Or` is
-///   TRUE if any disjunct is TRUE, else UNKNOWN if any is UNKNOWN, else FALSE
-///   (an empty `Or` is FALSE).
 pub(super) fn evaluate_predicate_3v(
     predicate: &StoragePredicate,
     row: &BTreeMap<String, TypedValue>,
@@ -82,6 +62,9 @@ pub(super) fn evaluate_predicate_3v(
         }),
         StoragePredicate::IsNull(col) => Some(non_null(row, &col.name).is_none()),
         StoragePredicate::IsNotNull(col) => Some(non_null(row, &col.name).is_some()),
+        StoragePredicate::IsText(col) => {
+            Some(non_null(row, &col.name).is_some_and(TypedValue::is_stored_as_text))
+        }
         StoragePredicate::In(col, values) => {
             if values.is_empty() {
                 return Some(false);
@@ -104,26 +87,18 @@ pub(super) fn evaluate_predicate_3v(
             TypedValue::Text(s) => Some(like_matches(s, pattern, *escape)),
             _ => Some(false),
         },
-        StoragePredicate::BitmaskAll { column, mask } => match non_null(row, &column.name)? {
-            TypedValue::Bitmap(b) | TypedValue::Int(b) => Some((b & mask) == *mask),
-            _ => Some(false),
-        },
-        StoragePredicate::BitmaskAny { column, mask } => match non_null(row, &column.name)? {
-            TypedValue::Bitmap(b) | TypedValue::Int(b) => Some((b & mask) != 0),
-            _ => Some(false),
-        },
-        StoragePredicate::BitmaskNone { column, mask } => match non_null(row, &column.name)? {
-            TypedValue::Bitmap(b) | TypedValue::Int(b) => Some((b & mask) == 0),
-            _ => Some(false),
-        },
-        StoragePredicate::BitwiseEq {
-            column,
-            expected,
-            mask,
-        } => match non_null(row, &column.name)? {
-            TypedValue::Bitmap(b) | TypedValue::Int(b) => Some((b & mask) == *expected),
-            _ => Some(false),
-        },
+        StoragePredicate::BitmaskAll { column, mask } => {
+            sqlite_integer_cast(non_null(row, &column.name)?).map(|b| (b & mask) == *mask)
+        }
+        StoragePredicate::BitmaskAny { column, mask } => {
+            sqlite_integer_cast(non_null(row, &column.name)?).map(|b| (b & mask) != 0)
+        }
+        StoragePredicate::BitmaskNone { column, mask } => {
+            sqlite_integer_cast(non_null(row, &column.name)?).map(|b| (b & mask) == 0)
+        }
+        StoragePredicate::BitwiseEq { column, expected, mask } => {
+            sqlite_integer_cast(non_null(row, &column.name)?).map(|b| (b & mask) == *expected)
+        }
     }
 }
 

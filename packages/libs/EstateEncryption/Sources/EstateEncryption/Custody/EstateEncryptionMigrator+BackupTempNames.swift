@@ -2,15 +2,6 @@ import Foundation
 
 #if MOOTX01_HARNESS_KEYFILE
 extension EstateEncryptionMigrator {
-    /// The names in `folder` that are staging temps of `recordName`. This is a
-    /// check and unlinks nothing: `removeInstallKey` lists before its first
-    /// deletion, so an unlistable folder refuses with the key and the record
-    /// still in place. Each name is lstat'ed before it is returned: a regular
-    /// file is listed, a name that vanished is skipped, and any other entry
-    /// throws `installKeyUnavailable` naming that temp, with nothing deleted.
-    /// The listing finishes before any name is returned. An absent folder has
-    /// no names.
-    /// Internal, not private: its one caller is in EstateEncryptionMigrator+RemoveInstallKey.swift.
     static func listBackupTempNames(
         in folder: URL, recordName: String, recordPath: String
     ) throws -> [String] {
@@ -34,17 +25,13 @@ extension EstateEncryptionMigrator {
                 break
             }
             let name: [UInt8] = withUnsafeBytes(of: entry.pointee.d_name) { raw in
-                // `d_name` is NUL-terminated on every platform (`d_namlen`
-                // is Darwin only).
                 Array(raw.prefix(while: { $0 != 0 }))
             }
             if isBackupTempName(name, recordName: recordName) {
                 let tempName = String(decoding: name, as: UTF8.self)
                 let tempURL = folder.appendingPathComponent(tempName)
-                // lstat, never stat: a link at the name is refused, not followed.
                 switch lstatKind(tempURL) {
                 case .success(.absent):
-                    // Vanished since readdir: already gone, nothing to remove.
                     continue
                 case .success(.regular):
                     names.append(tempName)
@@ -61,10 +48,6 @@ extension EstateEncryptionMigrator {
         return names
     }
 
-    /// True when `name` is exactly `.<recordName>.<16 lowercase hex>.tmp`, the
-    /// name `writeBackupRecordFile` gives a staging temp. Compared as bytes. The
-    /// length is checked before any byte is indexed, so a short name is false
-    /// rather than a trap.
     private static func isBackupTempName(_ name: [UInt8], recordName: String) -> Bool {
         let prefix = Array(".\(recordName).".utf8)
         let suffix = Array(".tmp".utf8)

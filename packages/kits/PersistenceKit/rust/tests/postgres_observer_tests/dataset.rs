@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Dataset appends emit per-row changes and evict cached rows.
 
 use crate::common::TestDatabase;

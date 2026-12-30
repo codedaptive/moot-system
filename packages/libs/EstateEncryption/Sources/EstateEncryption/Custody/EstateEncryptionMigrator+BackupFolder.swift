@@ -37,9 +37,10 @@ extension EstateEncryptionMigrator {
         return true
     }
 
-    /// Validate the backup folder, creating it 0700 when absent. Returns the
-    /// folder URL.
-    static func ensureBackupFolder(_ backup: InstallKeyBackup) throws -> URL {
+    static func ensureBackupFolder(
+        _ backup: InstallKeyBackup,
+        makeDirectory: (String, mode_t) -> Int32 = { mkdir($0, $1) == 0 ? 0 : errno }
+    ) throws -> URL {
         let folder = backup.folder
         if try checkBackupFolder(folder) { return folder }
         do {
@@ -50,13 +51,12 @@ extension EstateEncryptionMigrator {
                 path: folder.path,
                 detail: "create the parent of the key backup folder: \(osErrorText(error))")
         }
-        // mkdir with 0700 directly: the mode is set as the directory is made,
-        // and the umask can only remove bits, never add group/other ones. The
-        // chmod then pins exactly 0700 in case the umask cleared owner bits.
-        guard mkdir(folder.path, 0o700) == 0 else {
+        let code = makeDirectory(folder.path, 0o700)
+        if code == EEXIST, try checkBackupFolder(folder) { return folder }
+        guard code == 0 else {
             throw MigrationError.installKeyUnavailable(
                 path: folder.path,
-                detail: "create the key backup folder: \(osErrorText(code: errno))")
+                detail: "create the key backup folder: \(osErrorText(code: code))")
         }
         guard chmod(folder.path, 0o700) == 0 else {
             throw MigrationError.installKeyUnavailable(

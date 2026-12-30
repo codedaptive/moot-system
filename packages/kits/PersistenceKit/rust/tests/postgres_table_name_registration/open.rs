@@ -1,3 +1,4 @@
+// codechi:test zit
 //! PostgreSQL refuses a bad table name at open and migrate; the probes see what it created.
 
 use persistence_kit::schema::{IndexDeclaration, Migration, SchemaOperation};

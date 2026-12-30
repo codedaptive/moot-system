@@ -19,9 +19,11 @@ extension FederationStateActor {
         cloudKitOutboxGeneration &+= 1
         cloudKitOutboxAttachment = .unprobed
         let generation = cloudKitOutboxGeneration
-        // Side tables: _fed_sync_meta, _fed_sync_meta_cols, _fed_pending_skew,
-        // _fed_identity, _fed_outbox, _fed_peers (fedSyncSchemaDeclaration).
-        try await Self.ensureFedSyncMetaTable(storage: storage)
+        do {
+            try await Self.ensureFedSyncMetaTable(storage: storage)
+        } catch {
+            throw SyncError.schemaUpgradeRefusal(error, context: "ensure _fed_sync_meta") ?? error
+        }
 
         // Persistent estate identity (I-8); needs _fed_identity from above.
         try await loadOrMintIdentity(storage: storage)

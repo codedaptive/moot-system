@@ -14,7 +14,7 @@ import PersistenceKitSQLiteConfig
 extension SQLiteStatement {
     // MARK: - Bind
 
-    func bind(_ value: TypedValue, at index: Int32) throws {
+    package func bind(_ value: TypedValue, at index: Int32) throws {
         guard let stmt else { throw StorageError.backendError(underlying: "stmt finalized") }
         switch value {
         case .null:
@@ -57,13 +57,7 @@ extension SQLiteStatement {
             // symmetric.
             sqlite3_bind_int64(stmt, index, Int64(bitPattern: hlc.packed))
         case .fingerprint(let fp):
-            // Store as 32-byte blob, big-endian for stability.
-            var data = Data(capacity: 32)
-            for block in [fp.block0, fp.block1, fp.block2, fp.block3] {
-                var be = block.bigEndian
-                data.append(Data(bytes: &be, count: 8))
-            }
-            try data.withUnsafeBytes { buf in
+            try fp.wireBytes.withUnsafeBytes { buf in
                 let rc = sqlite3_bind_blob(stmt, index, buf.baseAddress, Int32(buf.count), SQLITE_TRANSIENT)
                 if rc != SQLITE_OK { throw StorageError.backendError(underlying: "bind fingerprint") }
             }
@@ -77,7 +71,7 @@ extension SQLiteStatement {
         }
     }
 
-    func step() throws -> Bool {
+    package func step() throws -> Bool {
         guard let stmt else { throw StorageError.backendError(underlying: "stmt finalized") }
         let rc = sqlite3_step(stmt)
         if rc == SQLITE_ROW { return true }

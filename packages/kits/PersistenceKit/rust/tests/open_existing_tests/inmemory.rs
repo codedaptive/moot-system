@@ -1,5 +1,7 @@
+// codechi:test zit
 //! open_existing on InMemory: the registration rules.
 
+use persistence_kit::schema_migrations_seam::inmemory_run_admitted_ladder;
 use persistence_kit::Storage;
 use super::support::*;
 use super::support_registration::*;
@@ -51,5 +53,5 @@ fn inmemory_open_existing_then_a_later_hop_drops_the_table() {
     let storage = inmemory();
     storage.open(&legacy_at(3)).expect("kit legacy opens at 3");
     storage.open_existing(&legacy_at(3)).expect("the same declaration re-registers");
-    assert_later_hop_drops_the_registered_table(&storage);
+    assert_later_hop_drops_the_registered_table(&storage, inmemory_run_admitted_ladder);
 }

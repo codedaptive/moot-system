@@ -1,3 +1,4 @@
+// codechi:test rit
 // Integration tests for stream-scoped drain and pending_count_for_stream.
 //
 // Covers:
@@ -7,30 +8,9 @@
 //
 // Tests run on BOTH PersistenceKitBackend (feature-gated) and FilesystemBackend.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use queuekit::{QueueBackend, StreamId};
 
-use queuekit::{HLC, Job, JobId, QueueBackend, StreamId};
-use serde_json::Map;
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-fn make_job(i: u64, stream: &str) -> Job {
-    Job {
-        id: JobId(format!("job-{:04}-{}", i, stream)),
-        stream_id: StreamId(stream.to_string()),
-        submitted_at: HLC {
-            physical_time: 1_700_000_000_000 + i as i64,
-            logical_count: 0,
-            node_id: 1,
-        },
-        priority: 50,
-        payload: b"payload".to_vec(),
-        extensions: Map::new(),
-    }
-}
+use crate::filesystem_support::indexed_job;
 
 // ---------------------------------------------------------------------------
 // PersistenceKitBackend stream-scoped tests (requires --features persistencekit)
@@ -39,16 +19,7 @@ fn make_job(i: u64, stream: &str) -> Job {
 #[cfg(feature = "persistencekit")]
 mod pk {
     use super::*;
-    use persistence_kit::{BackendConfiguration, EstateConfiguration};
-    use persistence_kit::inmemory::InMemoryStorage;
-    use queuekit::persistencekit::PersistenceKitBackend;
-
-    fn make_backend() -> PersistenceKitBackend {
-        let cfg = EstateConfiguration::new(uuid::Uuid::new_v4(), BackendConfiguration::InMemory);
-        let storage = Arc::new(InMemoryStorage::new(cfg));
-        PersistenceKitBackend::open_schema(storage.as_ref()).expect("open_schema");
-        PersistenceKitBackend::new(storage)
-    }
+    use crate::kit_job_support::{make_backend, make_kit};
 
     // ── Isolation ─────────────────────────────────────────────────────────
 
@@ -58,10 +29,10 @@ mod pk {
     fn pk_stream_isolation_drain() {
         let backend = make_backend();
 
-        let a1 = make_job(1, "a");
-        let a2 = make_job(2, "a");
-        let b1 = make_job(3, "b");
-        let b2 = make_job(4, "b");
+        let a1 = indexed_job(1, "a");
+        let a2 = indexed_job(2, "a");
+        let b1 = indexed_job(3, "b");
+        let b2 = indexed_job(4, "b");
 
         backend.write(&a1).unwrap();
         backend.write(&b1).unwrap();
@@ -95,9 +66,9 @@ mod pk {
     fn pk_stream_isolation_pending_count() {
         let backend = make_backend();
 
-        backend.write(&make_job(1, "encode")).unwrap();
-        backend.write(&make_job(2, "encode")).unwrap();
-        backend.write(&make_job(3, "dreaming")).unwrap();
+        backend.write(&indexed_job(1, "encode")).unwrap();
+        backend.write(&indexed_job(2, "encode")).unwrap();
+        backend.write(&indexed_job(3, "dreaming")).unwrap();
 
         let encode = StreamId("encode".to_string());
         let dreaming = StreamId("dreaming".to_string());
@@ -116,10 +87,10 @@ mod pk {
         let backend = make_backend();
 
         for i in 0..3u64 {
-            backend.write(&make_job(i, "encode")).unwrap();
+            backend.write(&indexed_job(i, "encode")).unwrap();
         }
         for i in 3..7u64 {
-            backend.write(&make_job(i, "dreaming")).unwrap();
+            backend.write(&indexed_job(i, "dreaming")).unwrap();
         }
 
         let encode = StreamId("encode".to_string());
@@ -136,9 +107,9 @@ mod pk {
     #[test]
     fn pk_back_compat_all_streams_drain() {
         let backend = make_backend();
-        backend.write(&make_job(1, "a")).unwrap();
-        backend.write(&make_job(2, "b")).unwrap();
-        backend.write(&make_job(3, "c")).unwrap();
+        backend.write(&indexed_job(1, "a")).unwrap();
+        backend.write(&indexed_job(2, "b")).unwrap();
+        backend.write(&indexed_job(3, "c")).unwrap();
 
         let all = backend.drain_available(100_000).expect("all-streams drain");
         assert_eq!(all.len(), 3, "all-streams drain must return all 3 jobs");
@@ -148,8 +119,8 @@ mod pk {
     #[test]
     fn pk_back_compat_pending_count() {
         let backend = make_backend();
-        backend.write(&make_job(1, "a")).unwrap();
-        backend.write(&make_job(2, "b")).unwrap();
+        backend.write(&indexed_job(1, "a")).unwrap();
+        backend.write(&indexed_job(2, "b")).unwrap();
 
         assert_eq!(backend.pending_count().unwrap(), 2);
         let a = StreamId("a".to_string());
@@ -161,7 +132,7 @@ mod pk {
     #[test]
     fn pk_drain_empty_stream() {
         let backend = make_backend();
-        backend.write(&make_job(1, "other")).unwrap();
+        backend.write(&indexed_job(1, "other")).unwrap();
 
         let result = backend
             .drain_available_for_stream(&StreamId("nojobs".to_string()), 100_000)
@@ -180,21 +151,12 @@ mod pk {
 
     // ── Facade passthroughs ────────────────────────────────────────────────
 
-    /// the backend correctly.
     #[test]
     fn pk_facade_passthroughs() {
-        use queuekit::QueueKit;
-        let storage = {
-            let cfg = EstateConfiguration::new(
-                uuid::Uuid::new_v4(), BackendConfiguration::InMemory);
-            Arc::new(InMemoryStorage::new(cfg))
-        };
-        PersistenceKitBackend::open_schema(storage.as_ref()).unwrap();
-        let backend = PersistenceKitBackend::new(storage);
-        let kit = QueueKit::new(backend);
+        let kit = make_kit();
 
-        kit.send(&make_job(1, "encode")).unwrap();
-        kit.send(&make_job(2, "dreaming")).unwrap();
+        kit.send(&indexed_job(1, "encode")).unwrap();
+        kit.send(&indexed_job(2, "dreaming")).unwrap();
 
         let encode = StreamId("encode".to_string());
         let dreaming = StreamId("dreaming".to_string());
@@ -215,31 +177,7 @@ mod pk {
 
 mod fs_tests {
     use super::*;
-    use queuekit::FilesystemBackend;
-
-    struct TempDir {
-        path: PathBuf,
-    }
-
-    impl TempDir {
-        fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "queuekit-stream-{}", uuid::Uuid::new_v4()
-            ));
-            std::fs::create_dir_all(&path).expect("create temp dir");
-            TempDir { path }
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.path);
-        }
-    }
-
-    fn make_backend(dir: &TempDir) -> FilesystemBackend {
-        FilesystemBackend::new(&dir.path, 1).expect("make FilesystemBackend")
-    }
+    use crate::filesystem_support::{make_backend, TempDir};
 
     // ── Isolation ─────────────────────────────────────────────────────────
 
@@ -250,10 +188,10 @@ mod fs_tests {
         let dir = TempDir::new();
         let backend = make_backend(&dir);
 
-        let a1 = make_job(1, "a");
-        let a2 = make_job(2, "a");
-        let b1 = make_job(3, "b");
-        let b2 = make_job(4, "b");
+        let a1 = indexed_job(1, "a");
+        let a2 = indexed_job(2, "a");
+        let b1 = indexed_job(3, "b");
+        let b2 = indexed_job(4, "b");
 
         backend.write(&a1).unwrap();
         backend.write(&b1).unwrap();
@@ -288,9 +226,9 @@ mod fs_tests {
         let dir = TempDir::new();
         let backend = make_backend(&dir);
 
-        backend.write(&make_job(1, "encode")).unwrap();
-        backend.write(&make_job(2, "encode")).unwrap();
-        backend.write(&make_job(3, "dreaming")).unwrap();
+        backend.write(&indexed_job(1, "encode")).unwrap();
+        backend.write(&indexed_job(2, "encode")).unwrap();
+        backend.write(&indexed_job(3, "dreaming")).unwrap();
 
         let encode = StreamId("encode".to_string());
         let dreaming = StreamId("dreaming".to_string());
@@ -312,8 +250,8 @@ mod fs_tests {
         let dir = TempDir::new();
         let backend = make_backend(&dir);
 
-        backend.write(&make_job(1, "a")).unwrap();
-        backend.write(&make_job(2, "b")).unwrap();
+        backend.write(&indexed_job(1, "a")).unwrap();
+        backend.write(&indexed_job(2, "b")).unwrap();
 
         let all = backend.drain_available(100_000).expect("all-streams drain");
         assert_eq!(all.len(), 2);
@@ -325,8 +263,8 @@ mod fs_tests {
         let dir = TempDir::new();
         let backend = make_backend(&dir);
 
-        backend.write(&make_job(1, "a")).unwrap();
-        backend.write(&make_job(2, "b")).unwrap();
+        backend.write(&indexed_job(1, "a")).unwrap();
+        backend.write(&indexed_job(2, "b")).unwrap();
 
         assert_eq!(backend.pending_count().unwrap(), 2);
         let a = StreamId("a".to_string());
@@ -339,7 +277,7 @@ mod fs_tests {
     fn fs_drain_empty_stream() {
         let dir = TempDir::new();
         let backend = make_backend(&dir);
-        backend.write(&make_job(1, "other")).unwrap();
+        backend.write(&indexed_job(1, "other")).unwrap();
 
         let result = backend
             .drain_available_for_stream(&StreamId("nojobs".to_string()), 100_000)
@@ -370,8 +308,8 @@ mod fs_tests {
         let backend = make_backend(&dir);
         let kit = QueueKit::new(backend);
 
-        kit.send(&make_job(1, "encode")).unwrap();
-        kit.send(&make_job(2, "dreaming")).unwrap();
+        kit.send(&indexed_job(1, "encode")).unwrap();
+        kit.send(&indexed_job(2, "dreaming")).unwrap();
 
         let encode = StreamId("encode".to_string());
         let dreaming = StreamId("dreaming".to_string());

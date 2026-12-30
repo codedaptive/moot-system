@@ -138,9 +138,6 @@ def base64url_decode(s: str) -> bytes:
 # UTF-16 units, because no scalar takes fewer UTF-8 bytes than UTF-16 units.
 MAX_CLAIM_IDENTIFIER_UTF8_BYTES = 177
 
-# The longest stream id the Swift and Rust drain lease accepts: the combined
-# bound less the one byte of the shortest job id (Swift
-# `QueueIdentifier.maxStreamIDUTF8Bytes`, Rust `MAX_STREAM_ID_UTF8_BYTES`).
 MAX_STREAM_ID_UTF8_BYTES = MAX_CLAIM_IDENTIFIER_UTF8_BYTES - 1
 
 
@@ -183,10 +180,8 @@ def _hlc_dict(hlc: HLC) -> dict[str, int]:
 # reads are checked for surrogates and range.
 
 _INT64 = (-(1 << 63), (1 << 63) - 1)
-# 2^53: below it every integer is exact in a Double, so a number written with
-# a fraction or exponent reads as the integer it denotes.
-_EXACT_DOUBLE = 1 << 53
 _INT32 = (-(1 << 31), (1 << 31) - 1)
+_INT_TEXT_MAX = len(str(_INT64[0]))
 # Deepest nesting of arrays and objects a file may have, the root counting 1.
 # A file nested deeper is refused wherever the nesting is.
 _MAX_NESTING = 512
@@ -220,11 +215,6 @@ class _NumberText:
 
 
 class _LongInt:
-    """An integer written with more than 20 characters, kept as its text: no
-    integer field holds it, and extensions read it as a Double. Kept unbuilt
-    so a 5000-digit integer in a key nobody reads does not refuse the file
-    (Python's int() refuses more than 4300 digits)."""
-
     __slots__ = ("text",)
 
     def __init__(self, text: str) -> None:
@@ -232,8 +222,7 @@ class _LongInt:
 
 
 def _parse_int(text: str) -> int | _LongInt:
-    # 20 characters hold every int64 and uint32 value ("-9223372036854775808").
-    return int(text) if len(text) <= 20 else _LongInt(text)
+    return int(text) if len(text) <= _INT_TEXT_MAX else _LongInt(text)
 
 
 def _refuse_constant(name: str) -> Any:
@@ -338,22 +327,21 @@ def _check_keys(obj: dict[str, Any], field: str) -> None:
             raise DecodingFailed(f"a key of '{field}' is not valid Unicode")
 
 
-def _int_from_number_text(text: str) -> int:
-    """The integer a number written with a fraction or exponent stands for,
-    read only when it is exactly integral and its magnitude is below 2^53,
-    else ``DecodingFailed``-worthy (``ValueError`` with the reason). Decided
-    from digit and exponent counts, never by building the number, so
-    1e1000000 or an exponent of 30 digits costs nothing."""
+def _int_from_number_text(text: str, low: int, high: int) -> int:
+    """Read a whole JSON number exactly in decimal, with a written exponent
+    from -127 to 127 even for zero. A value with more digits than the bounds of
+    [low, high] is refused as out of range before it is built."""
     negative = text.startswith("-")
     body = text[1:] if negative else text
     mantissa, _, exp_text = body.replace("E", "e").partition("e")
-    int_digits, _, frac_digits = mantissa.partition(".")
     exponent = 0
-    if exp_text:
-        sign = -1 if exp_text.startswith("-") else 1
-        # Saturates far beyond any digit count a file can hold.
-        exp_digits = exp_text.lstrip("+-").lstrip("0") or "0"
-        exponent = sign * (1 << 40 if len(exp_digits) > 13 else min(int(exp_digits), 1 << 40))
+    for digit in exp_text.lstrip("+-").lstrip("0"):
+        exponent = exponent * 10 + int(digit)
+        if exponent > 127:
+            raise ValueError("exponent too large")
+    if exp_text.startswith("-"):
+        exponent = -exponent
+    int_digits, _, frac_digits = mantissa.partition(".")
     digits = (int_digits + frac_digits).lstrip("0")
     if not digits:
         return 0
@@ -361,39 +349,25 @@ def _int_from_number_text(text: str) -> int:
     scale = exponent - len(frac_digits) + (len(digits) - len(trimmed))
     if scale < 0:
         raise ValueError("non-integer")
-    # trimmed x 10^scale has len(trimmed) + scale digits; 17 or more is at
-    # least 10^16, above 2^53.
-    if len(trimmed) + scale > 16:
-        raise ValueError("2^53")
+    if len(trimmed) + scale > len(str(max(abs(low), abs(high)))):
+        raise OverflowError("out of range")
     magnitude = int(trimmed) * 10 ** scale
-    if magnitude >= _EXACT_DOUBLE:
-        raise ValueError("2^53")
     return -magnitude if negative else magnitude
 
 
 def _json_int(value: Any, field: str, low: int, high: int) -> int:
-    """A JSON number in [low, high] for an integer field, read by the rules
-    pinned in Tests/QueueKitTests/Fixtures/integer_field_number_forms.tsv. A
-    number written as an integer reads exactly. One written with a fraction or
-    exponent arrives as ``_NumberText`` (``_load``) and reads only when it is
-    exactly integral and its magnitude is below 2^53, where a Double holds it
-    exactly: 1.0, 1e2 and 1.5e1 read as 1, 100 and 15
-    (``_int_from_number_text``). Every other such number is refused, including
-    forms a float read would round to a whole number (0.99999999999999999999,
-    9007199254740993.0). A bool, a string, or a value out of range raises
-    ``DecodingFailed``. Never plain ``int()``, which would truncate 1.5 and read
-    "9" and true."""
+    """Accept only exact whole JSON numbers in [low, high] whose written
+    exponent has magnitude at most 127. Refuse booleans and strings."""
     if isinstance(value, bool):
         raise DecodingFailed(f"non-integer '{field}'")
     if isinstance(value, _LongInt):
         raise DecodingFailed(f"'{field}' out of range")
     if isinstance(value, _NumberText):
         try:
-            value = _int_from_number_text(value.text)
-        except ValueError as why:
-            if str(why) == "2^53":
-                raise DecodingFailed(
-                    f"'{field}' written with a fraction or exponent at or above 2^53") from None
+            value = _int_from_number_text(value.text, low, high)
+        except OverflowError:
+            raise DecodingFailed(f"'{field}' out of range") from None
+        except ValueError:
             raise DecodingFailed(f"non-integer '{field}'") from None
     if not isinstance(value, int):
         raise DecodingFailed(f"missing or non-integer '{field}'")

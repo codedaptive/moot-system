@@ -17,6 +17,8 @@
 
 mod apply_migrations_inner;
 mod apply_operation;
+mod apply_schema;
+mod checked_version;
 mod column_index;
 mod compare_typed_values;
 mod evaluate_predicate;
@@ -35,11 +37,16 @@ mod predicate_eq;
 mod predicate_numeric_order;
 mod predicate_order;
 mod register_declared_indexes;
+mod sqlite_integer_cast;
 mod state;
 mod stored_eq;
 mod stored_row_key;
 mod table;
 
 pub use in_memory_storage::InMemoryStorage;
+pub(crate) mod migration_exports {
+    pub use super::in_memory_storage::inmemory_run_admitted_ladder;
+}
 pub(crate) use predicate_comparison_null::predicate_comparison_null;
 pub(crate) use predicate_numeric_order::predicate_numeric_order;
+pub(crate) use sqlite_integer_cast::sqlite_integer_cast;

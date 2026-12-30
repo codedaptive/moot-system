@@ -1,8 +1,5 @@
-//! Shape assertions: the row after a dropped column, the SQLite file's columns, and the inventory snapshot across a drop.
-
 use super::*;
 
-/// The row has exactly the surviving columns, with neither stale nor phantom keys.
 pub(super) fn assert_exact_shape(after: &StorageRow, id: Uuid, what: &str) {
     assert_eq!(
         after.values.keys().map(String::as_str).collect::<BTreeSet<_>>(),
@@ -21,15 +18,12 @@ pub(super) fn assert_exact_shape(after: &StorageRow, id: Uuid, what: &str) {
     );
 }
 
-/// The row after a schema change that dropped `note` has exactly the new shape.
 pub(super) fn assert_note_gone(rows: &dyn RowStore, id: Uuid, what: &str) {
     assert_exact_shape(&read_row(rows, id), id, what);
 }
 
-/// Whether the SQLite file at `path` has column `column` on `table`, read through
-/// a second connection so the storage's cache and declaration play no part.
 pub(super) fn sqlite_table_has_column(path: &str, table: &str, column: &str) -> bool {
-    let conn = crate::sqlite_open_v2(path, rusqlite::OpenFlags::default())
+    let conn = super::sqlite_open_v2(path, rusqlite::OpenFlags::default())
         .expect("SQLite initialization must succeed").expect("open the estate file");
     let count: i64 = conn
         .query_row(
@@ -41,16 +35,10 @@ pub(super) fn sqlite_table_has_column(path: &str, table: &str, column: &str) -> 
     count == 1
 }
 
-/// Whether the SQLite file at `path` still has `items.note`.
 pub(super) fn sqlite_items_has_note(path: &str) -> bool {
     sqlite_table_has_column(path, "items", "note")
 }
 
-/// Opens `storage` at v1, where `drawers` and `nodes` each declare `legacy`, seeds
-/// one row per table, and checks the inventory snapshot on both sides of the change.
-/// `evolve` applies the v2 declaration, which drops `legacy` from both tables: a
-/// `migrate` in the migrate twins, a `replay_ladder` in the replay test. After it,
-/// the snapshot must select exactly the columns v2 declares.
 pub(super) fn assert_inventory_snapshot_after_drop_column(
     storage: &dyn Storage,
     evolve: impl FnOnce(&SchemaDeclaration),

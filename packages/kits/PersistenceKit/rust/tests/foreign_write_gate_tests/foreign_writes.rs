@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Another thread's writes and transactions wait at the gate for the open bracket, then run on their own in arrival order.
 
 use super::*;

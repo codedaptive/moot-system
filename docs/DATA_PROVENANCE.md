@@ -3,10 +3,10 @@
 
 This venue contains package source loaded by the public-library publisher.
 
-- Venue release: `v1.1.9`
+- Venue release: `v1.2.0`
 - Canonical source repository: `mootx01-ee`
-- Canonical source commit: `8c2f79240631437d40050dd0a45a9443931aba5c`
-- Source snapshot date: `2026-12-12T07:58:13-06:00`
+- Canonical source commit: `d178a5af4da369be5ebf84c1d378e150a2e596cc`
+- Source snapshot date: `2026-12-29T15:07:07-06:00`
 - Publisher: `scripts/lib_publish/publish-libraries.py`
 - Venue license: Apache-2.0, subject to any exception recorded in
   [`LICENSES_THIRD_PARTY.md`](LICENSES_THIRD_PARTY.md)
@@ -20,6 +20,7 @@ This venue contains package source loaded by the public-library publisher.
 - `packages/libs/EstateEncryption`
 - `packages/libs/ObserverSink`
 - `packages/libs/LoopbackHTTP`
+- `packages/libs/ServingLib`
 - `packages/kits/ModelRuntimeKit`
 - `packages/libs/OnnxRuntimeLib`
 
@@ -29,12 +30,15 @@ This venue contains package source loaded by the public-library publisher.
 |---|---|---|
 | [`packages/kits/PersistenceKit/Tests/Conformance/dataset_sort_order.tsv`](../packages/kits/PersistenceKit/Tests/Conformance/dataset_sort_order.tsv) | test/conformance vector | `58aa530dabed7f97122872ba4f9c3b1697ff90fc7fdcb1d576117b3efed26734` |
 | [`packages/kits/PersistenceKit/Tests/Conformance/postgres_bind_values.tsv`](../packages/kits/PersistenceKit/Tests/Conformance/postgres_bind_values.tsv) | test/conformance vector | `bf231a45b594309b777c05b960fd9a4cdca9392d2a8d8319e3849863db7dfdb0` |
+| [`packages/kits/PersistenceKit/Tests/Conformance/postgres_configuration_host_vectors.json`](../packages/kits/PersistenceKit/Tests/Conformance/postgres_configuration_host_vectors.json) | test/conformance vector | `8387f349e83ba120f6d28eb479567a683837a8bba2c18d9a23345f803e58e81f` |
 | [`packages/kits/PersistenceKit/Tests/Conformance/postgres_migration_sql.tsv`](../packages/kits/PersistenceKit/Tests/Conformance/postgres_migration_sql.tsv) | test/conformance vector | `b19be81a0b5e14718c62904adc634a11296452c923e7a0dbde1d070752d7cae9` |
+| [`packages/kits/PersistenceKit/Tests/Conformance/redact_postgres_secrets_vectors.json`](../packages/kits/PersistenceKit/Tests/Conformance/redact_postgres_secrets_vectors.json) | test/conformance vector | `c39ef0e571307de37a85842aa2841272099748f63fc7c2722b2ae5e02d9308a4` |
+| [`packages/kits/PersistenceKit/Tests/Conformance/storage_error_text.tsv`](../packages/kits/PersistenceKit/Tests/Conformance/storage_error_text.tsv) | test/conformance vector | `db5be36402083159e2c1b55e412bffd6e3e8634069a7a14510cb336c01f3d28f` |
 | [`packages/kits/PersistenceKit/Tests/Conformance/timestamp_epoch_seconds.tsv`](../packages/kits/PersistenceKit/Tests/Conformance/timestamp_epoch_seconds.tsv) | test/conformance vector | `440b8dba8687cb017118f60bc77372f2048cff0d46546072eee1a3eb385e0247` |
 | [`packages/kits/PersistenceKit/Tests/Conformance/timestamp_text_edges.tsv`](../packages/kits/PersistenceKit/Tests/Conformance/timestamp_text_edges.tsv) | test/conformance vector | `8eb6a024062f339e223c1b4120d32be8feb5e048eeb47793976d0c8aa97c9b0e` |
 | [`packages/kits/PersistenceKit/Tests/Conformance/timestamp_text_refusals.tsv`](../packages/kits/PersistenceKit/Tests/Conformance/timestamp_text_refusals.tsv) | test/conformance vector | `3dc7a08496d33e24428e597373238cd5d385f78d9cf2eb60003540ff6db2f309` |
 | [`packages/kits/PersistenceKit/Tests/Conformance/timestamp_whole_seconds.tsv`](../packages/kits/PersistenceKit/Tests/Conformance/timestamp_whole_seconds.tsv) | test/conformance vector | `2c5e2bf230af9099a6011e57a76df4f078c47c0a0f66adc79f372be3a697bd8c` |
-| [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/integer_field_number_forms.tsv`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/integer_field_number_forms.tsv) | test/conformance vector | `e6e823d652b0500950d613f40c3155514a40c53b382f887af733dd2f7570f6bf` |
+| [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/integer_field_number_forms.tsv`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/integer_field_number_forms.tsv) | test/conformance vector | `161e9ca972567e511eff051c678ca4878704a94418d84bdd25cdd6e1293e1d27` |
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_001_file.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_001_file.json) | test/conformance vector | `69f55659ca4a2a10ec244c97ff9181b618f1bf2bf513fa54d41620bf96ee9b79` |
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_001_input.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_001_input.json) | test/conformance vector | `68089d08612798afcbc80a2ef0683db58d8cf03f059f9c5d4061c041e9d19eb5` |
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_002_file.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_002_file.json) | test/conformance vector | `38aecf1312818eb06c09028579e1e0822652dc8a28345fb45932f778dfdc321c` |
@@ -45,7 +49,7 @@ This venue contains package source loaded by the public-library publisher.
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_004_input.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_004_input.json) | test/conformance vector | `869b40478de6becf34741ef4234851c031b0e07c2a9db9070125ef9593ae56b1` |
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_005_file.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_005_file.json) | test/conformance vector | `cf5122a2c45480f7180903060ce132e02e073b47be908fcb729bdbe5f6ec8830` |
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_005_input.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/job_005_input.json) | test/conformance vector | `8c1255abe659d0eecdc312062514fa637d8eea765bfdb3e21417f90f28ff4d7a` |
-| [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/json_forms.tsv`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/json_forms.tsv) | test/conformance vector | `0141c4beaf41cf8a9aabefb39e9762062bb9a8f8836c264088966d8383590411` |
+| [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/json_forms.tsv`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/json_forms.tsv) | test/conformance vector | `71f8b18f0d875cf934df60ddd9b5a9e6d26fa3f79e6efa1ec3ad9a2dcb24c704` |
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/payload_base64url_cases.tsv`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/payload_base64url_cases.tsv) | test/conformance vector | `5055a857d77f8a1299a75f4af97aeb7812d2c7f4c55d1130168735a554be7b5d` |
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/signal_001_input.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/signal_001_input.json) | test/conformance vector | `05ef0271f3c7eb7acb555632d4c6f4b18b20133a8c3231fca58fb661a7fffa94` |
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/signal_001_output.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/signal_001_output.json) | test/conformance vector | `05ef0271f3c7eb7acb555632d4c6f4b18b20133a8c3231fca58fb661a7fffa94` |
@@ -57,8 +61,21 @@ This venue contains package source loaded by the public-library publisher.
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/signal_004_output.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/signal_004_output.json) | test/conformance vector | `4d7303b6860707f4c852baee65f04e19ecde3469bfd5f1c04f637f6cc34de5ef` |
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/signal_005_input.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/signal_005_input.json) | test/conformance vector | `486681c64b9a6ecf91128c2195b47e1ffe426ecd77f6769e23ad12c2dc7311cd` |
 | [`packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/signal_005_output.json`](../packages/kits/QueueKit/Tests/QueueKitTests/Fixtures/signal_005_output.json) | test/conformance vector | `486681c64b9a6ecf91128c2195b47e1ffe426ecd77f6769e23ad12c2dc7311cd` |
+| [`packages/libs/ServingLib/Tests/Conformance/ARIA_MCP_FIRST_PARTY_AUTH_V1.json`](../packages/libs/ServingLib/Tests/Conformance/ARIA_MCP_FIRST_PARTY_AUTH_V1.json) | test/conformance vector | `c6e42f3228487b08d8714541b14bba78221c0dcae37e6df83396170aabfd6aec` |
+| [`packages/libs/ServingLib/Tests/Conformance/first_party_provider_v1_vectors.json`](../packages/libs/ServingLib/Tests/Conformance/first_party_provider_v1_vectors.json) | test/conformance vector | `fb22ed06a09dde097bbbe50b142c04fae9ef273463f77ee9f7b4265794fc0f23` |
+| [`packages/libs/ServingLib/Tests/Conformance/json_float_parse_v1.json`](../packages/libs/ServingLib/Tests/Conformance/json_float_parse_v1.json) | test/conformance vector | `a5901a07e3b0f5ed50cfade1ae9d6c2f346921e2fd453cffed03353a20c044a8` |
+| [`packages/libs/ServingLib/Tests/Conformance/loopback_host_vectors.json`](../packages/libs/ServingLib/Tests/Conformance/loopback_host_vectors.json) | test/conformance vector | `3357b284bd400a1d61b3affef75e3a20e7b3d61d892406379fa1d25148a7812a` |
+| [`packages/libs/ServingLib/Tests/Conformance/mcp_number_tokens_v1.json`](../packages/libs/ServingLib/Tests/Conformance/mcp_number_tokens_v1.json) | test/conformance vector | `46b8af126a650cc5254f9eb727441b0388e1e68802bc9f4998fb578028210532` |
+| [`packages/libs/ServingLib/rust/tests/integration/harness/fixtures/serving_conformance_proof.json`](../packages/libs/ServingLib/rust/tests/integration/harness/fixtures/serving_conformance_proof.json) | test/conformance vector | `fdd0c3baae04394df29f112fa250def0530e0297f38f8f01c01712fc51528618` |
+| [`packages/kits/ModelRuntimeKit/Tests/Conformance/lora_refusal_text_v1.json`](../packages/kits/ModelRuntimeKit/Tests/Conformance/lora_refusal_text_v1.json) | test/conformance vector | `2623d50e0a2c332c97f13797b29b593eacaec2317848ed3f0618257ccac933e8` |
+| [`packages/kits/ModelRuntimeKit/Tests/Conformance/lora_scale_v1.json`](../packages/kits/ModelRuntimeKit/Tests/Conformance/lora_scale_v1.json) | test/conformance vector | `5b75902c36d5772aaa1898ea5b40d74ceb9cd4772265bd7bc34b3317769f0fd6` |
 | [`packages/kits/ModelRuntimeKit/Tests/Conformance/worker_protocol_v6.json`](../packages/kits/ModelRuntimeKit/Tests/Conformance/worker_protocol_v6.json) | test/conformance vector | `1d5761a4c41dc24a9a714ea2cf1840f73b37f9cbcd424b38c057f255677f46b7` |
 | [`packages/kits/ModelRuntimeKit/Tests/Fixtures/cl100k-counts.json`](../packages/kits/ModelRuntimeKit/Tests/Fixtures/cl100k-counts.json) | test/conformance vector | `679f6b33f7214995580bf978f30a3fbc16348568b23953c092ad97c27b2b235d` |
+| [`packages/kits/ModelRuntimeKit/rust/providers/tests/integration/fixtures/resident_cache/base/base-manifest.json`](../packages/kits/ModelRuntimeKit/rust/providers/tests/integration/fixtures/resident_cache/base/base-manifest.json) | test/conformance vector | `af748886e870a498a192d7c31ac2ea6309ee82ffc3df64238d011f1086dd65d1` |
+| [`packages/kits/ModelRuntimeKit/rust/providers/tests/integration/fixtures/resident_cache/base/decode.onnx`](../packages/kits/ModelRuntimeKit/rust/providers/tests/integration/fixtures/resident_cache/base/decode.onnx) | test/conformance vector | `b91143de24729e57ca0467311279305a50a2f1dcddb075a36d5a2dbdda3567da` |
+| [`packages/kits/ModelRuntimeKit/rust/providers/tests/integration/fixtures/resident_cache/base/prefill.onnx`](../packages/kits/ModelRuntimeKit/rust/providers/tests/integration/fixtures/resident_cache/base/prefill.onnx) | test/conformance vector | `a539b8e0baccf4d16313af78eb4254cd14d683942845199e79de25f0cfdc113e` |
+| [`packages/kits/ModelRuntimeKit/rust/providers/tests/integration/fixtures/resident_cache/plain/decode.onnx`](../packages/kits/ModelRuntimeKit/rust/providers/tests/integration/fixtures/resident_cache/plain/decode.onnx) | test/conformance vector | `e7b284bc0d9119f47cb04be9e7cb4a29ed19554be106aad2ec04e215fe9c2268` |
+| [`packages/kits/ModelRuntimeKit/rust/providers/tests/integration/fixtures/resident_cache/plain/prefill.onnx`](../packages/kits/ModelRuntimeKit/rust/providers/tests/integration/fixtures/resident_cache/plain/prefill.onnx) | test/conformance vector | `607f9ce617f5c994e8dddd975a5b944b478fb95a34b77bb1af8d7959298d3c1c` |
 
 No runtime/package resources are present. The listed artifacts are test and conformance vectors; they are not user data or model weights.
 

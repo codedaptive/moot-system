@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Over 300 lines: one test module whose six tests share its private fixtures; splitting it adds a path segment.
 
 use super::*;

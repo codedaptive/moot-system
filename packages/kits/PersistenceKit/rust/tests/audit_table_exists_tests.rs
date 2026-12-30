@@ -1,3 +1,4 @@
+// codechi:test rit
 //! `Storage::audit_table_exists` on InMemory, the trait default, and the
 //! test-support wrappers that forward it. The SQLite and PostgreSQL cases are
 //! in `integration/audit_table_exists_tests.rs`.

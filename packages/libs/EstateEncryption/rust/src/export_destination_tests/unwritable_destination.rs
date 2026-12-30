@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Gates 4 and 5: a destination in a read-only directory is not created, and one under a
 //! regular file is not checked; both are refused and create nothing.
 

@@ -11,8 +11,8 @@ import SubstrateTypes
 
 // MARK: - Backend actor
 
-actor SQLiteBackend {
-    let connection: SQLiteConnection
+package actor SQLiteBackend {
+    package let connection: SQLiteConnection
     /// True while an SQL transaction is open on the connection: from BEGIN
     /// until COMMIT/ROLLBACK, for a `runTransaction` block or a one-step
     /// transaction. Row and blob notifications are buffered while it is set,
@@ -40,6 +40,7 @@ actor SQLiteBackend {
     /// caller waited for the gate and how long it then held the transaction.
     /// Production never sets it.
     var transactionObserver: (@Sendable (_ waited: Duration, _ held: Duration) -> Void)?
+    var skipSummarySink: LenientScanSkipSink?
 
     @TaskLocal static var currentScope: TransactionScope?
     // Snapshot-test observation seam. This advances immediately before a
@@ -55,8 +56,8 @@ actor SQLiteBackend {
     /// ROLLBACK they are discarded. Observers therefore never react to a write
     /// that is later rolled back, for blobs and rows, matching the InMemory backend.
     var pendingNotifications: [PendingNotification] = []
-    /// Id of the open `runTransaction`, nil when none is open. See `gatedWrite`.
     var transactionOwner: UUID?
+    var readSnapshotOwner: UUID?
     /// Set when a nested one-step level failed and its `ROLLBACK TO SAVEPOINT`
     /// also failed, so the failed level's rows may still be in the open
     /// transaction. The enclosing `runTransaction` then refuses to commit and
@@ -95,7 +96,7 @@ actor SQLiteBackend {
     /// transaction ends. Logs only: it never lets a write in.
     var stallReport: Task<Void, Never>?
     let observerRegistry: SQLiteObserverRegistry?
-    var tableDeclarations: [String: RegisteredTableDeclaration] = [:]
+    package internal(set) var tableDeclarations: [String: RegisteredTableDeclaration] = [:]
     /// Every index a schema registered on this storage instance declared, by
     /// exact name; the first declaration of a name wins. A name a rolled-back
     /// gated registration added falls back to its ungated declaration, or is
@@ -120,10 +121,6 @@ actor SQLiteBackend {
     /// At-rest encryption config for this estate.
     /// `.plaintext` makes the crypto seam in insertRow/queryRows a no-op.
     let encryptionConfig: EstateEncryptionConfig
-    /// Which operations the connection accepts yet: everything (`.ordinary`,
-    /// `.activated`), or reads only (`.admitted`, until `activate()`). See
-    /// `SQLiteOpenPhase`; the checks are `refuseWriteBeforeActivation(operation:)`
-    /// and `refuseSetupChangeBeforeActivation(operation:)`.
     var openPhase: SQLiteOpenPhase
 
     init(

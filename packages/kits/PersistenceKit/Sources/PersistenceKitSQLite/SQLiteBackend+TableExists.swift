@@ -27,9 +27,7 @@ extension SQLiteBackend {
         return try mainHasBaseTable(name)
     }
 
-    /// Probe only `main` without a registry or write gate. No name filter: internal
-    /// and SQLite-generated tables make a database non-empty too.
-    func hasNoTables() throws -> Bool {
+    package func hasNoTables() throws -> Bool {
         let stmt = try connection.prepare(
             "SELECT NOT EXISTS (SELECT 1 FROM main.sqlite_master WHERE type = 'table')")
         defer { stmt.finalize() }

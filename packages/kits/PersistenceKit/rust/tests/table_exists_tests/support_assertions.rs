@@ -23,7 +23,7 @@ pub(super) fn assert_absent_name_is_absent(storage: &dyn Storage) {
 
 /// A table that a later hop drops is present before the hop and absent after it.
 /// The first assertion is the positive control.
-pub(super) fn assert_table_dropped_by_own_hop_is_absent(storage: &dyn Storage) {
+pub(super) fn assert_table_dropped_by_own_hop_is_absent<S: Storage>(storage: &S, migrate: fn(&S, &SchemaDeclaration) -> persistence_kit::StorageResult<()>) {
     storage.open(&schema(1, vec![table("t")])).expect("the declaration opens");
     assert_eq!(storage.table_exists("t"), Ok(true), "control: t is present before the drop");
     let drop_t = SchemaDeclaration::new(KIT, 2, vec![]).with_migrations(vec![Migration {
@@ -31,7 +31,7 @@ pub(super) fn assert_table_dropped_by_own_hop_is_absent(storage: &dyn Storage) {
         to_version: 2,
         operations: vec![SchemaOperation::DropTable { name: "t".to_string() }],
     }]);
-    storage.migrate(&drop_t).expect("the v2 hop drops t");
+    migrate(storage, &drop_t).expect("the v2 hop drops t");
     assert_eq!(storage.table_exists("t"), Ok(false), "a dropped table is absent");
 }
 

@@ -18,6 +18,7 @@ impl FilesystemBackend {
         let me = FilesystemBackend {
             root: root.into(),
             hlc: CompletionClock::new(generator),
+            claim_gate: None,
         };
         me.ensure_maildir()?;
         me.clean_stale_tmp()?;

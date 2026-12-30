@@ -1,3 +1,4 @@
+// codechi:test zit
 // bulk_write_tests.rs
 //
 // `Storage::with_bulk_writes` contract on the SQLite backend: the automatic WAL checkpoint is raised to a bound for

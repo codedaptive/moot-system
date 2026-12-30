@@ -2,6 +2,7 @@
 use std::fs;
 use std::path::Path;
 
+use super::frontier_entries;
 use crate::error::QueueError;
 use crate::identifier::validate_identifier;
 use crate::job::{Job, StreamId};
@@ -15,14 +16,8 @@ pub(super) fn purgeable_done_jobs(
     stream: &StreamId,
     submitted_before_ms: i64,
 ) -> Result<Vec<(Job, String)>, QueueError> {
-    let rd = match fs::read_dir(done) {
-        Ok(rd) => rd,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(QueueError::BackendUnavailable(format!("list done/: {e}"))),
-    };
-    let mut names: Vec<String> = rd
-        .filter_map(Result::ok)
-        .filter_map(|e| e.file_name().into_string().ok())
+    let mut names: Vec<String> = frontier_entries(done, "purge_completed")?
+        .into_iter()
         .filter(|n| !n.ends_with(".signal"))
         .collect();
     names.sort();

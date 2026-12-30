@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `EstateEncryptionConfig` construction: the key and identifier each mode mints.
 
 use super::*;
@@ -5,6 +6,16 @@ use super::*;
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 1 — EstateEncryptionConfig construction
 // ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn off_config_carries_no_key() {
+    let config = EstateEncryptionConfig::off();
+    assert_eq!(config.mode, EncryptionMode::Off);
+    assert!(config.key_identifier.is_none());
+    assert!(config.key.is_none());
+    assert_eq!(config.full_database_key_hex().unwrap(), None);
+    assert!(!config.uses_row_crypto());
+}
 
 #[test]
 fn plaintext_config_mints_no_key() {

@@ -13,6 +13,10 @@ extension FaultingStorage {
         try await inner.openExisting(schema: schema)
     }
 
+    public func openExistingForUpgrade(schema: SchemaDeclaration) async throws {
+        try await inner.openExistingForUpgrade(schema: schema)
+    }
+
     /// Forwarded: the armed fault is query-side only, so a catalog existence
     /// check is never faulted.
     public func tableExists(_ name: String) async throws -> Bool {
@@ -28,6 +32,10 @@ extension FaultingStorage {
     /// Forward the database fact unchanged; the armed fault affects row queries only.
     public func hasNoTables() async throws -> Bool {
         try await inner.hasNoTables()
+    }
+
+    public func databaseHasUserTables() async throws -> Bool {
+        try await inner.databaseHasUserTables()
     }
 
     /// Forwarded: the armed fault is query-side only, so a ledger read is never

@@ -65,6 +65,12 @@ pub trait QueueBackend: Send + Sync {
         Ok(completed)
     }
 
+    fn release(&self, _job_id: &JobId, _session: &SessionId) -> Result<(), QueueError> {
+        Err(QueueError::BackendUnavailable(
+            "release unsupported by the mounted backend".into(),
+        ))
+    }
+
     fn in_flight(&self) -> Result<Vec<Job>, QueueError>;
 
     /// Count in-flight jobs (status = "cur") across every stream, without
@@ -340,6 +346,19 @@ pub trait QueueBackend: Send + Sync {
     /// Required, no default: an SDK backend that forgets `watch()` must fail to
     /// COMPILE rather than at runtime. Every conforming backend implements it.
     fn watch(&self, handler: WatchHandler) -> Result<(), QueueError>;
+
+    #[doc(hidden)]
+    fn claim_pass(
+        &self,
+        stream: Option<&StreamId>,
+        limit: usize,
+    ) -> Result<Option<Vec<(Job, SessionId)>>, QueueError> {
+        match stream {
+            Some(stream) => self.drain_available_for_stream(stream, limit),
+            None => self.drain_available(limit),
+        }
+        .map(Some)
+    }
 
     /// Downcast hook so a facade can specialise on a concrete backend (e.g.
     /// `PersistenceKitBackend`). Used by `QueueKit::reply_session` to take the

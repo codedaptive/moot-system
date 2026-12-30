@@ -31,7 +31,7 @@ use crate::{
     StorageEvent, StorageObserver, StoragePredicate, StorageResult, StorageRow,
     StorageTransaction, TableChange, TableDeclaration, TypedValue,
 };
-use crate::error::{validate_projected_columns, validate_sql_identifier};
+use crate::error::{validate_projected_columns, validate_sql_identifier, validate_text_predicate_columns};
 use crate::schema::{check_projected_read, validate_kit_id};
 use crate::observer::{BlobChange, BlobEvent, BlobObserverHub};
 use crate::sql_quoting::{quote_identifier, quote_string_literal};
@@ -69,13 +69,11 @@ pub use admission::SqliteOpenStep;
 // The `main` base-table lookup (`table_exists`, `audit_table_exists`, the ledger probe).
 mod main_base_table_exists;
 use main_base_table_exists::main_base_table_exists;
-// The long-name audit table's conversion to the short column names, at open and
-// migrate, and the audit column probe the reason step shares.
-mod convert_long_name_audit;
-use convert_long_name_audit::{audit_column_exists, convert_long_name_audit};
 // The configured cache_size and temp_store PRAGMAs.
 mod cache_temp_store;
 use cache_temp_store::apply_cache_and_temp_store;
+mod apply_synchronous;
+use apply_synchronous::apply_synchronous;
 // Test seam: `pragma_i64` on SqliteStorage and SqliteShard.
 #[cfg(any(test, feature = "test-support"))]
 mod pragma_i64;
@@ -100,6 +98,8 @@ mod unpack_hlc;
 use unpack_hlc::*;
 mod read_value;
 use read_value::*;
+mod skipped_cell;
+use skipped_cell::skipped_cell;
 mod attach_shard;
 use attach_shard::*;
 mod sqlite_shard;
@@ -107,6 +107,11 @@ pub use sqlite_shard::SqliteShard;
 mod sqlite_shard_operations;
 mod map_sql_err;
 use map_sql_err::*;
+mod bound_statement;
+pub(crate) use bound_statement::BoundStatement;
+mod statement_outcome;
+pub(crate) use statement_outcome::StatementOutcome;
+mod run_bound_statements;
 mod sqlite_ledger_row_version;
 use sqlite_ledger_row_version::*;
 
@@ -116,8 +121,12 @@ use sqlite_ledger_row_version::*;
 
 mod storage_tables_ddl;
 use storage_tables_ddl::*;
-mod audit_ddl;
-use audit_ddl::*;
+mod audit_table;
+use audit_table::AUDIT_TABLE;
+mod audit_index;
+use audit_index::AUDIT_INDEX;
+mod audit_chrono_index;
+use audit_chrono_index::AUDIT_CHRONO_INDEX;
 mod default_literal_sql;
 use default_literal_sql::*;
 mod create_table_sql;
@@ -149,6 +158,8 @@ use table_declaration_undo::*;
 mod inner;
 pub(crate) use inner::Inner;
 mod inner_require_activated;
+mod inner_require_transaction_allowed;
+mod inner_refuse_inside_read_snapshot;
 mod inner_checkpoint_pages;
 mod inner_run_write;
 mod inner_nesting;
@@ -162,19 +173,29 @@ mod inner_nest_rollback;
 mod sqlite_storage;
 pub use sqlite_storage::SqliteStorage;
 mod sqlite_storage_test_seams;
+#[cfg(feature = "test-support")]
+mod sqlite_storage_statement_recorder;
 mod sqlite_storage_new;
 mod sqlite_backend_of;
 use sqlite_backend_of::*;
 mod busy_timeout_of;
 use busy_timeout_of::*;
+mod busy_timeout_failure;
+use busy_timeout_failure::*;
 mod lstat_refusing_symlink;
 pub(crate) use lstat_refusing_symlink::lstat_refusing_symlink;
 mod disable_double_quoted_strings;
 use disable_double_quoted_strings::*;
 mod apply_whole_file_key;
 use apply_whole_file_key::*;
+mod apply_connection_pragmas;
+use apply_connection_pragmas::*;
+mod pragma_error;
+use pragma_error::*;
 mod run_deferred_setup;
 use run_deferred_setup::*;
+mod require_wal_journal_mode;
+use require_wal_journal_mode::*;
 mod assemble_storage;
 use assemble_storage::*;
 mod restore_table_declarations;
@@ -182,28 +203,29 @@ use restore_table_declarations::*;
 mod register_table_declarations;
 use register_table_declarations::*;
 mod apply_schema;
+mod has_no_tables;
+use has_no_tables::*;
+mod refuse_non_persistence_kit_store;
+use refuse_non_persistence_kit_store::*;
+mod refuse_old_storage_layout;
+use refuse_old_storage_layout::*;
+mod storage_layout_version;
+use storage_layout_version::*;
+mod open_existing_schema;
+use open_existing_schema::open_existing_schema;
+mod require_current_storage_layout;
+use require_current_storage_layout::*;
 use apply_schema::*;
-mod normalize_legacy_migration_timestamps;
-use normalize_legacy_migration_timestamps::*;
-mod normalize_migration_timestamps;
-use normalize_migration_timestamps::*;
-mod repair_legacy_migration_timestamps;
-use repair_legacy_migration_timestamps::*;
+mod stamp_storage_layout;
+use stamp_storage_layout::*;
+mod record_ledger_version;
+use record_ledger_version::*;
 mod column_exists;
 use column_exists::*;
-mod audit_chronology_repair_report;
-pub use audit_chronology_repair_report::AuditChronologyRepairReport;
-mod audit_chronology_index_healthy;
-use audit_chronology_index_healthy::*;
-mod audit_chronology_repair_columns;
-use audit_chronology_repair_columns::*;
-mod repair_audit_chronology_in_transaction;
-use repair_audit_chronology_in_transaction::*;
-mod sqlite_storage_audit_repair;
 mod in_one_level;
 use in_one_level::*;
 mod apply_migration_operation;
-use apply_migration_operation::*;
+
 mod rebuild_table;
 use rebuild_table::*;
 mod wal_sizing;
@@ -212,6 +234,8 @@ mod bulk_write_wal_pages;
 pub use bulk_write_wal_pages::BULK_WRITE_WAL_PAGES;
 mod sqlite_storage_counters;
 mod impl_storage_for_sqlite_storage;
+mod open_atomically;
+mod read_snapshot;
 mod capture_sqlite_inventory_snapshot;
 use capture_sqlite_inventory_snapshot::*;
 mod sqlite_snapshot_raw_lower_bound_bytes;
@@ -222,8 +246,23 @@ mod sqlite_snapshot_rows;
 use sqlite_snapshot_rows::*;
 mod maintenance_file_bytes;
 use maintenance_file_bytes::*;
-mod maintenance_volume_available_bytes;
+mod volume_directory;
+use volume_directory::*;
+#[cfg(any(test, unix))]
+mod bytes_from_blocks;
+#[cfg(any(test, unix))]
+#[cfg_attr(not(unix), allow(unused_imports))]
+use bytes_from_blocks::*;
+mod volume_capacity_reader;
+use volume_capacity_reader::*;
+mod system_volume_capacity_reader;
+use system_volume_capacity_reader::*;
+pub(crate) mod maintenance_volume_available_bytes;
 use maintenance_volume_available_bytes::*;
+#[cfg(target_os = "macos")]
+mod volume_available_capacity_for_important_usage;
+#[cfg(target_os = "macos")]
+use volume_available_capacity_for_important_usage::*;
 mod impl_storage_transaction_for_sqlite_storage;
 
 // ─────────────────────────────────────────────────────────────────────
@@ -261,6 +300,8 @@ mod protected_cols_for_table;
 pub(crate) use protected_cols_for_table::protected_cols_for_table;
 mod projection_needs_key_id;
 pub(crate) use projection_needs_key_id::projection_needs_key_id;
+mod refuse_protected_group_column;
+pub(crate) use refuse_protected_group_column::refuse_protected_group_column;
 mod encrypted_for_write;
 pub(crate) use encrypted_for_write::encrypted_for_write;
 mod decrypted_for_read;
@@ -301,6 +342,10 @@ use extract_row_key::*;
 mod table_column_type;
 use table_column_type::*;
 mod impl_row_store_for_sqlite_row_store;
+mod count_grouped_rows;
+use count_grouped_rows::count_grouped_rows;
+mod scan_skip_corrupt_rows;
+use scan_skip_corrupt_rows::scan_skip_corrupt_rows;
 
 // ─────────────────────────────────────────────────────────────────────
 // BlobStore.
@@ -360,6 +405,8 @@ mod dataset_pk_column_for_table;
 use dataset_pk_column_for_table::*;
 mod dataset_declared_columns;
 use dataset_declared_columns::*;
+mod validate_dataset_text_predicate;
+use validate_dataset_text_predicate::*;
 mod dataset_insert_row;
 use dataset_insert_row::*;
 mod dataset_read_aggregate;
@@ -444,6 +491,8 @@ mod at_rest_encryption_tests;
 
 #[cfg(test)]
 mod timestamp_clamp_and_skip_corrupt_tests;
+#[cfg(test)]
+mod skipped_cell_tests;
 
 // ─────────────────────────────────────────────────────────────────────
 // SQL-identifier injection regression tests
@@ -496,12 +545,35 @@ mod literal_predicate_tests;
 mod key_form_tests;
 
 #[cfg(test)]
-mod migrate_failure_reopened_declarations;
-
-/// Owner and declaration checks for successful pruning/publication and the
-/// committed-hop state after a later hop fails (K-641, K-642).
-#[cfg(test)]
-mod drop_owner_tests;
-
-#[cfg(test)]
 mod s50_rollback_declarations;
+
+mod create_current_storage_layout;
+use create_current_storage_layout::*;
+mod sqlite_layout_write;
+mod declared_table_exists;
+use declared_table_exists::declared_table_exists;
+
+mod sqlite_tables;
+use sqlite_tables::*;
+mod sqlite_indices;
+use sqlite_indices::*;
+mod sqlite_schema_write;
+pub(crate) mod migration_exports {
+    pub use super::declared_table_exists::declared_table_exists as sqlite_declared_table_exists;
+    pub use super::sqlite_tables::sqlite_tables;
+    pub use super::sqlite_indices::sqlite_indices;
+    pub use super::sqlite_schema_write::*;
+    pub use super::apply_migration_operation::apply_migration_operation;
+    pub use super::record_ledger_version::record_ledger_version;
+    pub use super::sqlite_ledger_row_version::sqlite_ledger_row_version;
+    pub use super::audit_table::AUDIT_TABLE as SQLITE_AUDIT_TABLE;
+    pub use super::audit_index::AUDIT_INDEX as SQLITE_AUDIT_INDEX;
+    pub use super::audit_chrono_index::AUDIT_CHRONO_INDEX as SQLITE_AUDIT_CHRONO_INDEX;
+    pub use super::main_base_table_exists::main_base_table_exists;
+    pub use super::map_sql_err::map_sql_err;
+    pub use super::sqlite_layout_write::sqlite_layout_write;
+    pub use super::refuse_non_persistence_kit_store::refuse_non_persistence_kit_store as refuse_non_persistence_kit_sqlite_store;
+    pub use super::storage_layout_version::storage_layout_version as sqlite_storage_layout_version;
+    pub use super::stamp_storage_layout::stamp_storage_layout as stamp_sqlite_storage_layout;
+    pub use super::storage_tables_ddl::{BLOB_TABLE as SQLITE_BLOB_TABLE, MIGRATIONS_TABLE};
+}

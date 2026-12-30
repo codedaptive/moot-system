@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Bitmask, LIKE and trivially short-circuited predicates.
 
 use super::*;

@@ -100,23 +100,14 @@ extension MootAIProtocol {
             return response
         }
 
-        /// A failure answer for `error`: a `RuntimeFailure` by name, a
-        /// `ModelEngineRefusal` as `resourceDenied` beside its own text, an
-        /// error that is `MootAIWireCoded` by its code, anything else as text
-        /// only.
         public static func classifierFailure(requestID: UInt64, _ error: any Error) -> Response {
-            if let failure = error as? RuntimeFailure {
-                var response = Response.failure(requestID: requestID, error: "\(failure)")
-                response.runtimeFailure = runtimeFailureName(failure)
-                return response
+            guard let classed = RuntimeFailure.classed(error) else {
+                return .failure(requestID: requestID, error: String(describing: error),
+                                errorCode: (error as? any MootAIWireCoded)?.wireCode)
             }
-            if let refusal = error as? ModelEngineRefusal {
-                var response = Response.failure(requestID: requestID, error: String(describing: refusal))
-                response.runtimeFailure = runtimeFailureName(refusal.runtimeFailure)
-                return response
-            }
-            return .failure(requestID: requestID, error: String(describing: error),
-                            errorCode: (error as? any MootAIWireCoded)?.wireCode)
+            var response = Response.failure(requestID: requestID, error: String(describing: error))
+            response.runtimeFailure = runtimeFailureName(classed)
+            return response
         }
     }
 }

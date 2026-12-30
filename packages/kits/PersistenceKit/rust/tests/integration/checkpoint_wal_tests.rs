@@ -106,3 +106,19 @@ fn checkpoint_wal_passive_from_second_storage_does_not_block_writer() {
         Some(TypedValue::Text("writer".into())),
     ]);
 }
+
+#[test]
+fn checkpoint_wal_from_another_thread_inside_read_snapshot_is_refused() {
+    let scratch = ScratchDir::new("pk-checkpoint-read-snapshot");
+    let storage = open_storage(&scratch);
+    storage.row_store().insert("items", row("seed")).unwrap();
+    storage.read_snapshot(&mut |_| {
+        for mode in [WalCheckpointMode::Passive, WalCheckpointMode::Truncate] {
+            let result = std::thread::scope(|s| s.spawn(|| storage.checkpoint_wal(mode)).join().unwrap());
+            assert!(matches!(&result, Err(StorageError::BackendError { underlying })
+                if underlying == "checkpoint_wal: a transaction is open on this storage"),
+                "{mode:?}: {result:?}");
+        }
+        Ok(())
+    }).unwrap();
+}

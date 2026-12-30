@@ -4,7 +4,11 @@
 // queries.
 
 import Foundation
+import MootProductIdentity
+import OSLog
 import SubstrateTypes
+
+private let rowStoreLog = Logger(subsystem: MootProductIdentity.Logging.subsystem, category: "PersistenceKit.RowStore")
 
 public extension RowStore {
     func query(table: String, where predicate: StoragePredicate? = nil) async throws -> [StorageRow] {
@@ -29,10 +33,6 @@ public extension RowStore {
             orderBy: orderBy, limit: limit, offset: offset)
     }
 
-    /// Default skip-corrupt implementation: calls `query(...)` with the given
-    /// projection and promotes a top-level `StorageError.corruptStoredValue`
-    /// error to `([], 1)`. The SQLite and PostgreSQL row stores override this
-    /// for per-row skip-and-log behaviour; wrapping row stores forward it.
     func querySkipCorrupt(
         table: String,
         where predicate: StoragePredicate?,
@@ -46,10 +46,10 @@ public extension RowStore {
                 table: table, where: predicate,
                 orderBy: orderBy, limit: limit, offset: offset, columns: columns)
             return (rows, 0)
-        } catch StorageError.corruptStoredValue {
-            // Promote: the whole-query abort becomes a skip-and-empty-result.
-            // The SQLite and PostgreSQL row stores override this for per-row
-            // skip-and-log behaviour.
+        } catch StorageError.corruptStoredValue(let table, let column, _) {
+            emitDefaultSkipSummary(table: table, column: column) { line in
+                rowStoreLog.warning("\(line, privacy: .public)")
+            }
             return ([], 1)
         }
     }

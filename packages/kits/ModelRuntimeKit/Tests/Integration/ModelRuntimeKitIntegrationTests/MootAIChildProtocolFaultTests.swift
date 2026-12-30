@@ -8,7 +8,7 @@ private typealias W = MootAIProtocol
 /// Answers out of protocol: each ends the child, fails its request with
 /// `malformedResponse` and is never resent. Each script answers every request
 /// it reads, so a resend would show as a second child.
-@Suite("MootAIChild protocol faults")
+@Suite("MootAIChild protocol faults", .processQuiet(.shared))
 struct MootAIChildProtocolFaultTests: MootAIChildFixtures {
 
 /// A mootai of another build refuses this parent's protocol version with a

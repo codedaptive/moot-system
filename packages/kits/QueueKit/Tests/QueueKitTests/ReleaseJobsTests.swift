@@ -16,23 +16,10 @@
 import Testing
 import Foundation
 import SubstrateTypes
-import PersistenceKit
-import PersistenceKitInMemory
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 private let streamEncode = StreamID(rawValue: "encode")
-
-private func job(seq: Int) -> Job {
-    Job(
-        id: JobID(rawValue: String(format: "job-%04d", seq)),
-        streamID: streamEncode,
-        submittedAt: HLC(
-            physicalTime: 1_700_000_000_000 + Int64(seq),
-            logicalCount: 0, nodeID: 1),
-        priority: 50,
-        payload: Data("payload-\(seq)".utf8),
-        extensions: [:])
-}
 
 @Suite("PersistenceKitBackend.releaseJobs")
 struct ReleaseJobsTests {
@@ -40,13 +27,12 @@ struct ReleaseJobsTests {
     @Test("released jobs return to pending and are re-claimed in original order")
     func releasedJobsReturnInOrder() async throws {
         let backend = try await makeInMemoryPersistenceKitBackend()
-        for seq in 1...3 { try await backend.write(job(seq: seq)) }
+        for seq in 1...3 { try await backend.write(numberedJob(seq)) }
         _ = try await backend.drainAvailable(stream: streamEncode, limit: 100_000)
 
-        let released = try await backend.releaseJobs([job(seq: 3).id, job(seq: 1).id])
+        let released = try await backend.releaseJobs([numberedJob(3).id, numberedJob(1).id])
         #expect(released == 2)
         #expect(try await backend.pendingCount(stream: streamEncode) == 2)
-        // The unnamed job is still in flight.
         #expect(try await backend.inFlight().count == 1)
 
         let reclaimed = try await backend.drainAvailable(stream: streamEncode, limit: 100_000)
@@ -56,7 +42,7 @@ struct ReleaseJobsTests {
     @Test("a completed job is never released")
     func completedJobsAreNeverReleased() async throws {
         let backend = try await makeInMemoryPersistenceKitBackend()
-        let j = job(seq: 1)
+        let j = numberedJob(1)
         try await backend.write(j)
         _ = try await backend.drainAvailable(stream: streamEncode, limit: 100_000)
         try await backend.complete(j.id, status: .done, artifacts: [])
@@ -68,7 +54,7 @@ struct ReleaseJobsTests {
     @Test("a repeated release is a no-op")
     func repeatedReleaseIsANoOp() async throws {
         let backend = try await makeInMemoryPersistenceKitBackend()
-        let j = job(seq: 1)
+        let j = numberedJob(1)
         try await backend.write(j)
         _ = try await backend.drainAvailable(stream: streamEncode, limit: 100_000)
 
@@ -77,13 +63,10 @@ struct ReleaseJobsTests {
         #expect(try await backend.pendingCount(stream: streamEncode) == 1)
     }
 
-    // slow: 501 jobs is the floor: one more than the 500-id release chunkSize (Sources/QueueKit/PersistenceKitBackend.swift:431), which this test exists to cross.
-    // Its cost is PersistenceKit InMemory (copy-on-write snapshot, then touched table and index copied on first write, InMemoryStorage.swift:477,1559; linear IN-list checks per candidate row, PredicateEvaluator.swift:99).
     @Test("a release larger than one chunk moves every job")
     func largeReleaseCrossesTheChunkBoundary() async throws {
         let backend = try await makeInMemoryPersistenceKitBackend()
-        // 501 crosses the 500-id release chunkSize (Sources/QueueKit/PersistenceKitBackend.swift:431).
-        let jobs = (1...501).map { job(seq: $0) }
+        let jobs = (1...501).map { numberedJob($0) }
         _ = try await backend.writeBatch(jobs)
         _ = try await backend.drainAvailable(stream: streamEncode, limit: 100_000)
 
@@ -93,11 +76,8 @@ struct ReleaseJobsTests {
 
     @Test("the facade delegates to the PersistenceKit backend")
     func facadeDelegates() async throws {
-        let storage = InMemoryStorage(
-            configuration: EstateConfiguration(estateID: UUID(), backend: .inMemory))
-        try await PersistenceKitBackend.openSchema(on: storage)
-        let kit = QueueKit(backend: PersistenceKitBackend(storage: storage))
-        let j = job(seq: 1)
+        let kit = QueueKit(backend: try await makeInMemoryPersistenceKitBackend())
+        let j = numberedJob(1)
         try await kit.send(j)
         _ = try await kit.drain(stream: streamEncode, limit: 100_000)
 

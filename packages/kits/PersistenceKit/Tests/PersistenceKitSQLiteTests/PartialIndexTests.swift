@@ -46,6 +46,11 @@ struct PartialIndexTests {
         #expect(try mixed.predicateSQL()
                 == "(\"name\" = 'o''brien' OR \"gone\" IS NULL OR (\"flags\" & 3) = 0 OR \"n\" < -2)")
         #expect(try IndexDeclaration(name: "i", table: "t", columns: ["a"]).predicateSQL() == nil)
+        do {
+            _ = try StoragePredicate.isText(Column(table: "t", name: "a")).literalSQL()
+            Issue.record("isText must be refused by literalSQL")
+        } catch StorageError.invalidQuery {
+        }
         #expect(throws: StorageError.self) {
             try IndexDeclaration(name: "i", table: "t", columns: ["a"],
                 predicate: .in(Column(table: "t", name: "a"), [.int(1)])).predicateSQL()

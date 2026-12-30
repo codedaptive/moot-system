@@ -12,16 +12,9 @@ pub(super) fn assemble_storage(
     encryption_pending: bool,
     conn: Connection,
     phase: OpenPhase,
-) -> SqliteStorage {
-    // Restore SQLITE_LIMIT_LENGTH to the compile-time maximum. SQLite silently
-    // clamps sqlite3_limit calls to SQLITE_MAX_LENGTH (compile-time constant =
-    // 2,147,483,645, set by the vendored SQLCipher build in
-    // packages/libs/SQLCipher/rust). The call with i32::MAX
-    // therefore has no effect when the limit is already at the compile-time
-    // ceiling, but it is defensive: if any earlier set_limit call on this handle
-    // lowered the per-connection limit, this restores it to the maximum.
-    // set_limit returns the previous value; discarded intentionally.
-    conn.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, i32::MAX);
+) -> StorageResult<SqliteStorage> {
+    conn.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, i32::MAX)
+        .map_err(|e| map_sql_err(e, "<set_limit>"))?;
     // Statement cache sized for the estate schema's statement variety (one
     // cached statement per distinct SQL text: per-table insert/upsert/update/
     // delete/select shapes). rusqlite's default of 16 evicts constantly on a
@@ -65,6 +58,8 @@ pub(super) fn assemble_storage(
             indices_dropped: BTreeMap::new(),
             open_existing_indices: BTreeMap::new(),
             phase,
+            read_snapshot_owner: None,
+            skip_summary_sink: None,
         })),
         observers,
         tx_coord: Arc::new(TxCoordinator::new()),
@@ -80,5 +75,5 @@ pub(super) fn assemble_storage(
         ));
         storage.cache = Some(cache);
     }
-    storage
+    Ok(storage)
 }

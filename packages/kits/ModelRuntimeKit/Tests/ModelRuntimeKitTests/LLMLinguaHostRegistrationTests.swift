@@ -1,38 +1,48 @@
 #if os(macOS) && canImport(CoreAI)
 import Foundation
 import ModelRuntimeKit
+import ModelRuntimeKitTestSupport
 import Testing
 @testable import ModelRuntimeKitProviders
 
-private func descriptor(architecture: String, precision: String) -> ModelPackageDescriptor {
-    ModelPackageDescriptor(packageID: "p", checkpointRevision: "r", assets: [], tokenizerHash: "",
+private func descriptor(architecture: String, precision: String) throws -> ModelPackageDescriptor {
+    try ModelPackageDescriptor(packageID: "", checkpointRevision: "r", assets: [], tokenizerHash: "",
         architecture: architecture, precision: precision, backendABI: "coreai-llmlingua2-token-scores-v2",
         adapterVersion: "v", supportedTaskKinds: ["token-scoring", "structured-generation"], languages: [],
-        inputLimit: 512, outputLimit: 0, installedBytes: 0, estimatedPeakBytes: 1)
+        inputLimit: 512, outputLimit: 0, installedBytes: 0, estimatedPeakBytes: 1).identified()
 }
 
-/// LLMLingua-2's mootai registration matches its fp16 Neural Engine export
-/// only; the w8a16 GPU graph and other kits' architectures are not its.
-@Test("the LLMLingua registration matches the fp16 export of either architecture and nothing else", arguments: [
+@Test("the LLMLingua registration matches the fp16 and w8a16 exports of either architecture and nothing else", arguments: [
     ("llmlingua2-mbert-coreai", "fp16", true), ("llmlingua2-xlmr-coreai", "fp16", true),
-    ("llmlingua2-mbert-coreai", "w8a16", false), ("gliclass-coreai", "fp16", false)
+    ("llmlingua2-mbert-coreai", "w8a16", true), ("llmlingua2-xlmr-coreai", "w8a16", true),
+    ("llmlingua2-mbert-coreai", "fp32", false), ("gliclass-coreai", "fp16", false)
 ])
-func llmlinguaRegistrationMatches(architecture: String, precision: String, expected: Bool) {
+func llmlinguaRegistrationMatches(architecture: String, precision: String, expected: Bool) throws {
     #expect(LLMLinguaHostRegistration.registration.name == "llmlingua2-coreai")
-    #expect(LLMLinguaHostRegistration.registration.matches(descriptor(architecture: architecture, precision: precision))
+    #expect(try LLMLinguaHostRegistration.registration.matches(descriptor(architecture: architecture, precision: precision))
         == expected)
 }
 
-/// The public load refuses before any model load: a precision no form serves
-/// is unsupported; a served precision (fp16, w8a16) with no model or tokenizer
-/// listed fails the asset lookup. Rust twin: `llmlingua_load_backend_refuses_before_loading`.
 @Test("the LLMLingua load refuses an unserved precision, and a served one with no assets listed", arguments: [
     ("int4", RuntimeFailure.unsupportedPackage), ("fp16", .assetMismatch), ("w8a16", .assetMismatch)
 ])
-func llmlinguaLoadBackendRefusesBeforeLoading(precision: String, expected: RuntimeFailure) async {
+func llmlinguaLoadBackendRefusesBeforeLoading(precision: String, expected: RuntimeFailure) async throws {
+    let package = try descriptor(architecture: "llmlingua2-mbert-coreai", precision: precision)
     await #expect(throws: expected) {
-        try await LLMLinguaHostRegistration.loadBackend(
-            descriptor(architecture: "llmlingua2-mbert-coreai", precision: precision))
+        try await LLMLinguaHostRegistration.loadBackend(package)
+    }
+}
+@Test("the LLMLingua factory refuses an invalid identity before checking assets")
+func llmlinguaFactoryRefusesInvalidIdentityBeforeAssets() async throws {
+    let package = ModelPackageDescriptor(packageID: "invalid", checkpointRevision: "r", assets: [], tokenizerHash: "",
+        architecture: "llmlingua2-mbert-coreai", precision: "fp32", backendABI: "coreai-llmlingua2-token-scores-v2",
+        adapterVersion: "v", supportedTaskKinds: ["token-scoring", "structured-generation"], languages: [],
+        inputLimit: 512, outputLimit: 0, installedBytes: 0, estimatedPeakBytes: 1)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let factory = LLMLinguaCoreAIBackendFactory(modelURL: root.appendingPathComponent("model"),
+                                                 tokenizerURL: root.appendingPathComponent("tokenizer"))
+    await #expect(throws: RuntimeFailure.unsupportedPackage) {
+        try await factory.load(descriptor: package)
     }
 }
 #endif

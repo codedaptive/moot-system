@@ -61,14 +61,14 @@ extension ConformanceRunner {
         _ = try await populated.rowStore.insert(table: "shed_items", values: [
             "id": .uuid(id), "name": .text("kept"), "note": .text("gone")
         ])
-        try await populated.migrate(to: schemaV2)
+        try await migrate(populated, schemaV2)
         #expect(try await populated.currentSchemaVersion(for: "ConformanceFreshDropColumn") == 2)
         let rows = try await populated.rowStore.query(table: "shed_items")
         #expect(rows.count == 1, "\(backendName): the row survives the drop")
         #expect(rows.first?["name"] == .text("kept"))
         #expect(rows.first?["note"] == nil, "\(backendName): the dropped column no longer reads back")
         // A second replay of the same ladder is a no-op.
-        try await populated.migrate(to: schemaV2)
+        try await migrate(populated, schemaV2)
         await populated.close()
     }
 }

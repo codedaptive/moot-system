@@ -1,13 +1,7 @@
-//! Schema and dataset DDL from another thread waits for the open bracket.
-
+// codechi:test zit
 use super::*;
 
-// ─── DDL takes the gate ──────────────────────────────────────────────────────
 
-/// Schema DDL from another thread while A's bracket is open waits for A to
-/// `migrate`, `rename_schema_kit` and (on SQLite) the dataset DDL wait for A to end.
-/// Otherwise they would run inside A's bracket: on InMemory A's rollback would erase
-/// the new schema, and on SQLite the DDL would roll back with A's transaction.
 #[cfg(feature = "test-support")]
 #[test]
 fn foreign_ddl_waits_for_open_transaction() {
@@ -59,9 +53,6 @@ fn foreign_ddl_waits_for_open_transaction() {
     }
 }
 
-/// Each DDL entry point issued ALONE from another thread while A's bracket is
-/// open waits for A to end. One call per case: only the first of several
-/// sequential calls from one thread meets the open bracket.
 #[cfg(feature = "test-support")]
 #[test]
 fn each_ddl_call_waits_alone() {
@@ -71,7 +62,6 @@ fn each_ddl_call_waits_alone() {
         Open,
         Migrate,
         Rename,
-        ReplayLadder,
         CreateDataset,
         DropDataset,
         MergeShard,
@@ -80,49 +70,18 @@ fn each_ddl_call_waits_alone() {
         Call::Open,
         Call::Migrate,
         Call::Rename,
-        Call::ReplayLadder,
         Call::CreateDataset,
         Call::DropDataset,
         Call::MergeShard,
     ];
     for backend in BACKENDS {
         for call in calls {
-            // replay_ladder and merge_shard are SQLite entry points, and the
-            // InMemory dataset store keeps state no transaction restores
-            // (SPEC B-2a).
             let sqlite_only =
-                matches!(call, Call::ReplayLadder | Call::CreateDataset | Call::DropDataset | Call::MergeShard);
+                matches!(call, Call::CreateDataset | Call::DropDataset | Call::MergeShard);
             if sqlite_only && matches!(backend, Backend::InMemory) {
                 continue;
             }
-            // replay_ladder is inherent on SqliteStorage, so that case keeps a
-            // concrete handle to the same storage the fixture holds.
-            let (fx, concrete) = match (backend, call) {
-                (Backend::Sqlite, Call::ReplayLadder) => {
-                    let dir = ScratchDir::new("foreign-write-gate");
-                    let path = dir.file("gate.sqlite");
-                    let concrete = Arc::new(
-                        SqliteStorage::new(EstateConfiguration::new(
-                            Uuid::new_v4(),
-                            BackendConfiguration::Sqlite { path, busy_timeout_secs: 5.0 },
-                        ))
-                        .expect("open sqlite storage"),
-                    );
-                    concrete.open(&schema()).expect("open schema");
-                    let storage: Arc<dyn Storage> = concrete.clone();
-                    let fx = Fixture {
-                        storage,
-                        #[cfg(feature = "test-support")]
-                        gate_waiter_count: {
-                            let storage = concrete.clone();
-                            Box::new(move || storage.gate_waiter_count())
-                        },
-                        _dir: Some(dir),
-                    };
-                    (fx, Some(concrete))
-                }
-                _ => (fixture(backend), None),
-            };
+            let fx = fixture(backend);
             let kit = format!("ddl-alone-{call:?}");
             let second = SchemaDeclaration::new(
                 &kit,
@@ -138,7 +97,6 @@ fn each_ddl_call_waits_alone() {
                 columns: vec![ColumnDeclaration::text("name")],
                 primary_key_column: Some("name".to_string()),
             };
-            // merge_shard: a plaintext shard file holding one `items` row to copy in.
             let shard_row = Uuid::new_v4();
             let shard_path = fx._dir.as_ref().map(|d| d.file("shard.sqlite"));
             if let (Call::MergeShard, Some(path)) = (call, &shard_path) {
@@ -152,7 +110,7 @@ fn each_ddl_call_waits_alone() {
                 shard.close().unwrap();
             }
             match call {
-                Call::Rename | Call::ReplayLadder => fx.storage.migrate(&second).unwrap(),
+                Call::Rename => fx.storage.migrate(&second).unwrap(),
                 Call::DropDataset => fx.storage.dataset_store().unwrap().create_dataset(dataset_id, &dataset_schema, &[]).unwrap(),
                 _ => {}
             }
@@ -161,13 +119,12 @@ fn each_ddl_call_waits_alone() {
             opened.recv().unwrap();
             let done = Arc::new(AtomicBool::new(false));
             let b = {
-                let (storage, done, second, kit, schema, concrete, shard_path) = (
+                let (storage, done, second, kit, schema, shard_path) = (
                     fx.storage.clone(),
                     done.clone(),
                     second.clone(),
                     kit.clone(),
                     dataset_schema.clone(),
-                    concrete.clone(),
                     shard_path.clone(),
                 );
                 thread::spawn(move || {
@@ -176,9 +133,6 @@ fn each_ddl_call_waits_alone() {
                         Call::Migrate => storage.migrate(&second).unwrap(),
                         Call::Rename => {
                             storage.rename_schema_kit(&kit, &format!("{kit}-renamed")).unwrap();
-                        }
-                        Call::ReplayLadder => {
-                            concrete.expect("sqlite storage").replay_ladder(&second, 0).unwrap();
                         }
                         Call::CreateDataset => storage.dataset_store().unwrap().create_dataset(dataset_id, &schema, &[]).unwrap(),
                         Call::DropDataset => storage.dataset_store().unwrap().drop_dataset(dataset_id).unwrap(),
@@ -199,7 +153,7 @@ fn each_ddl_call_waits_alone() {
             assert!(!finished_inside_a, "{backend:?} {call:?}: completed while A's bracket was open");
             assert_eq!(val(&fx.storage, a_id), None, "{backend:?} {call:?}: A rolled back: its row must be absent");
             match call {
-                Call::Open | Call::Migrate | Call::ReplayLadder => {
+                Call::Open | Call::Migrate => {
                     assert_eq!(fx.storage.current_schema_version_for(&kit).unwrap(), 1, "{backend:?} {call:?}")
                 }
                 Call::Rename => assert_eq!(

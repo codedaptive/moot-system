@@ -23,36 +23,12 @@
 
 #[cfg(not(feature = "watch"))]
 mod polling_tests {
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use queuekit::{
-        FilesystemBackend, HLC, Job, JobId, QueueBackend, QueueError, StreamId,
-    };
-    use serde_json::Map;
+    use queuekit::{FilesystemBackend, QueueBackend, QueueError};
 
-    fn make_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("qk-watch-poll-{}-{}", tag, uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn make_job(tag: &str) -> Job {
-        Job {
-            id: JobId(uuid::Uuid::new_v4().to_string().replace('-', "")),
-            stream_id: StreamId("watch-test".to_string()),
-            submitted_at: HLC {
-                physical_time: 1_700_000_000_000,
-                logical_count: 0,
-                node_id: 1,
-            },
-            priority: 50,
-            payload: tag.as_bytes().to_vec(),
-            extensions: Map::new(),
-        }
-    }
+    use crate::filesystem_support::{make_dir, watch_job};
 
     // --- TEST 1 ---
     // watch() is NOT BackendUnavailable in a default build.
@@ -65,7 +41,7 @@ mod polling_tests {
         let backend = Arc::new(FilesystemBackend::new(&dir, 1).unwrap());
 
         // Write a job BEFORE watch() so it lands in the initial drain pass.
-        backend.write(&make_job("preload")).unwrap();
+        backend.write(&watch_job("preload", "watch-test")).unwrap();
 
         let collected: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
         let collected2 = Arc::clone(&collected);
@@ -132,7 +108,7 @@ mod polling_tests {
         // interval is 200 ms so we wait 300 ms before writing.
         std::thread::sleep(Duration::from_millis(300));
 
-        backend.write(&make_job("after-start")).unwrap();
+        backend.write(&watch_job("after-start", "watch-test")).unwrap();
 
         // The watcher must deliver the job within 1 s (5 poll ticks at 200 ms).
         let deadline = Instant::now() + Duration::from_secs(1);
@@ -168,7 +144,7 @@ mod polling_tests {
         let dir = make_dir("claim-check");
         let backend = Arc::new(FilesystemBackend::new(&dir, 3).unwrap());
 
-        backend.write(&make_job("claim-me")).unwrap();
+        backend.write(&watch_job("claim-me", "watch-test")).unwrap();
 
         // Confirm the job is in new/ before watch().
         assert_eq!(backend.pending_count().unwrap(), 1);
@@ -203,7 +179,7 @@ mod polling_tests {
         let dir = make_dir("fail-closed");
         let backend = FilesystemBackend::new(&dir, 4).unwrap();
 
-        backend.write(&make_job("fail-me")).unwrap();
+        backend.write(&watch_job("fail-me", "watch-test")).unwrap();
 
         let result = backend.watch(Box::new(|_job, _session| {
             Err(QueueError::BackendUnavailable("injected-failure".to_string()))
@@ -222,7 +198,7 @@ mod polling_tests {
     fn reclaim_in_flight_moves_cur_back_to_new() {
         let dir = make_dir("reclaim");
         let fs = FilesystemBackend::new(&dir, 1).unwrap();
-        fs.write(&make_job("recover-me")).unwrap();
+        fs.write(&watch_job("recover-me", "watch-test")).unwrap();
         // Claim it — simulates an in-flight job at crash time.
         let claimed = fs.drain_available(100_000).unwrap();
         assert_eq!(claimed.len(), 1);

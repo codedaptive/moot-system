@@ -11,7 +11,7 @@ import SQLCipher
 import PersistenceKit
 import PersistenceKitSQLiteConfig
 
-final class SQLiteStatement {
+package final class SQLiteStatement {
     var stmt: OpaquePointer?
     weak var connection: SQLiteConnection?
     /// True when this statement belongs to the connection's statement cache.
@@ -31,7 +31,7 @@ final class SQLiteStatement {
 
     deinit { if let stmt { sqlite3_finalize(stmt) } }
 
-    func finalize() {
+    package func finalize() {
         if isCached {
             // Return to the cache (or destroy if the connection is gone).
             if let connection {

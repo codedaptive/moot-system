@@ -1,6 +1,7 @@
+// codechi:test rit
 use rusqlite::Connection;
 
-use crate::common::vendored_engine_version::vendored_engine_version;
+use sqlcipher::vendored_engine_version;
 
 fn first_text(conn: &Connection, sql: &str) -> String {
     conn.query_row(sql, [], |row| row.get::<_, String>(0))

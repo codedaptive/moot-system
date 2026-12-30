@@ -38,7 +38,7 @@ extension SQLiteBackend {
     }
 
     static func foldColumnName(_ name: String) -> String {
-        String(decoding: name.utf8.map { (65...90).contains($0) ? $0 + 32 : $0 }, as: UTF8.self)
+        asciiLowercased(name)
     }
 
     func physicalGeneratedColumnNames(table: String) throws -> Set<String> {

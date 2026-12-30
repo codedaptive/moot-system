@@ -1,3 +1,4 @@
+// codechi:test rit
 // integrity_hook_tests.rs
 //
 // Tests for the post-apply integrity hook (R3). Four behavioral contracts:

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! K-590: a composite key keys from its first column.
 
 use persistence_kit::{ColumnDeclaration, StorageEvent, TypedValue};

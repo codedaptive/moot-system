@@ -5,4 +5,5 @@
 mod federation_append_only_insert_then_delete_tests;
 mod federation_batch_delete_then_upsert_tests;
 mod federation_push_hlc_refusal_tests;
+mod federation_storage_layout_refusal_tests;
 mod update_body_adoption_tests;

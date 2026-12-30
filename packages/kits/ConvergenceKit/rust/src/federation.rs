@@ -148,7 +148,7 @@ pub use signed_envelope::SignedEnvelope;
 pub use tombstone_gc_interval_ms::TOMBSTONE_GC_INTERVAL_MS;
 pub use tombstone_gc_retention_secs::TOMBSTONE_GC_RETENTION_SECS;
 pub use verify_signature::verify_signature;
-pub(crate) use fed_sync_schema_declaration::fed_sync_schema_declaration;
+pub use fed_sync_schema_declaration::fed_sync_schema_declaration;
 
 use apply_failure::ApplyFailure;
 use apply_record::apply_record;

@@ -26,6 +26,8 @@ from .errors import (
     InvalidIdentifier,
     QueueError,
 )
+from .claim_gate import QueueClaimGate
+from .drain_lease import DrainLease
 from .filesystem_backend import FilesystemBackend
 from .queue import QueueKit
 
@@ -35,11 +37,13 @@ __all__ = [
     "ObservationStatus",
     "ArtifactRef",
     "HLC",
+    "DrainLease",
     "FilesystemBackend",
     "QueueError",
     "CounterExhausted",
     "DecodingFailed",
     "InvalidIdentifier",
+    "QueueClaimGate",
     "QueueKit",
     "base64url_encode",
     "base64url_decode",

@@ -44,7 +44,7 @@ pub(super) fn hop_v2(failing: bool) -> SchemaDeclaration {
     .with_migrations(vec![Migration { from_version: 1, to_version: 2, operations: ops }])
 }
 
-pub(super) fn has_extra_column(storage: &Arc<dyn Storage>) -> bool {
+pub(super) fn has_extra_column(storage: &dyn Storage) -> bool {
     storage
         .row_store()
         .insert(

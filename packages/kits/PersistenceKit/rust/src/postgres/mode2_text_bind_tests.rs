@@ -1,3 +1,4 @@
+// codechi:test zit
 //! PostgreSQL text binds of sealed blobs in protected columns (`pg_bind_value`), without a server.
 
 use super::*;

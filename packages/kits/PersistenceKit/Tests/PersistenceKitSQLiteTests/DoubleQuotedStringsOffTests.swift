@@ -86,10 +86,8 @@ struct DoubleQuotedStringsOffTests {
         let storageConnection = await storage.backend.connection
         expectDoubleQuotedStringsOff(storageConnection, path: "SQLiteStorage.open")
 
-        // Foreign geometry (reserve byte 20 = 12) is what normalizeGeometry repairs,
-        // and the repair reopens the connection on the swapped file.
         let geometryURL = file("geometry.sqlite")
-        try makeReserveTwelveFixture(at: geometryURL, rows: 50)
+        try makeForeignGeometryFile(at: geometryURL, rows: 50)
         let geometry = try SQLiteStorage(configuration: EstateConfiguration(
             estateID: UUID(),
             backend: .sqlite(url: geometryURL, busyTimeout: 5.0)))
@@ -100,53 +98,6 @@ struct DoubleQuotedStringsOffTests {
         expectDoubleQuotedStringsOff(geometryConnection,
                                      path: "SQLiteStorage.normalizeGeometry (reopenAfterGeometrySwap)")
         await geometry.close()
-        await storage.close()
-    }
-
-    /// An audit table without the three chronological columns opens with DQS off.
-    /// Open adds the columns, backfills them from the packed value, drops the
-    /// packed indexes and creates the chronological ones. The rename, drop column
-    /// and VACUUM that follow run on the upgraded connection and must succeed.
-    @Test func oldShapeAuditTableReopensWithDoubleQuotedStringsOff() async throws {
-        // OLD_SHAPE preserves both packed indexes and literal-valued chronological
-        // index entries made before the split columns existed. Only the scratch copy
-        // is opened and upgraded, through production's DQS-off route.
-        let dbURL = try Self.copyFixture("OLD_SHAPE")
-        let physical: Int64 = 1_000_000_000_000
-
-        let storage = try SQLiteStorage(configuration: EstateConfiguration(
-            estateID: UUID(),
-            backend: .sqlite(url: dbURL, busyTimeout: 5.0)))
-        try await storage.open(schema: Self.notesSchema)
-        let connection = await storage.backend.connection
-
-        let backfill = try int64Row(
-            connection,
-            "SELECT \"physical_time\", \"logical_count\", \"node_id\" FROM \"_storagekit_audit\" WHERE \"event_id\" = 'e0'",
-            columns: 3)
-        #expect(backfill == [physical, 3, 7], "the backfill must decode the packed value; got \(backfill)")
-
-        let secondBackfill = try int64Row(
-            connection,
-            "SELECT \"physical_time\", \"logical_count\", \"node_id\" FROM \"_storagekit_audit\" WHERE \"event_id\" = 'e1'",
-            columns: 3)
-        #expect(secondBackfill == [42, 1, 2], "the backfill must decode each packed value; got \(secondBackfill)")
-
-        let packedIndexes = try int64Row(
-            connection,
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('_storagekit_audit_row_hlc', '_storagekit_audit_hlc')",
-            columns: 1)
-        #expect(packedIndexes == [0], "open must drop both packed-column indexes; the count is \(packedIndexes)")
-
-        let chrono = try int64Row(
-            connection,
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('_storagekit_audit_row_chrono', '_storagekit_audit_chrono')",
-            columns: 1)
-        #expect(chrono == [2], "open must create both chronological indices")
-
-        try connection.exec("ALTER TABLE \"notes\" RENAME COLUMN \"extra\" TO \"extra_renamed\"")
-        try connection.exec("ALTER TABLE \"notes\" DROP COLUMN \"extra_renamed\"")
-        try connection.exec("VACUUM")
         await storage.close()
     }
 

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Schema recovery after a schema-cache miss.
 
 use uuid::Uuid;

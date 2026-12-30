@@ -1,6 +1,8 @@
 //! The mootai child driven against scripted `/bin/sh` children.
 
 mod test_support;
+mod per_model_tests;
+mod start_unit_tests;
 mod crash_tests;
 mod request_tests;
 mod hosting_tests;

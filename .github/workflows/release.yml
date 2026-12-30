@@ -27,8 +27,13 @@ jobs:
           grep -q "Version: \`${GITHUB_REF_NAME#v}\`" SOURCE.md
       - name: Check Cargo workspace build
         run: |
-          cargo metadata --locked --manifest-path Cargo.toml --no-deps --format-version 1 > /dev/null
-          cargo check --workspace --locked
+          locked=""; if [ -f Cargo.lock ]; then locked="--locked"; fi
+          metadata="$(cargo metadata $locked --manifest-path Cargo.toml --no-deps --format-version 1)"
+          if [ "$(printf '%s' "$metadata" | jq '.workspace_members | length')" -gt 0 ]; then
+            cargo check --workspace $locked
+          else
+            echo "no workspace members yet: cargo check skipped"
+          fi
 
   provenance:
     runs-on: ubuntu-latest

@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Shared historical audit-chronology fixtures (S-152).
 //!
 //! The historical shape needs double-quoted strings on while its chronological index is written: an index

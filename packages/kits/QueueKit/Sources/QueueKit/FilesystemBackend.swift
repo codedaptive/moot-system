@@ -42,10 +42,12 @@ private func queuekitRenameAt2(
 
 public final class FilesystemBackend: QueueBackend, @unchecked Sendable {
     public let root: URL
+    public let claimGate: (any QueueClaimGate)?
     private let hlc: HLCBox
 
-    public init(root: URL, hlcGenerator: HLCGenerator) throws {
+    public init(root: URL, hlcGenerator: HLCGenerator, claimGate: (any QueueClaimGate)? = nil) throws {
         self.root = root
+        self.claimGate = claimGate
         self.hlc = HLCBox(hlcGenerator)
         try QueueKit.ensureMaildir(root: root)
     }
@@ -72,7 +74,7 @@ public final class FilesystemBackend: QueueBackend, @unchecked Sendable {
     /// claim/<token>-X and both win, violating I-3's exclusive claim.
     /// EINVAL/ENOTSUP on filesystems without no-replace support fail closed as
     /// renameFailed; there is no fallback to a replacing rename.
-    private static func renameNoReplace(_ src: String, _ dst: String) -> Int32 {
+    static func renameNoReplace(_ src: String, _ dst: String) -> Int32 {
         src.withCString { source in
             dst.withCString { destination in
                 #if canImport(Darwin)
@@ -428,18 +430,7 @@ public final class FilesystemBackend: QueueBackend, @unchecked Sendable {
 
     // MARK: - Stream-scoped drain
 
-    /// Claim and return only the pending jobs that belong to `stream`.
-    ///
-    /// The maildir filename is `{hlc}-{stream}-{jobid}` and `Job.streamID`
-    /// carries the stream. Each `new/` file is decoded in place, and only files
-    /// whose `job.streamID == stream` are claimed. Non-matching files are never
-    /// moved, so a stream-a drainer never claims stream-b files.
-    ///
-    /// Ordering and determinism are identical to `drainAvailable(limit:)`: sorted
-    /// entries, rename-per-file, HLC ascending sort on results. At most `limit`
-    /// matching jobs are claimed; the scan stops at the limit, so later files
-    /// stay in `new/`.
-    public func drainAvailable(stream: StreamID, limit: Int) async throws -> [(job: Job, sessionID: SessionID)] {
+    func claimFromNew(stream: StreamID, limit: Int) throws -> [(job: Job, sessionID: SessionID)] {
         let fm = FileManager.default
         let entries: [String]
         do {
@@ -510,18 +501,7 @@ public final class FilesystemBackend: QueueBackend, @unchecked Sendable {
         return count
     }
 
-    // MARK: - drainAvailable (SPEC I-3, B-2)
-
-    /// Claim at most `limit` jobs from `new/`, oldest first. File names start
-    /// with the HLC, so the sorted listing is HLC order and the scan stops once
-    /// `limit` decodable jobs are claimed; later files stay in `new/`. For an
-    /// undecodable file the drain attempts the no-replace move to `done/`. A
-    /// failed move leaves a present file in `cur/` without throwing. Success
-    /// or any failure logs one line; `ENOENT` is silent only when the source
-    /// is gone (another drainer retired it). The file does not count toward
-    /// `limit`, so a poisoned head of the queue never makes a pass look empty
-    /// while valid jobs remain.
-    public func drainAvailable(limit: Int) async throws -> [(job: Job, sessionID: SessionID)] {
+    func claimFromNew(limit: Int) throws -> [(job: Job, sessionID: SessionID)] {
         let fm = FileManager.default
         let entries: [String]
         do {
@@ -566,33 +546,10 @@ public final class FilesystemBackend: QueueBackend, @unchecked Sendable {
 
     // MARK: - reclaim (crash recovery)
 
-    /// Move every job left in `cur/` (claimed by a prior process that exited
-    /// before completing it) back to `new/`, and sweep any file stranded in
-    /// `claim/` (a crash between the two claim renames — see `claimEntry`)
-    /// back to `new/` under its original name, so the next `drainAvailable`
-    /// re-drives all of them.
-    ///
-    /// Safe to call ONLY at mount, when no drain session is live: a freshly
-    /// started process owns no in-flight work, so every entry in `cur/` and
-    /// `claim/` is a crash orphan from a previous run. With one writer per
-    /// estate, that precondition holds. Returns the number of jobs reclaimed
-    /// (both slots).
     @discardableResult
     public func reclaimInFlight() async throws -> Int {
-        let fm = FileManager.default
         var reclaimed = 0
-
-        // claim/ sweep first: strip the fixed `<32hex>-` prefix to recover the
-        // original filename. A name too short to carry the prefix, or without
-        // the `-` that ends it, is not ours (only claimEntry writes here) and is
-        // left in place.
-        let claimEntries: [String]
-        do {
-            claimEntries = try fm.contentsOfDirectory(atPath: claimDir.path).sorted()
-        } catch {
-            throw QueueError.backendUnavailable(
-                detail: "cannot list claim/: \(error)")
-        }
+        let claimEntries = try Self.frontierEntries(claimDir, probe: "reclaimInFlight").sorted()
         for entry in claimEntries {
             guard entry.count > Self.claimPrefixLength,
                   Array(entry)[Self.claimPrefixLength - 1] == "-"
@@ -604,13 +561,7 @@ public final class FilesystemBackend: QueueBackend, @unchecked Sendable {
                 reclaimed: &reclaimed)
         }
 
-        let entries: [String]
-        do {
-            entries = try fm.contentsOfDirectory(atPath: curDir.path).sorted()
-        } catch {
-            throw QueueError.backendUnavailable(
-                detail: "cannot list cur/: \(error)")
-        }
+        let entries = try Self.frontierEntries(curDir, probe: "reclaimInFlight").sorted()
         for entry in entries {
             try renameForReclaim(
                 from: curDir.appendingPathComponent(entry).path,
@@ -663,15 +614,13 @@ public final class FilesystemBackend: QueueBackend, @unchecked Sendable {
     ) async throws {
         try await Watcher.watchNewDirectory(at: newDir) { [weak self] in
             guard let self else { return }
-            // Bounded passes until `new/` is empty: the wake is a hint, and a
-            // stopped process holds at most one pass of claimed jobs.
-            //
-            // Fail-closed (SPEC B-3): a claim error and a handler error both
-            // propagate out of this closure, and the watcher rethrows, so the
-            // first error ends `watch` with that error. Swallowing it here would
-            // make a backend fault look like an empty queue.
             while true {
-                let batch = try await self.drainAvailable(limit: QueueClaim.defaultBatchLimit)
+                guard let batch = try await self.claimIfOpen(
+                    stream: nil, limit: QueueClaim.defaultBatchLimit)
+                else {
+                    try await Task.sleep(for: QueueClaim.gateRetryInterval)
+                    continue
+                }
                 if batch.isEmpty { break }
                 for pair in batch {
                     try await handler(pair.0, pair.1)
@@ -692,20 +641,7 @@ public final class FilesystemBackend: QueueBackend, @unchecked Sendable {
         guard status.isTerminal else {
             throw QueueError.invalidTerminalStatus(status)
         }
-        // A suffix is only a candidate: confirm the stored id, taking the
-        // first match in ascending byte-wise name order (oldest HLC first).
-        let fm = FileManager.default
-        let entries = (try? fm.contentsOfDirectory(atPath: curDir.path)) ?? []
-        let ordered = entries.sorted {
-            $0.utf8.lexicographicallyPrecedes($1.utf8)
-        }
-        guard let match = ordered.first(where: { name in
-            guard name.hasSuffix("-\(jobID.rawValue)"),
-                  let data = try? Data(contentsOf: curDir.appendingPathComponent(name)),
-                  let job = try? WireFormat.decoder.decode(Job.self, from: data)
-            else { return false }
-            return job.id == jobID
-        }) else {
+        guard let match = try claimedFileName(for: jobID) else {
             throw QueueError.jobNotFound(jobID)
         }
 
@@ -774,8 +710,7 @@ public final class FilesystemBackend: QueueBackend, @unchecked Sendable {
         }
 
         // One scan: every filename suffix → candidates in byte-wise name order.
-        let fm = FileManager.default
-        let entries = (try? fm.contentsOfDirectory(atPath: curDir.path)) ?? []
+        let entries = try Self.frontierEntries(curDir, probe: "completeBatch")
         var byID: [String: [String]] = [:]
         byID.reserveCapacity(entries.count)
         for name in entries.sorted(by: {
@@ -923,8 +858,7 @@ public final class FilesystemBackend: QueueBackend, @unchecked Sendable {
     }
 
     private func listJobs(in dir: URL, filter: StreamID?) throws -> [Job] {
-        let fm = FileManager.default
-        let entries = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        let entries = try Self.frontierEntries(dir, probe: "listJobs")
         var jobs: [Job] = []
         for e in entries.sorted() where !e.hasSuffix(".signal") {
             let p = dir.appendingPathComponent(e).path

@@ -214,6 +214,7 @@ impl RowStore for SqliteRowStore {
             validate_sql_identifier(k)?;
         }
         let mut guard = self.inner.lock().unwrap();
+        validate_text_predicate_columns(table, Some(predicate), |c| table_column_type(guard.schema.as_ref(), table, c))?;
         // Autocommit check around the write (PERSISTENCEKIT_SPEC B-2c).
         guard.run_write(|guard| {
             let keys: Vec<&String> = values.keys().collect();
@@ -283,6 +284,7 @@ impl RowStore for SqliteRowStore {
         // validated inside compile_predicate.
         validate_sql_identifier(table)?;
         let mut guard = self.inner.lock().unwrap();
+        validate_text_predicate_columns(table, Some(predicate), |c| table_column_type(guard.schema.as_ref(), table, c))?;
         // Autocommit check around the write (PERSISTENCEKIT_SPEC B-2c).
         guard.run_write(|guard| {
             // Pre-query row keys before deletion so notifications carry them.
@@ -329,6 +331,7 @@ impl RowStore for SqliteRowStore {
         // names are validated at their respective seams.
         validate_sql_identifier(table)?;
         let guard = self.inner.lock().unwrap();
+        validate_text_predicate_columns(table, predicate, |c| table_column_type(guard.schema.as_ref(), table, c))?;
         let mut sql = format!("SELECT * FROM {}", quote_identifier(table));
         let mut binds: Vec<SqlValue> = Vec::new();
         if let Some(p) = predicate {
@@ -381,7 +384,7 @@ impl RowStore for SqliteRowStore {
         let mut out: Vec<StorageRow> = Vec::new();
         while let Some(row) = rows.next().map_err(|e| map_sql_err(e, table))? {
             let col_names = col_names.get_or_insert_with(|| {
-                row.as_ref().column_names().iter().map(|s| s.to_string()).collect()
+                row.as_ref().column_names().map(|s| s.to_string()).collect()
             });
             let mut values: BTreeMap<String, TypedValue> = BTreeMap::new();
             for (i, name) in col_names.iter().enumerate() {
@@ -424,6 +427,7 @@ impl RowStore for SqliteRowStore {
         // metadata below is added to the select list and before any SQL is
         // built, so the store's own keyID is never checked.
         check_projected_read(guard.schema.as_ref(), table, columns)?;
+        validate_text_predicate_columns(table, predicate, |c| table_column_type(guard.schema.as_ref(), table, c))?;
         // Build an explicit column list so the omitted columns (notably the
         // content blob) are never read off disk — this is the I/O win the
         // no-blob recall path needs. Column names are validated and quoted identifiers.
@@ -495,7 +499,7 @@ impl RowStore for SqliteRowStore {
         let mut out: Vec<StorageRow> = Vec::new();
         while let Some(row) = rows.next().map_err(|e| map_sql_err(e, table))? {
             let col_names = col_names.get_or_insert_with(|| {
-                row.as_ref().column_names().iter().map(|s| s.to_string()).collect()
+                row.as_ref().column_names().map(|s| s.to_string()).collect()
             });
             let mut values: BTreeMap<String, TypedValue> = BTreeMap::new();
             for (i, name) in col_names.iter().enumerate() {
@@ -522,6 +526,7 @@ impl RowStore for SqliteRowStore {
         // compile_predicate.
         validate_sql_identifier(table)?;
         let guard = self.inner.lock().unwrap();
+        validate_text_predicate_columns(table, predicate, |c| table_column_type(guard.schema.as_ref(), table, c))?;
         let mut sql = format!("SELECT COUNT(*) FROM {}", quote_identifier(table));
         let mut binds: Vec<SqlValue> = Vec::new();
         if let Some(p) = predicate {
@@ -534,6 +539,15 @@ impl RowStore for SqliteRowStore {
             .query_row(&sql, params_from_iter(binds), |r| r.get(0))
             .map_err(|e| map_sql_err(e, table))?;
         Ok(n as usize)
+    }
+
+    fn count_grouped(
+        &self,
+        table: &str,
+        group_by: &crate::GroupKey,
+        predicate: Option<&StoragePredicate>,
+    ) -> StorageResult<Vec<crate::RowGroupCount>> {
+        count_grouped_rows(self, table, group_by, predicate)
     }
 
     /// SQLite-cursor-level override of the `RowStore` default. Iterates the
@@ -566,6 +580,7 @@ impl RowStore for SqliteRowStore {
         // validated at their respective seams.
         validate_sql_identifier(table)?;
         let guard = self.inner.lock().unwrap();
+        validate_text_predicate_columns(table, predicate, |c| table_column_type(guard.schema.as_ref(), table, c))?;
         let mut sql = format!("SELECT * FROM {}", quote_identifier(table));
         let mut binds: Vec<SqlValue> = Vec::new();
         if let Some(p) = predicate {
@@ -611,52 +626,10 @@ impl RowStore for SqliteRowStore {
             .conn
             .prepare_cached(&sql)
             .map_err(|e| map_sql_err(e, table))?;
-        let mut col_names: Option<Vec<String>> = None;
         let mut rows = stmt
             .query(params_from_iter(binds))
             .map_err(|e| map_sql_err(e, table))?;
-
-        let mut out: Vec<StorageRow> = Vec::new();
-        let mut skipped: usize = 0;
-
-        'rows: while let Some(row) = rows.next().map_err(|e| map_sql_err(e, table))? {
-            let col_names = col_names.get_or_insert_with(|| {
-                row.as_ref().column_names().iter().map(|s| s.to_string()).collect()
-            });
-            let mut values: BTreeMap<String, TypedValue> = BTreeMap::new();
-            for (i, name) in col_names.iter().enumerate() {
-                let vref = row.get_ref(i).map_err(|e| map_sql_err(e, table))?;
-                let kit = table_column_type(guard.schema.as_ref(), table, name);
-                match read_value(vref, kit, table, name) {
-                    Ok(v) => { values.insert(name.clone(), v); }
-                    Err(StorageError::CorruptStoredValue {
-                        table: ref t,
-                        column: ref c,
-                        stored_text: ref s,
-                    }) => {
-                        // Log the corrupt value and skip this row. The row is
-                        // still in the database; it can be repaired by fixing
-                        eprintln!(
-                            "[persistence_kit] WARNING: query_skip_corrupt: skipping \
-                             corrupt row in table '{}' (column='{}' stored_text='{}'). \
-                             The row is skipped in corpus scans until repaired. \
-                             Investigate the upstream source of this value.",
-                            t, c, s
-                        );
-                        skipped += 1;
-                        continue 'rows;
-                    }
-                    // Any other error is a systemic failure — re-raise.
-                    Err(other) => return Err(other),
-                }
-            }
-            // At-rest decryption seam: decrypt the content column when the
-            // row carries a matching keyID. No-op for Plaintext mode.
-            let values = decrypted_for_read(values, table, &self.encryption_config, self.aead_provider.as_ref())?;
-            out.push(StorageRow::new(values));
-        }
-
-        Ok((out, skipped))
+        scan_skip_corrupt_rows(self, &guard, &mut rows, table, false)
     }
 
     /// SQLite-cursor-level override of the `RowStore` projected-skip-corrupt
@@ -688,6 +661,7 @@ impl RowStore for SqliteRowStore {
         // must be declared. A refusal fails the whole read; nothing is skipped
         // or counted. It runs before keyID is added to the select list.
         check_projected_read(guard.schema.as_ref(), table, columns)?;
+        validate_text_predicate_columns(table, predicate, |c| table_column_type(guard.schema.as_ref(), table, c))?;
         // Key-identifier augmentation: `decrypted_for_read` cannot open a
         // sealed value without the row's keyID, and a caller's projection has
         // no reason to know that. When the projection reads a protected column
@@ -749,54 +723,10 @@ impl RowStore for SqliteRowStore {
             .conn
             .prepare_cached(&sql)
             .map_err(|e| map_sql_err(e, table))?;
-        let mut col_names: Option<Vec<String>> = None;
         let mut rows = stmt
             .query(params_from_iter(binds))
             .map_err(|e| map_sql_err(e, table))?;
-
-        let mut out: Vec<StorageRow> = Vec::new();
-        let mut skipped: usize = 0;
-
-        'rows: while let Some(row) = rows.next().map_err(|e| map_sql_err(e, table))? {
-            let col_names = col_names.get_or_insert_with(|| {
-                row.as_ref().column_names().iter().map(|s| s.to_string()).collect()
-            });
-            let mut values: BTreeMap<String, TypedValue> = BTreeMap::new();
-            for (i, name) in col_names.iter().enumerate() {
-                let vref = row.get_ref(i).map_err(|e| map_sql_err(e, table))?;
-                let kit = table_column_type(guard.schema.as_ref(), table, name);
-                match read_value(vref, kit, table, name) {
-                    Ok(v) => { values.insert(name.clone(), v); }
-                    Err(StorageError::CorruptStoredValue {
-                        table: ref t,
-                        column: ref c,
-                        stored_text: ref s,
-                    }) => {
-                        eprintln!(
-                            "[persistence_kit] WARNING: query_projected_skip_corrupt: skipping \
-                             corrupt row in table '{}' (column='{}' stored_text='{}'). \
-                             The row is skipped in corpus scans until repaired.",
-                            t, c, s
-                        );
-                        skipped += 1;
-                        continue 'rows;
-                    }
-                    Err(other) => return Err(other),
-                }
-            }
-            // At-rest decryption seam: decrypt this table's protected columns
-            // when present and the row carries a matching keyID. No-op for
-            // Plaintext mode and for projected scans that omit them.
-            let mut values = decrypted_for_read(values, table, &self.encryption_config, self.aead_provider.as_ref())?;
-            // Drop the keyID this query added on the caller's behalf, so a
-            // projected read returns exactly the columns that were asked for.
-            if injected_key_id {
-                values.remove(KEY_ID_COL);
-            }
-            out.push(StorageRow::new(values));
-        }
-
-        Ok((out, skipped))
+        scan_skip_corrupt_rows(self, &guard, &mut rows, table, injected_key_id)
     }
 
 }

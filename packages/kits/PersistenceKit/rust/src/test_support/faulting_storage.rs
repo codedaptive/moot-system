@@ -128,6 +128,14 @@ impl Storage for FaultingStorage {
         self.inner.has_no_tables()
     }
 
+    fn schema_ladder_base(&self) -> Option<crate::storage::SchemaLadderBase<'_>> {
+        self.inner.schema_ladder_base()
+    }
+
+    fn database_has_user_tables(&self) -> StorageResult<bool> {
+        self.inner.database_has_user_tables()
+    }
+
     /// Forwards to the inner storage, so a caller sees the inner answer and
     /// not the trait's `FeatureGated` default.
     fn schema_ledger_version_for(&self, kit_id: &str) -> StorageResult<SchemaLedgerVersion> {
@@ -138,6 +146,10 @@ impl Storage for FaultingStorage {
     /// not the trait's `FeatureGated` default.
     fn open_existing(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         self.inner.open_existing(schema)
+    }
+
+    fn open_existing_for_upgrade(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
+        self.inner.open_existing_for_upgrade(schema)
     }
 
     fn rename_schema_kit(

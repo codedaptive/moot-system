@@ -1,3 +1,4 @@
+// codechi:test rit
 use convergence_kit::{PackedHLC, SyncEventKind, SyncRecord};
 use convergence_kit::types::{SyncManifest, SyncedTable, ConflictPolicy};
 use convergence_kit::pairing::{PairingProposal, PairingAcceptance, HyperplaneFamilySpec};

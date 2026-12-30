@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Vectors 10 and 15: `sqlite_stat1` and `sqlite_`-named tables are left to the engine.
 
 use super::support::{export, open_copy, open_source, plaintext_source, select};

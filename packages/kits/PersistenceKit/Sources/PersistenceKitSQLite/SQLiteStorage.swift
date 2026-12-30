@@ -39,7 +39,7 @@ public final class SQLiteStorage: Storage, Sendable {
     /// connection as RowStore and BlobStore.
     public let datasetStore: any DatasetStore
 
-    let backend: SQLiteBackend
+    package let backend: SQLiteBackend
     let cacheInvalidator: CacheInvalidator?
 
     /// See `Storage.encryptionPending`: a full-database key was configured

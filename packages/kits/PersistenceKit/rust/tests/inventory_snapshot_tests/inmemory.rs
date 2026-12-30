@@ -1,3 +1,4 @@
+// codechi:test zit
 //! InMemory inventory snapshots: both tables copied, row and byte limits enforced before a partial copy.
 
 use super::*;

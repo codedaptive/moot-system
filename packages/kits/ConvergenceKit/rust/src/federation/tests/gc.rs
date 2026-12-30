@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Tombstone GC: the retention window, the 24 h interval and the sentinel row.
 //! Past 150 lines: the tests of one behaviour, tombstone GC, under the 300-line limit for test files.
 

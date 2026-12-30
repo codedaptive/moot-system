@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `open_existing` evicts the present-read cache on PostgreSQL, on success and on refusal.
 
 use crate::common::TestDatabase;

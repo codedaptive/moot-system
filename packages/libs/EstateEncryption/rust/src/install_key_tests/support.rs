@@ -1,5 +1,6 @@
 //! Helpers more than one install-key test piece uses.
 
+use crate::test_support::{setup, KEY_A};
 use crate::*;
 use std::path::{Path, PathBuf};
 
@@ -81,4 +82,31 @@ pub(super) fn assert_key_created(keys: &Path, folder: &Path, backup: &InstallKey
         &std::fs::read(record_path(folder, keys)).unwrap()[..INSTALL_KEY_BYTE_COUNT],
         &key[..]
     );
+}
+
+pub(super) const FOREIGN_PATH: &str = "/some/other/estates";
+pub(super) const FOREIGN_DETAIL: &str = "the backup record belongs to another directory";
+
+pub(super) fn record_bytes(key: &[u8], directory: &str) -> Vec<u8> {
+    [key, directory.as_bytes()].concat()
+}
+
+pub(super) fn setup_move(tag: &str) -> (PathBuf, PathBuf, PathBuf, InstallKeyBackup) {
+    let (from, folder, backup) = setup(tag);
+    establish(&from, &backup, &KEY_A);
+    let to = from.parent().unwrap().join("catalog");
+    (from, to, folder, backup)
+}
+
+pub(super) fn plant_temp(folder: &Path, keys: &Path) {
+    let name = install_key_backup_record_name(keys).unwrap();
+    std::fs::write(folder.join(format!(".{name}.0123456789abcdef.tmp")), b"partial").unwrap();
+}
+
+#[cfg(not(windows))]
+pub(super) fn relative_home_detail(value: &str) -> String {
+    format!(
+        "HOME is \"{value}\", which is not an absolute path, so the install key backup folder \
+         would depend on the current directory; set HOME to your home directory and start again"
+    )
 }

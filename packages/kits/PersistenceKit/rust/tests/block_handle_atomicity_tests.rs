@@ -1,3 +1,4 @@
+// codechi:test rit
 //! A transaction block's handles are the storage's decorators over the
 //! transaction's own handles (PERSISTENCEKIT_SPEC B-2a). A block that fails
 //! rolls back every write it made through them, cached or plain: rows, blobs

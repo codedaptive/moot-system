@@ -45,6 +45,7 @@ pub(super) struct Pool {
     /// Notified whenever a connection is returned or the pool is closed,
     /// so blocked checkout threads can re-evaluate.
     pub(super) condvar: Condvar,
+    pub(super) secret_forms: Arc<PostgresSecretForms>,
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -59,6 +60,7 @@ impl Pool {
         _idle_timeout_secs: f64,
     ) -> Self {
         Pool {
+            secret_forms: Arc::new(PostgresSecretForms::new(&connection_string)),
             state: Mutex::new(PoolState {
                 available: Vec::new(),
                 in_use: 0,

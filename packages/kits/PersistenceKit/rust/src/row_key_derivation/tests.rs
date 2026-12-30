@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests of row_key_derivation: TEXT-key derivation, UUID text, composite vectors, SHA-256.
 
 use super::*;

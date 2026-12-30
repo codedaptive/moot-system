@@ -25,13 +25,6 @@
 //  (unnumbered) Metric aggregates by dropbox, latest metrics by names and
 //       dropboxes, name-IN filtering (multiple names, empty input, dropbox filter,
 //       and limit clamp), and metric row count.
-//  19. Migration tests: v3 db migrates to v6 (full chain), v4→v6 migration drops
-//      old single-column index and creates composite idx_metric_samples_dropbox_name_ts.
-//  20. One-time migration on an existing store: monitoring "0" with no
-//      source row stays off and is marked "unknown"; monitoring "0" with source
-//      "default" is flipped on; monitoring "1" with no source row gets source "default".
-//  21. The v5→v6 hop adds idx_metric_samples_name_ts; a fresh store has it at v6;
-//      the name-only metric query plans through it.
 //  22. Tag JSON bytes (SPEC §4.1): the stored `tags` TEXT is byte-exact for the
 //      golden vectors V1–V6, and the old Swift escaped-slash form (D1) decodes to the
 //      same map.
@@ -85,11 +78,8 @@ fn monitoring_defaults_on_for_new_store() {
     assert!(monitoring_on, "Expected monitoring ON by default for a new store");
 }
 
-/// An operator-set OFF survives a store re-open: the one-time migration in
-/// open() must not flip it back to ON.
 #[test]
 fn operator_monitoring_off_survives_reopen() {
-    // Open a named path so we can re-open it and test migration.
     let path = make_temp_path();
     let store1 = StatsStore::new(&path).expect("StatsStore::new");
     store1.open().expect("open");
@@ -102,7 +92,6 @@ fn operator_monitoring_off_survives_reopen() {
     assert!(!store1.is_monitoring_enabled().expect("is_monitoring_enabled"));
     store1.close().expect("close");
 
-    // Re-open: migration must NOT flip monitoring back to "1" because source="user".
     let store2 = StatsStore::new(&path).expect("StatsStore::new");
     store2.open().expect("open");
     assert!(
@@ -506,7 +495,6 @@ fn monitoring_flag_survives_reopen() {
         // Default is ON.
         assert!(store.is_monitoring_enabled().unwrap(), "Default must be ON for a new store");
 
-        // Operator turns it OFF — source becomes "user", migration must not flip it back.
         store.set_monitoring_enabled(false).unwrap();
         assert!(!store.is_monitoring_enabled().unwrap(), "Must be off after set");
 
@@ -514,12 +502,10 @@ fn monitoring_flag_survives_reopen() {
         store.close().expect("close");
     }
 
-    // Second open: seed-if-absent + migration must preserve the operator's "0".
     {
         let store = StatsStore::new(&path).expect("StatsStore::new (reopen)");
         store.open().expect("open (reopen)");
 
-        // The monitoring flag must still be "0" — migration must not revert operator's choice.
         assert!(
             !store.is_monitoring_enabled().unwrap(),
             "Operator-set monitoring=off must survive a close/reopen cycle"
@@ -1105,10 +1091,6 @@ fn latest_metrics_by_names_and_dropboxes_empty_inputs() {
     assert!(empty_dropboxes.is_empty(), "empty dropboxes must yield empty result");
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 19. v3 / v4 migration tests
-// ─────────────────────────────────────────────────────────────────────────────
-
 /// Open a raw connection to `path` with the default flags, through EstateEncryption's
 /// recorded-initialisation gate (R-261, via PersistenceKit's `sqlite_open_v2`, which returns a
 /// refusal as `StorageError`). A refused SQLite
@@ -1117,122 +1099,6 @@ pub(crate) fn open_gated<P: AsRef<std::path::Path>>(path: P) -> rusqlite::Connec
     persistence_kit::encryption::sqlite_open_v2(path, rusqlite::OpenFlags::default())
         .expect("raw: SQLite initialisation was refused (R-261 recorded-initialisation gate)")
         .expect("raw: could not open DB")
-}
-
-/// Seed a SQLite file at `path` with the v3 state of StatsStore:
-///   - _storagekit_migrations with kitID="ObserverSink", version=3
-///   - metric_samples, event_samples, control, topology_snapshots tables
-///   - idx_metric_samples_ts, idx_event_samples_ts indexes
-///   - Deliberately omits idx_metric_samples_dropbox_id (added by v3→v4)
-///
-/// Uses the same vendored SQLCipher engine as persistence-kit (no-key mode =
-/// plaintext). The `rusqlite` dev-dependency is pinned to the same version +
-/// features as persistence-kit to ensure Cargo deduplicates to one C library.
-fn seed_v3_database(path: &str) {
-    let conn = open_gated(path);
-    let stmts: &[&str] = &[
-        r#"CREATE TABLE "_storagekit_migrations" (
-          "kit_id" TEXT NOT NULL,
-          "version" INTEGER NOT NULL,
-          "applied_at" TEXT NOT NULL,
-          PRIMARY KEY ("kit_id")
-        )"#,
-        r#"INSERT INTO "_storagekit_migrations" ("kit_id", "version", "applied_at")
-           VALUES ('ObserverSink', 3, '2026-01-01T00:00:00Z')"#,
-        r#"CREATE TABLE "metric_samples" (
-          "row_id" TEXT NOT NULL,
-          "name" TEXT NOT NULL,
-          "value" REAL NOT NULL,
-          "tags" TEXT NOT NULL,
-          "ts" TEXT NOT NULL,
-          "dropbox_id" TEXT NOT NULL,
-          PRIMARY KEY ("row_id")
-        )"#,
-        r#"CREATE TABLE "event_samples" (
-          "row_id" TEXT NOT NULL,
-          "kind" TEXT NOT NULL,
-          "noun_type" INTEGER NOT NULL,
-          "estate_row_id" TEXT NOT NULL,
-          "estate" TEXT NOT NULL,
-          "ts" TEXT NOT NULL,
-          "dropbox_id" TEXT NOT NULL,
-          PRIMARY KEY ("row_id")
-        )"#,
-        r#"CREATE TABLE "control" (
-          "key" TEXT NOT NULL,
-          "value" TEXT NOT NULL,
-          PRIMARY KEY ("key")
-        )"#,
-        // topology_snapshots, including the topology_fingerprint column present at v3.
-        r#"CREATE TABLE "topology_snapshots" (
-          "estate" TEXT NOT NULL,
-          "generated_at" TEXT NOT NULL,
-          "payload" TEXT NOT NULL,
-          "topology_fingerprint" TEXT,
-          PRIMARY KEY ("estate")
-        )"#,
-        // Only the ts indexes; idx_metric_samples_dropbox_id is intentionally absent.
-        r#"CREATE INDEX "idx_metric_samples_ts" ON "metric_samples" ("ts")"#,
-        r#"CREATE INDEX "idx_event_samples_ts" ON "event_samples" ("ts")"#,
-    ];
-    for sql in stmts {
-        conn.execute_batch(sql)
-            .unwrap_or_else(|e| panic!("seed DDL failed: {e}\nSQL: {sql}"));
-    }
-}
-
-/// Seed a v4 database (v3 base + single-column dropbox_id index, version=4).
-/// Used by the v4→v6 migration test and as the base of `seed_v5_database`.
-fn seed_v4_database(path: &str) {
-    // Start from v3 state.
-    seed_v3_database(path);
-
-    // Advance to v4: update version + add single-column dropbox_id index.
-    let conn = open_gated(path);
-    conn.execute_batch(
-        r#"UPDATE "_storagekit_migrations" SET version = 4, applied_at = '2026-01-02T00:00:00Z' WHERE kit_id = 'ObserverSink'"#,
-    )
-    .expect("seed_v4: version update failed");
-    conn.execute_batch(
-        r#"CREATE INDEX "idx_metric_samples_dropbox_id" ON "metric_samples" ("dropbox_id")"#,
-    )
-    .expect("seed_v4: index creation failed");
-}
-
-/// Seed a v5 database: the v4 base with the single-column dropbox_id index
-/// replaced by the composite idx_metric_samples_dropbox_name_ts, and version=5
-/// recorded. This is the state the v4→v5 hop leaves behind, so it has no
-/// name-only index.
-/// Used by the v5→v6 migration test.
-fn seed_v5_database(path: &str) {
-    // Start from v4 state.
-    seed_v4_database(path);
-
-    let conn = open_gated(path);
-    conn.execute_batch(
-        r#"UPDATE "_storagekit_migrations" SET version = 5, applied_at = '2026-01-03T00:00:00Z' WHERE kit_id = 'ObserverSink'"#,
-    )
-    .expect("seed_v5: version update failed");
-    conn.execute_batch(r#"DROP INDEX "idx_metric_samples_dropbox_id""#)
-        .expect("seed_v5: dropping the single-column index failed");
-    conn.execute_batch(
-        r#"CREATE INDEX "idx_metric_samples_dropbox_name_ts" ON "metric_samples" ("dropbox_id", "name", "ts")"#,
-    )
-    .expect("seed_v5: composite index creation failed");
-}
-
-/// Insert two `cpu.load` metric rows with raw SQL, using the encoding the store
-/// writes: UUID row_id, ISO-8601 millisecond ts, and JSON tags.
-fn insert_seed_metric_rows(path: &str) {
-    let conn = open_gated(path);
-    let row_a = uuid::Uuid::new_v4();
-    let row_b = uuid::Uuid::new_v4();
-    conn.execute_batch(&format!(
-        r#"INSERT INTO "metric_samples" ("row_id", "name", "value", "tags", "ts", "dropbox_id") VALUES
-           ('{row_a}', 'cpu.load', 0.5, '{{}}', '2026-01-01T00:00:00.000Z', 'db-a'),
-           ('{row_b}', 'cpu.load', 0.7, '{{}}', '2026-01-01T00:01:00.000Z', 'db-a')"#
-    ))
-    .expect("seed rows: metric insert failed");
 }
 
 /// The `schema_version` recorded for ObserverSink in `_storagekit_migrations`.
@@ -1275,142 +1141,6 @@ fn expected_v6_metric_indices() -> BTreeSet<String> {
     .collect()
 }
 
-#[test]
-fn v3_database_migrates_to_v6() {
-    let path = make_temp_path();
-
-    // Build the v3 seed DB — no dropbox index, version=3 recorded.
-    seed_v3_database(&path);
-
-    // Open via StatsStore — apply_schema applies the full v3→v4→v5→v6 chain.
-    let store = StatsStore::new(&path).expect("StatsStore::new must succeed on v3 seed");
-    store.open().expect("StatsStore::open must run v3→v4→v5→v6 migration chain");
-    drop(store);
-
-    let conn = open_gated(&path);
-
-    // 1. Version must be 6.
-    let stored_version = stored_schema_version(&conn);
-    assert_eq!(
-        stored_version, 6,
-        "v3 db migrated through chain must reach version 6; got {stored_version}"
-    );
-
-    // 2. Composite index must be present.
-    let composite_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_metric_samples_dropbox_name_ts'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("sqlite_master query must succeed");
-    assert_eq!(
-        composite_count, 1,
-        "composite index idx_metric_samples_dropbox_name_ts must exist after v3→v6 chain"
-    );
-
-    // 3. Old single-column index must be absent (dropped by v4→v5).
-    let old_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_metric_samples_dropbox_id'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("sqlite_master query must succeed");
-    assert_eq!(
-        old_count, 0,
-        "old index idx_metric_samples_dropbox_id must be dropped by v4→v5 migration; found {old_count}"
-    );
-
-    // 4. The full metric_samples index set must be the v6 set, including the
-    // name-only index added by the v5→v6 hop.
-    assert_eq!(
-        metric_samples_index_names(&conn),
-        expected_v6_metric_indices(),
-        "v3→v6 chain must leave exactly the v6 metric_samples index set"
-    );
-}
-
-#[test]
-fn v4_to_v6_migration_adds_composite_index() {
-    let path = make_temp_path();
-
-    // Build the v4 seed DB (v3 base + single-column index, version=4).
-    seed_v4_database(&path);
-
-    // Open via StatsStore — apply_schema detects version=4, runs the v4→v5 hop
-    // (drops old index, creates composite) and the v5→v6 hop (adds the name-only
-    // index), then upserts version=6 in _storagekit_migrations.
-    let store = StatsStore::new(&path).expect("StatsStore::new must succeed on v4 seed");
-    store.open().expect("StatsStore::open must run v4→v5→v6 migration");
-    drop(store);
-
-    let conn = open_gated(&path);
-
-    // 1. Version must now be 6.
-    let stored_version = stored_schema_version(&conn);
-    assert_eq!(
-        stored_version, 6,
-        "v4→v6 migration must record version 6 in _storagekit_migrations; got {stored_version}"
-    );
-
-    // 2. Composite index must be present.
-    let composite_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_metric_samples_dropbox_name_ts'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("sqlite_master query must succeed");
-    assert_eq!(
-        composite_count, 1,
-        "v4→v5 migration must create idx_metric_samples_dropbox_name_ts; found {composite_count}"
-    );
-
-    // 3. The declared v4→v5 DropIndex removes the old single-column index. A
-    // backend that ignored declared migration operations would leave it in place.
-    let old_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_metric_samples_dropbox_id'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("sqlite_master query must succeed");
-    assert_eq!(
-        old_count, 0,
-        "v4→v5: old idx_metric_samples_dropbox_id must be dropped by the declared DropIndex (both ports); found {old_count}"
-    );
-
-    // 4. The full metric_samples index set must be the v6 set.
-    assert_eq!(
-        metric_samples_index_names(&conn),
-        expected_v6_metric_indices(),
-        "v4→v6 migration must leave exactly the v6 metric_samples index set"
-    );
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 20. One-time migration on an existing store (open() arms a, b and c)
-//
-// Each test builds the pre-existing state with raw SQL against a store that
-// StatsStore already created: open fresh, close, apply the raw control-row
-// edits, and re-open through the public API.
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Create a store at `path`, open it once so the schema and control rows
-/// exist, close it, then apply `statements` with a raw connection.
-fn prepare_existing_store(path: &str, statements: &[&str]) {
-    let store = StatsStore::new(path).expect("StatsStore::new (fresh)");
-    store.open().expect("open (fresh)");
-    store.close().expect("close (fresh)");
-    drop(store);
-
-    let conn = open_gated(path);
-    for sql in statements {
-        conn.execute(sql, []).expect("raw control-row edit must succeed");
-    }
-}
-
 /// Read a raw `control` value by key, `None` when the row is absent.
 fn read_control_row(path: &str, key: &str) -> Option<String> {
     use rusqlite::OptionalExtension;
@@ -1429,136 +1159,6 @@ fn read_monitoring_source(path: &str) -> Option<String> {
     read_control_row(path, "monitoring_source")
 }
 
-/// An existing store with monitoring "0" and NO monitoring_source row is an
-/// opt-out of unknown origin: open() must keep monitoring off and mark the
-/// source "unknown", and a further re-open must leave both unchanged.
-#[test]
-fn monitoring_off_without_source_preserved_as_unknown() {
-    let path = make_temp_path();
-    prepare_existing_store(
-        &path,
-        &[
-            "UPDATE control SET value = '0' WHERE key = 'monitoring'",
-            "DELETE FROM control WHERE key = 'monitoring_source'",
-        ],
-    );
-
-    // Second open: arm (b) runs.
-    let store = StatsStore::new(&path).expect("StatsStore::new (second open)");
-    store.open().expect("open (second open)");
-    assert!(
-        !store.is_monitoring_enabled().expect("is_monitoring_enabled"),
-        "monitoring=0 with no source row must stay off after open()"
-    );
-    store.close().expect("close (second open)");
-    drop(store);
-    assert_eq!(
-        read_monitoring_source(&path).as_deref(),
-        Some("unknown"),
-        "open() must mark an indeterminate opt-out as source=unknown"
-    );
-
-    // Third open: source is now "unknown", so no arm fires and nothing changes.
-    let store = StatsStore::new(&path).expect("StatsStore::new (third open)");
-    store.open().expect("open (third open)");
-    assert!(
-        !store.is_monitoring_enabled().expect("is_monitoring_enabled"),
-        "monitoring must still be off on the third open"
-    );
-    store.close().expect("close (third open)");
-    drop(store);
-    assert_eq!(
-        read_monitoring_source(&path).as_deref(),
-        Some("unknown"),
-        "source must still be unknown on the third open"
-    );
-}
-
-/// An existing store with monitoring "0" and monitoring_source "default" holds a
-/// value the system wrote, not an operator: open() must flip monitoring on and keep
-/// the source "default".
-#[test]
-fn monitoring_off_with_default_source_flips_on() {
-    let path = make_temp_path();
-    prepare_existing_store(
-        &path,
-        &[
-            "UPDATE control SET value = '0' WHERE key = 'monitoring'",
-            "UPDATE control SET value = 'default' WHERE key = 'monitoring_source'",
-        ],
-    );
-
-    let store = StatsStore::new(&path).expect("StatsStore::new (second open)");
-    store.open().expect("open (second open)");
-    assert!(
-        store.is_monitoring_enabled().expect("is_monitoring_enabled"),
-        "monitoring=0 with source=default must be flipped on by open()"
-    );
-    store.close().expect("close (second open)");
-    drop(store);
-    assert_eq!(
-        read_monitoring_source(&path).as_deref(),
-        Some("default"),
-        "source must remain default after the flip"
-    );
-}
-
-/// An existing store with monitoring "1" and NO monitoring_source row: the value
-/// is the system default, so open() must leave monitoring on and seed the source
-/// as "default" (arm c). A further re-open must leave both values unchanged.
-#[test]
-fn monitoring_on_without_source_seeds_default() {
-    let path = make_temp_path();
-    // A fresh store seeds monitoring "1" and source "default"; the raw edit then
-    // removes the source row, leaving monitoring "1" with no source.
-    prepare_existing_store(&path, &["DELETE FROM control WHERE key = 'monitoring_source'"]);
-    assert_eq!(
-        read_monitoring_source(&path),
-        None,
-        "precondition: the source row must be absent before the second open"
-    );
-
-    // Second open: arm (c) runs.
-    let store = StatsStore::new(&path).expect("StatsStore::new (second open)");
-    store.open().expect("open (second open)");
-    assert!(
-        store.is_monitoring_enabled().expect("is_monitoring_enabled"),
-        "monitoring=1 with no source row must stay on after open()"
-    );
-    store.close().expect("close (second open)");
-    drop(store);
-    assert_eq!(
-        read_control_row(&path, "monitoring").as_deref(),
-        Some("1"),
-        "arm (c) must leave the monitoring value at 1"
-    );
-    assert_eq!(
-        read_monitoring_source(&path).as_deref(),
-        Some("default"),
-        "open() must seed a missing source as default when monitoring is on"
-    );
-
-    // Third open: source is now "default", so no arm fires and nothing changes.
-    let store = StatsStore::new(&path).expect("StatsStore::new (third open)");
-    store.open().expect("open (third open)");
-    assert!(
-        store.is_monitoring_enabled().expect("is_monitoring_enabled"),
-        "monitoring must still be on on the third open"
-    );
-    store.close().expect("close (third open)");
-    drop(store);
-    assert_eq!(
-        read_control_row(&path, "monitoring").as_deref(),
-        Some("1"),
-        "monitoring must still be 1 on the third open"
-    );
-    assert_eq!(
-        read_monitoring_source(&path).as_deref(),
-        Some("default"),
-        "source must still be default on the third open"
-    );
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // 21. Name-only metric index (v5→v6 hop)
 //
@@ -1569,72 +1169,7 @@ fn monitoring_on_without_source_seeds_default() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
-fn v5_to_v6_migration_adds_name_index() {
-    let path = make_temp_path();
-
-    // Build the v5 seed DB: v4 base with the composite index, version=5 recorded.
-    seed_v5_database(&path);
-
-    // Precondition: the seed carries only the ts and composite indexes. Without
-    // this check the final index-set assertion could pass because the seed already
-    // held the name-only index, not because the migration added it. The connection
-    // is dropped before StatsStore opens the file.
-    {
-        let seed_conn = open_gated(&path);
-        let v5_index_names: BTreeSet<String> = [
-            "idx_metric_samples_ts",
-            "idx_metric_samples_dropbox_name_ts",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        assert_eq!(
-            metric_samples_index_names(&seed_conn),
-            v5_index_names,
-            "v5 seed must carry only the ts and composite indexes before migration"
-        );
-    }
-
-    insert_seed_metric_rows(&path);
-
-    // Open via StatsStore — apply_schema runs the pending v5→v6 hop, which adds
-    // idx_metric_samples_name_ts.
-    let store = StatsStore::new(&path).expect("StatsStore::new must succeed on v5 seed");
-    store.open().expect("StatsStore::open must run v5→v6 migration");
-
-    // Seeded rows must stay readable through the public API after the migration.
-    let rows = store
-        .query_metrics_by_names(&["cpu.load"], None, None)
-        .expect("query_metrics_by_names must succeed after v5→v6");
-    assert_eq!(
-        rows.len(),
-        2,
-        "both seeded rows must be readable after v5→v6; got {}",
-        rows.len()
-    );
-    store.close().expect("close");
-    drop(store);
-
-    let conn = open_gated(&path);
-
-    // 1. Version must now be 6.
-    let stored_version = stored_schema_version(&conn);
-    assert_eq!(
-        stored_version, 6,
-        "v5→v6 migration must record version 6 in _storagekit_migrations; got {stored_version}"
-    );
-
-    // 2. The index set must be the v6 set: the name-only index is new, the other
-    // two are carried over unchanged.
-    assert_eq!(
-        metric_samples_index_names(&conn),
-        expected_v6_metric_indices(),
-        "v5→v6 migration must add idx_metric_samples_name_ts and keep the other two indexes"
-    );
-}
-
-#[test]
-fn fresh_store_has_name_index_at_v6() {
+fn fresh_store_has_name_index_at_v7() {
     let path = make_temp_path();
 
     let store = StatsStore::new(&path).expect("StatsStore::new (fresh)");
@@ -1644,18 +1179,21 @@ fn fresh_store_has_name_index_at_v6() {
 
     let conn = open_gated(&path);
 
-    // 1. A fresh store is created at the latest layout and records version 6.
     let stored_version = stored_schema_version(&conn);
     assert_eq!(
-        stored_version, 6,
-        "a fresh store must record schema version 6; got {stored_version}"
+        stored_version, 7,
+        "a fresh store must record schema version 7; got {stored_version}"
     );
 
-    // 2. The fresh index set is the v6 set, name-only index included.
     assert_eq!(
         metric_samples_index_names(&conn),
         expected_v6_metric_indices(),
         "a fresh store must create the v6 metric_samples index set"
+    );
+    assert_eq!(read_control_row(&path, "monitoring").as_deref(), Some("1"));
+    assert_eq!(
+        read_control_row(&path, "monitoring_source").as_deref(),
+        Some("default")
     );
 }
 

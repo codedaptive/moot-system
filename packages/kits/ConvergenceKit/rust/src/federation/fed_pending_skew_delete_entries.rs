@@ -14,7 +14,7 @@ use super::*;
 /// returned unchanged.
 ///
 /// No declaration check is made here (SPEC B-12): the caller must have enabled
-/// a `FederationSyncEngine` on the same storage, which migrates the Federation
+/// a `FederationSyncEngine` on the same storage, which opens the Federation
 /// side schema, before calling. Otherwise the storage's own error for the
 /// missing table is returned.
 pub fn fed_pending_skew_delete_entries(

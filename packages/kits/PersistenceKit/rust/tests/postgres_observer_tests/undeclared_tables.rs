@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Updates and deletes on tables without a declared key column, or keyed by row id.
 
 use crate::common;

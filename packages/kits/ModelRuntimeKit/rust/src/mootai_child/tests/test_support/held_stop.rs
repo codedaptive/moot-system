@@ -8,8 +8,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use crate::protocol::{HealthRequest, WorkerRequest};
 use crate::ModelRuntimeBackend;
-use super::super::super::{MootAIBackend, MootAIChild, MootAIChildLimits, MootAIFailure};
-use super::{ack, child_with, descriptor, frames, scratch};
+use super::super::super::{MootAIBackend, MootAIModelChild, MootAIChildLimits, MootAIFailure};
+use super::{ack, child_with, descriptor, end_and_reap, frames, scratch};
 
 /// The graceful exit period and the reap deadline of the held stops (S-196):
 /// 0.2 s each, so each gate runs well inside five seconds.
@@ -21,14 +21,6 @@ pub(in crate::mootai_child) const REAP_DEADLINE: Duration = Duration::from_milli
 /// (no shell spawn and no `next`); a wait that only receives an outcome uses `SETTLE`.
 pub(in crate::mootai_child) const REFUSAL_WITHIN: Duration = Duration::from_millis(1_400);
 
-/// The ceiling on a wait for an outcome that is already due (a refusal, a
-/// cleared stop, a dropped child) or for a fresh shell child's first answer.
-/// Each wait returns as soon as its outcome holds, so on a pass the bound costs
-/// nothing; it is never a sleep. Five seconds covers thread wake-up delay, a
-/// shell start on a busy machine, and the idle watcher's one-second look. It
-/// stays below `HELD_LOAD_WATCHDOG_SECONDS` (10) and `HELD_EMERGENCY_RELEASE`
-/// (12 s), so a start after the release answers inside its own load watchdog and
-/// a wait that runs out fails before the emergency release could hide it.
 pub(in crate::mootai_child) const SETTLE: Duration = Duration::from_secs(5);
 
 /// The held stop's child (S-196). The first child answers the load of `p`
@@ -40,23 +32,10 @@ pub(in crate::mootai_child) const SETTLE: Duration = Duration::from_secs(5);
 /// lifetime, far past every gate's budget, should a child escape its kill.
 pub(in crate::mootai_child) const HELD_CHILD: &str = r#"if [ -e "$0/started" ]; then echo $$ > "$0/pid-2"; next; /bin/cat "$0/ack2.bin"; exec /bin/sleep 30; fi; /usr/bin/touch "$0/started"; echo $$ > "$0/pid-1"; next; /bin/cat "$0/ack1.bin"; exec /bin/sleep 30"#;
 
-/// The held stop's load watchdog, in seconds: ten, not the product's 600 s. No
-/// gate on this fixture measures a load, so the budget only has to outlast a slow
-/// shell start on a busy machine; it still bounds a load that never answers.
-pub(in crate::mootai_child) const HELD_LOAD_WATCHDOG_SECONDS: u64 = 10;
+pub(in crate::mootai_child) const HELD_EMERGENCY_RELEASE: Duration = Duration::from_secs(12);
 
-/// How long the held stop's emergency release waits, from the fixture's
-/// construction, before it ends the hold: the load watchdog plus two seconds, so
-/// a first load that runs to its watchdog cannot by itself fire the release.
-pub(in crate::mootai_child) const HELD_EMERGENCY_RELEASE: Duration = Duration::from_secs(HELD_LOAD_WATCHDOG_SECONDS + 2);
-
-/// A held post-kill reap with owned request tasks. An independent emergency
-/// release (`HELD_EMERGENCY_RELEASE` after construction) bounds regressions that
-/// strand a request before the test can release it. Drop releases, cancels and
-/// joins every request before removing its files; fixture loads have a
-/// `HELD_LOAD_WATCHDOG_SECONDS` watchdog.
 pub(in crate::mootai_child) struct HeldStop {
-    pub(in crate::mootai_child) mootai: MootAIChild,
+    pub(in crate::mootai_child) mootai: MootAIModelChild,
     pub(in crate::mootai_child) root: PathBuf,
     pub(in crate::mootai_child) engaged: Arc<AtomicBool>,
     pub(in crate::mootai_child) tasks: Mutex<Vec<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>>,
@@ -77,7 +56,7 @@ impl HeldStop {
         let root = dir.path().to_path_buf();
         frames(&[ack(1, "p")], &root, "ack1.bin");
         frames(&[ack(q_request_id, "q")], &root, "ack2.bin");
-        let mootai = child_with(script, &root, MootAIChildLimits::new(0, 0, HELD_LOAD_WATCHDOG_SECONDS), None, None);
+        let mootai = child_with(script, &root, MootAIChildLimits::new(0, 0), None, None);
         mootai.set_graceful_exit(REAP_DEADLINE);
         let engaged = Arc::new(AtomicBool::new(true));
         let held = Arc::clone(&engaged);
@@ -121,7 +100,7 @@ impl HeldStop {
     }
 
     /// Owns the request until completion, including timeout and panic paths.
-    pub(in crate::mootai_child) fn task<T: Send + 'static>(&self, run: impl FnOnce(MootAIChild, Arc<AtomicBool>) -> T + Send + 'static)
+    pub(in crate::mootai_child) fn task<T: Send + 'static>(&self, run: impl FnOnce(MootAIModelChild, Arc<AtomicBool>) -> T + Send + 'static)
         -> std::sync::mpsc::Receiver<T> {
         let (sent, received) = std::sync::mpsc::channel();
         let child = self.mootai.clone();
@@ -141,10 +120,15 @@ impl Drop for HeldStop {
         self.release();
         let tasks = self.tasks.get_mut().unwrap();
         for (cancelled, _) in tasks.iter() { cancelled.store(true, Ordering::Release); }
-        // Release removes the pre-start wait. Cancellable sends check the
-        // signal; uncancellable backend loads end at the fixture's load watchdog
-        // (`HELD_LOAD_WATCHDOG_SECONDS`).
-        for (_, join) in tasks.drain(..) { let _ = join.join(); }
+        for (_, join) in tasks.drain(..) {
+            while !join.is_finished() {
+                if let Some(process) = self.mootai.read(|st| st.child.as_ref().map(|running| Arc::clone(&running.process))) {
+                    let _ = end_and_reap(&process);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = join.join();
+        }
         let (lock, changed) = &*self.finished;
         *lock.lock().unwrap() = true;
         changed.notify_all();

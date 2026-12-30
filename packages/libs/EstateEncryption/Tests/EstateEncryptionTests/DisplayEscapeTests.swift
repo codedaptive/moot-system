@@ -10,13 +10,28 @@
 
 import Foundation
 import Testing
-@testable import EstateEncryption
+import EstateEncryption
 
 private typealias Migrator = EstateEncryptionMigrator
 
 /// The display escape. One test per vector, so a failure names its input.
 @Suite("Display escape")
 struct DisplayEscapeTests {
+    @Test(arguments: [
+        ("\u{0000}", true), ("\u{001F}", true), (" ", false),
+        ("\u{007E}", false), ("\u{007F}", true), ("\u{009F}", true),
+        ("\u{00A0}", false), ("\u{061B}", false), ("\u{061C}", true),
+        ("\u{061D}", false), ("\u{200D}", false), ("\u{200E}", true),
+        ("\u{200F}", true), ("\u{2010}", false), ("\u{2027}", false),
+        ("\u{2028}", true), ("\u{2029}", true), ("\u{202A}", true),
+        ("\u{202E}", true), ("\u{202F}", false), ("\u{2065}", false),
+        ("\u{2066}", true), ("\u{2069}", true), ("\u{206A}", false),
+        ("\\", false),
+    ] as [(Unicode.Scalar, Bool)])
+    func isEscapedInDisplayPublicPath(_ vector: (Unicode.Scalar, Bool)) {
+        #expect(Migrator.isEscapedInDisplay(vector.0) == vector.1)
+    }
+
     @Test func plainTableNameIsUnchanged() {
         #expect(Migrator.escapedForDisplay("plain_table") == "plain_table")
     }

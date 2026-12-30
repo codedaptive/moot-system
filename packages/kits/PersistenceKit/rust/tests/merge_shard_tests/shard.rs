@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `SqliteShard`: the shard writer, its keying and its file mode.
 
 use persistence_kit::{ensure_install_key, SqliteShard, Storage, StorageError, TypedValue};
@@ -55,7 +56,7 @@ fn shard_keyed_with_the_explicit_estate_key_merges() {
 #[test]
 fn shard_keyed_with_the_adopted_install_key_merges() {
     let dir = TempDir::new("shard-install");
-    ensure_install_key(&dir.0).expect("install key");
+    ensure_install_key(&dir.0, &key_backup(&dir.0)).expect("install key");
     let estate = sqlite_at(&dir.file("estate.sqlite"));
     let path = dir.file("estate.shard.sqlite");
     let shard = SqliteShard::create(&path, estate.configuration()).expect("create shard");

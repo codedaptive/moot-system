@@ -1,8 +1,9 @@
+// codechi:test zit
 //! `queue_sibling` on a SQLite estate: path, options, encryption, determinism.
 
 use persistence_kit::{
     BackendConfiguration, EstateConfiguration, EstateEncryptionConfig, ResidencyHint,
-    SqliteTempStore,
+    SqliteSynchronous, SqliteTempStore,
 };
 
 #[test]
@@ -15,10 +16,12 @@ fn sqlite_sibling_carries_cache_and_temp_store_options() {
         },
     )
     .with_sqlite_cache_size(-8192)
-    .with_sqlite_temp_store(SqliteTempStore::Memory);
+    .with_sqlite_temp_store(SqliteTempStore::Memory)
+    .with_sqlite_synchronous(SqliteSynchronous::Full);
     let sibling = config.queue_sibling("queue.sqlite").unwrap();
     assert_eq!(sibling.sqlite_cache_size, Some(-8192));
     assert_eq!(sibling.sqlite_temp_store, SqliteTempStore::Memory);
+    assert_eq!(sibling.sqlite_synchronous(), SqliteSynchronous::Full);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

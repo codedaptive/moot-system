@@ -63,16 +63,19 @@ final class SQLiteRowStore: RowStore, Sendable {
         try await backend.gatedWrite { backend in try backend.deleteRows(table: table, where: predicate, origin: .syncApply) }
     }
     func query(table: String, where predicate: StoragePredicate?, orderBy: [OrderClause], limit: Int?, offset: Int?) async throws -> [StorageRow] {
-        try await backend.queryRows(table: table, where: predicate, orderBy: orderBy, limit: limit, offset: offset, tableSchema: nil, columns: nil)
+        try await backend.queryRows(table: table, where: predicate, orderBy: orderBy, limit: limit, offset: offset, columns: nil)
     }
     // No-blob projection: thread the requested column list to the backend so
     // the generated SELECT names only those columns. Omitting "content" means
     // the blob is never read from SQLite — the dense-first candidate-pool load.
     func query(table: String, where predicate: StoragePredicate?, orderBy: [OrderClause], limit: Int?, offset: Int?, columns: [String]?) async throws -> [StorageRow] {
-        try await backend.queryRows(table: table, where: predicate, orderBy: orderBy, limit: limit, offset: offset, tableSchema: nil, columns: columns)
+        try await backend.queryRows(table: table, where: predicate, orderBy: orderBy, limit: limit, offset: offset, columns: columns)
     }
     func count(table: String, where predicate: StoragePredicate?) async throws -> Int {
         try await backend.countRows(table: table, where: predicate)
+    }
+    func countGrouped(table: String, groupBy: GroupKey, where predicate: StoragePredicate?) async throws -> [RowGroupCount] {
+        try await backend.countGroupedRows(table: table, groupBy: groupBy, where: predicate)
     }
 
     /// SQLite cursor-level skip-corrupt: overrides the `RowStore` default so

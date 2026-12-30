@@ -34,6 +34,8 @@ dup_stream_id_escaped_key	job	"stream_id":"s"	"stream_id":"a","stream\u005fid":"
 escaped_key_only	job	"stream_id":"s"	"stream\u005fid":"b"	stream_id=b
 dup_id	job	"id":"j1"	"id":"j1","id":"j2"	id=j1
 dup_priority	job	"priority":50	"priority":7,"priority":9	priority=7
+dup_priority_string_first	job	"priority":50	"priority":"x","priority":7	REFUSED
+dup_priority_lone_surrogate_first	job	"priority":50	"priority":"\ud800","priority":7	REFUSED
 dup_node_id	job	"node_id":1	"node_id":3,"node_id":2	node_id=3
 dup_submitted_at_bad_second	job	"submitted_at":{"logical_count":0,"node_id":1,"physical_time":1}	"submitted_at":{"logical_count":0,"node_id":1,"physical_time":1},"submitted_at":{"logical_count":5,"node_id":"x","physical_time":1}	node_id=1
 dup_payload_bad_second	job	"payload":"cA"	"payload":"cA","payload":"c$A"	payload=70

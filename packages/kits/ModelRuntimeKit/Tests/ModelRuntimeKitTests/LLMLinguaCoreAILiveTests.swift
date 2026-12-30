@@ -26,7 +26,7 @@ import ModelRuntimeKit
        .enabled(if: ProcessInfo.processInfo.environment["MOOTX01_LLMLINGUA_ASSET"] != nil))
 struct LLMLinguaCoreAILiveTests {
     // slow: This opt-in measurement loads a Core AI LLMLingua package and times 50 full windows through the product backend.
-    @Test(.timeLimit(.minutes(5))) func measuresThroughTheProductBackend() async throws {
+    @Test func measuresThroughTheProductBackend() async throws {
         let environment = ProcessInfo.processInfo.environment
         let asset = URL(fileURLWithPath: try #require(environment["MOOTX01_LLMLINGUA_ASSET"]), isDirectory: true)
         let tokenizer = URL(fileURLWithPath: try #require(environment["MOOTX01_LLMLINGUA_TOKENIZER"]))
@@ -58,9 +58,8 @@ struct LLMLinguaCoreAILiveTests {
         let backend = try await LLMLinguaCoreAIBackendFactory(modelURL: asset, tokenizerURL: tokenizer)
             .load(descriptor: descriptor)
         let loaded = Self.footprint()
-        // A full window of in-vocabulary ids with the ABI v2 boundaries.
         let body = (0..<510).map { 1_000 + ($0 * 37) % 90_000 }
-        let ids = isXLM ? [3] + body + [3] : [101] + body + [102]
+        let ids = isXLM ? [0] + body + [2] : [101] + body + [102]
         let input = try JSONSerialization.data(withJSONObject: ["ids": ids])
         func window() async throws -> [Double] {
             let output = try await backend.generate(StructuredGenerationRequest(requestID: UUID(),

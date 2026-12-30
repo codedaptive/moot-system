@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Blob changes are delivered; a subscriber sees only changes after it observes.
 
 use crate::common::TestDatabase;

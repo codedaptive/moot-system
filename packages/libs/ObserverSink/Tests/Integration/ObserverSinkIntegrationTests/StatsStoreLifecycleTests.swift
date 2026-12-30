@@ -139,7 +139,17 @@ struct StatsStoreLifecycleTests {
         await expectNotOpenRefusal("insertMetric after close") {
             try await store.insertMetric(name: "m", value: 1, tags: [:], ts: 1_700_000_000, dropboxID: "d")
         }
-        await expectNotOpenRefusal("open after close") { try await store.open() }
+        do {
+            try await store.open()
+            Issue.record("open after close: expected the not-open refusal")
+        } catch {
+            guard case .storage(let inner) = error as? ObserverSinkError else {
+                Issue.record("open after close: unexpected error \(error)")
+                return
+            }
+            #expect(inner == .backendUnavailable(reason: StatsStore.notOpenReason))
+            #expect(StatsStore.isNotOpenRefusal(error))
+        }
 
         await store.close()
     }

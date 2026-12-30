@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: literal predicates.
 
 use super::*;
@@ -20,4 +21,10 @@ fn literal_compiles_without_bindings() {
     assert!(binds.is_empty());
     let in_list = StoragePredicate::In(Column::new("facts", "id"), vec![TypedValue::Int(1)]);
     assert!(compile_predicate(&StoragePredicate::Literal(Box::new(in_list)), &mut binds).is_err());
+}
+
+#[test]
+fn literal_sql_refuses_is_text() {
+    let predicate = StoragePredicate::IsText(Column::new("facts", "note"));
+    assert!(matches!(predicate.literal_sql(), Err(crate::StorageError::InvalidQuery { .. })));
 }

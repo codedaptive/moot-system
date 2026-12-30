@@ -28,6 +28,7 @@ import Foundation
 import CloudKit
 import PersistenceKit
 import PersistenceKitInMemory
+import PersistenceKitSQLite
 import SubstrateTypes
 @testable import ConvergenceKit
 @testable import ConvergenceKitCloudKit
@@ -494,13 +495,15 @@ struct CloudKitExpungeFenceTests {
         try await engine.disable()
     }
 
-    // MARK: Migration
-
-    @Test func expunge_fence_migration_adds_empty_table_preserving_rows() async throws {
-        let storage = InMemoryStorage(configuration: EstateConfiguration(estateID: UUID(), backend: .inMemory))
+    @Test func expunge_fence_ensure_refuses_older_store_unchanged() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = try SQLiteStorage(configuration: EstateConfiguration(
+            estateID: UUID(), backend: .sqlite(url: directory.appendingPathComponent("store.sqlite"), busyTimeout: 5.0)
+        ))
         try await storage.open(schema: fixtureSchema)
         let current = CKSideSchema.declaration
-        // The v10 shape: the current tables without the fence table.
         let beforeFence = SchemaDeclaration(
             kitID: current.kitID,
             version: 10,
@@ -508,7 +511,6 @@ struct CloudKitExpungeFenceTests {
         )
         try await storage.migrate(to: beforeFence)
         let entry = try queuedEntry(key: UUID(), title: "pre-upgrade")
-        // Seed the historical queue directly: v10 has no fence table to consult.
         _ = try await storage.rowStore.insert(table: outboxTable, values: [
             "id": .uuid(entry.id),
             "table_name": .text(entry.tableName),
@@ -519,14 +521,15 @@ struct CloudKitExpungeFenceTests {
             "enqueued_at": .text(entry.enqueuedAt),
         ])
 
-        try await CKSideSchema.ensure(storage: storage)
-
-        #expect(fenceTable == "_ck_outbound_fence")
-        #expect(try await storage.tableExists(fenceTable))
-        #expect(try await storage.currentSchemaVersion(for: current.kitID) == 11)
-        #expect(try await fencedKeys(storage).isEmpty, "the new table starts empty")
-        #expect(try await OutboxStore.readBatch(from: storage).map(\.id) == [entry.id],
-                "the queued row survives the migration")
+        await #expect(throws: StorageError.frozenSchemaRequiresMigration(
+            kitID: "ConvergenceKit", storedVersion: 10, declaredVersion: 11
+        )) {
+            try await CKSideSchema.ensure(storage: storage)
+        }
+        #expect(try await storage.currentSchemaVersion(for: "ConvergenceKit") == 10)
+        #expect(try await !storage.tableExists("_ck_outbound_fence"))
+        #expect(try await OutboxStore.readBatch(from: storage).map(\.id) == [entry.id])
+        await storage.close()
     }
 
     // MARK: CloudKit-only gates

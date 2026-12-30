@@ -26,13 +26,6 @@ extension CachingRowStore {
         }
     }
 
-    /// Evict ALL present-read cache entries across every table (#53).
-    /// Called by each backend when a transaction block ends, on commit and
-    /// on rollback, and by `migrate`, open-time migration, SQLite `replayLadder`
-    /// and `mergeShard` on success and failure, so the cache serves no row that
-    /// another reader cached while the change was in progress; a read in flight across the
-    /// eviction does not admit its row (`CacheActor.generation`). Snapshot (as-of) entries are
-    /// unaffected because pinned snapshot data is immutable.
     public func invalidateAllPresent() async {
         guard config.enabled else { return }
         await cache.evictAllPresent()

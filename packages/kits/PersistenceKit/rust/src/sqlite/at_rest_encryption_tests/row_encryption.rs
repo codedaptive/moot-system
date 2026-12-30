@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: row encryption on the SQLite backend (plaintext no-op, seal and decrypt, wrong key, upsert, projection).
 
 use super::*;

@@ -1,3 +1,4 @@
+// codechi:test zit
 // sqlite_limit_length_tests.rs
 //
 // Defense-in-depth: verify that SqliteStorage
@@ -74,20 +75,13 @@ fn sqlite_limit_length_is_at_compile_time_maximum_after_guard_call() {
         .expect("SQLite initialization must succeed")
         .expect("open must succeed");
 
-    // Apply the same limit call SqliteStorage::new applies.
-    // set_limit returns the limit in force before the call (the build-time ceiling).
-    let prev = conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, i32::MAX);
-    // That value cannot be above the compile-time SQLITE_MAX_LENGTH of the
-    // vendored build, 2,147,483,645.
+    let prev = conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, i32::MAX).unwrap();
     assert!(
         prev <= 2_147_483_645,
         "SQLITE_LIMIT_LENGTH before the guard call must be at or below the compile-time SQLITE_MAX_LENGTH 2,147,483,645 (vendored copy packages/libs/SQLCipher/Sources/SQLCipher/sqlite3.c, define in packages/libs/SQLCipher/Package.swift); got {prev}"
     );
 
-    // Query the current limit by calling limit() (read-only, no change).
-    // sqlite3_limit clamps the requested value to SQLITE_MAX_LENGTH, so passing
-    // i32::MAX leaves the effective limit exactly at 2,147,483,645.
-    let effective = conn.limit(Limit::SQLITE_LIMIT_LENGTH);
+    let effective = conn.limit(Limit::SQLITE_LIMIT_LENGTH).unwrap();
     assert_eq!(
         effective, 2_147_483_645,
         "SQLITE_LIMIT_LENGTH after the guard call must equal the compile-time SQLITE_MAX_LENGTH 2,147,483,645 (vendored copy packages/libs/SQLCipher/Sources/SQLCipher/sqlite3.c, define in packages/libs/SQLCipher/Package.swift)"

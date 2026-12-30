@@ -32,9 +32,7 @@ pub fn escaped_for_display(text: &str) -> String {
     out
 }
 
-/// Membership in the display escape set: the one set that `escaped_for_display`
-/// and (off Windows) `escape_control_scalars` both escape.
-pub(crate) fn is_escaped_scalar(c: char) -> bool {
+pub fn is_escaped_scalar(c: char) -> bool {
     matches!(
         c as u32,
         0x00..=0x1F

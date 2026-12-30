@@ -14,14 +14,6 @@ public enum ModelProcessPolicy {
         /// Walk on to the GPU, then the CPU, in this process (the compute
         /// ladder; the default).
         case fallBack = "fall-back"
-        /// Stop: an engine refusal (`isEngineRefusal`) fails the load, is noted
-        /// (`noteEngineRefusal`), and from then on no ladder that reaches the
-        /// engine loads anything on the GPU in this process
-        /// (`engineRefusedInProcess`); another engine failure (a broken or old
-        /// asset) still walks on. A GPU load right after an engine refusal
-        /// aborts the process inside Apple's MPSGraph, so a process that can
-        /// be restarted (`mootai`) waits for a fresh process that starts the
-        /// model GPU-first instead.
         case wait
     }
 

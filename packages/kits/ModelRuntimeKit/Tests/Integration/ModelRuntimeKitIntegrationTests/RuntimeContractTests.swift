@@ -1,6 +1,6 @@
-import CryptoKit
 import Foundation
 import Synchronization
+import ModelRuntimeKitTestSupport
 import Testing
 @testable import ModelRuntimeKit
 
@@ -116,12 +116,6 @@ struct RuntimeContractTests {
     }
 }
 
-private func reserve(_ owner: String, package: String, bytes: Int64,
-                     priority: RuntimePriority = .foreground) -> RuntimeReserveRequest {
-    RuntimeReserveRequest(ownerID: owner, packageID: package, priority: priority,
-        requestBytes: bytes, deadline: Date(timeIntervalSinceNow: 60))
-}
-
 private func classification(_ text: String,
                             labels: [(String, String)] = [("label", "Label")],
                             deadline: Date = Date(timeIntervalSinceNow: 60)) -> ClassificationRequest {
@@ -137,69 +131,6 @@ private func waitForPhysicalCopies(_ manager: ModelRuntimeManager, count: Int) a
         try? await Task.sleep(nanoseconds: 20_000_000)
     }
     return await manager.status(now: Date()).physicalCopies == count
-}
-
-private struct PackageFiles {
-    let directory: URL
-    let tokenizer: Data = Data("p08 tokenizer fixture".utf8)
-    let weights: Data = Data("p08 immutable weights fixture".utf8)
-    let tokenizerURL: URL
-    let weightsURL: URL
-    var tokenizerAsset: ModelAsset { ModelAsset(name: "tokenizer.bin", path: tokenizerURL.path,
-        sha256: Self.hash(tokenizer), bytes: Int64(tokenizer.count)) }
-
-    init() throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("p08-runtime-\(UUID())", isDirectory: true)
-        tokenizerURL = directory.appendingPathComponent("tokenizer.bin")
-        weightsURL = directory.appendingPathComponent("weights.bin")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try tokenizer.write(to: tokenizerURL)
-        try weights.write(to: weightsURL)
-    }
-
-    func descriptor() throws -> ModelPackageDescriptor {
-        try descriptor(pathsUnder: directory.path)
-    }
-
-    /// The fixture's descriptor under its own revision: a distinct package
-    /// over the same files.
-    func descriptor(revision: String) throws -> ModelPackageDescriptor {
-        try descriptor(pathsUnder: directory.path, revision: revision)
-    }
-
-    /// The fixture's descriptor under its own revision and task kinds: a distinct package over the
-    /// same files, for a test that needs a package serving a task kind the default does not.
-    func descriptor(revision: String, taskKinds: Set<String>) throws -> ModelPackageDescriptor {
-        try descriptor(pathsUnder: directory.path, revision: revision, taskKinds: taskKinds)
-    }
-
-    func descriptor(pathsUnder root: String, revision: String = "fixture-r1",
-                    taskKinds: Set<String> = ["classification"]) throws -> ModelPackageDescriptor {
-        let assets = [tokenizerAsset, ModelAsset(name: "weights.bin", path: weightsURL.path,
-            sha256: Self.hash(weights), bytes: Int64(weights.count))]
-        let locatedAssets = assets.map { asset in
-            ModelAsset(name: asset.name, path: URL(fileURLWithPath: root).appendingPathComponent(asset.name).path,
-                sha256: asset.sha256, bytes: asset.bytes)
-        }
-        let provisional = ModelPackageDescriptor(packageID: "", checkpointRevision: revision, assets: locatedAssets,
-            tokenizerHash: tokenizerAsset.sha256, architecture: "fixture-classifier", precision: "fp32",
-            backendABI: "p08-test-v1", adapterVersion: "1", supportedTaskKinds: taskKinds,
-            languages: ["en"], inputLimit: 4096, outputLimit: 64,
-            installedBytes: Int64(tokenizer.count + weights.count), estimatedPeakBytes: 100)
-        return ModelPackageDescriptor(packageID: try provisional.derivedPackageID(),
-            checkpointRevision: provisional.checkpointRevision, assets: provisional.assets,
-            tokenizerHash: provisional.tokenizerHash, architecture: provisional.architecture,
-            precision: provisional.precision, backendABI: provisional.backendABI,
-            adapterVersion: provisional.adapterVersion, supportedTaskKinds: provisional.supportedTaskKinds,
-            languages: provisional.languages, inputLimit: provisional.inputLimit,
-            outputLimit: provisional.outputLimit, installedBytes: provisional.installedBytes,
-            estimatedPeakBytes: provisional.estimatedPeakBytes)
-    }
-
-    func remove() { try? FileManager.default.removeItem(at: directory) }
-    private static func hash(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
 }
 
 private actor ScriptedFactory: ModelRuntimeBackendFactory {

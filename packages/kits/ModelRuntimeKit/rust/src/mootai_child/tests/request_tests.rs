@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Requests in flight: cancellation, pacing, resends, recycles, named failures and generations.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -58,7 +59,7 @@ fn requests_in_flight_together_are_each_answered_by_their_own_request_id() {
     frames(&[classified(3, 0.75), classified(2, 0.5)], root, "answers.bin");
     let mootai = child(r#"next; /bin/cat "$0/ack.bin"; next; next; /bin/cat "$0/answers.bin"; exec /bin/cat > /dev/null"#, root);
     let _backend = mootai.backend(&descriptor("p"), None).unwrap();
-    let classify = |mootai: &MootAIChild| { let mootai = mootai.clone(); std::thread::spawn(move || mootai.classify("p", &request(), &never())) };
+    let classify = |mootai: &MootAIModelChild| { let mootai = mootai.clone(); std::thread::spawn(move || mootai.classify("p", &request(), &never())) };
     let first = classify(&mootai);
     assert!(eventually(|| mootai.requests_in_flight() == 1));
     let second = classify(&mootai);
@@ -86,7 +87,7 @@ fn a_request_waits_for_a_free_slot_on_its_models_chip() {
     frames(&[classified(3, 0.25)], &root, "three.bin");
     let mootai = child(&format!(r#"next; /bin/cat "$0/ack.bin"; next; {HOLD}/bin/cat "$0/two.bin"; next; /bin/cat "$0/three.bin"; exec /bin/cat > /dev/null"#), &root);
     let _backend = mootai.backend(&descriptor("p"), None).unwrap();
-    let classify = |mootai: &MootAIChild| { let mootai = mootai.clone(); std::thread::spawn(move || mootai.classify("p", &request(), &never())) };
+    let classify = |mootai: &MootAIModelChild| { let mootai = mootai.clone(); std::thread::spawn(move || mootai.classify("p", &request(), &never())) };
     let first = classify(&mootai);
     assert!(eventually(|| root.join("held").exists()));
     let second = classify(&mootai);
@@ -133,6 +134,86 @@ fn a_waiting_answer_restarts_the_child_with_the_model_gpu_first() {
     assert_eq!(std::fs::read_to_string(root.join("arguments")).unwrap(), "\n--gpu-first p-model\n");
 }
 
+#[test]
+fn an_identity_refusal_of_a_waiting_package_restarts_nothing() {
+    let dir = scratch();
+    let root = dir.path();
+    let host = crate::ModelHost::new(crate::ModelHostLoaders::default());
+    host.record_failure("p", &crate::ModelHostError::EngineRefused {
+        model: "p".into(), reason: "no ANE resources".into() });
+    let mut refused = descriptor("p");
+    refused.supported_task_kinds = ["\u{212A}".into()].into();
+    assert!(refused.validate_identity().is_err());
+    let request = crate::protocol::WorkerRequest { protocol_version: 6,
+        classifier_load: Some(crate::protocol::ClassifierLoad { descriptor: refused, judge_template_sha256: None }),
+        ..crate::protocol::WorkerRequest::empty(1) };
+    let response = crate::mootai_wire::decorate(crate::mootai_wire::answer(&request, &host), &host);
+    assert_eq!(response.load_state.as_ref().unwrap().iter().find(|status| status.model == "p")
+        .and_then(ModelLoadStatus::gpu_first_value).as_deref(), Some("p"));
+    frames(&[response], root, "refused.bin");
+    let mootai = child(r#"echo "$@" >> "$0/arguments"; next; /bin/cat "$0/refused.bin"; exec /bin/cat > /dev/null"#, root);
+    let result = mootai.backend(&descriptor("p"), None).err();
+    assert_eq!(mootai.child_launches(), 1);
+    assert_eq!(std::fs::read_to_string(root.join("arguments")).unwrap(), "\n");
+    assert_eq!(result, Some(MootAIFailure::Runtime(RuntimeFailure::UnsupportedPackage)));
+}
+
+#[test]
+fn move_up_waits_for_in_flight_answers_and_returns_the_triggering_answer() {
+    for error in [false, true] {
+        let dir = scratch();
+        let root = dir.path();
+        frames(&[ack(1, "p")], root, "ack1.bin");
+        let mut moving = if error { WorkerResponse::runtime_failure(2, &RuntimeFailure::ReservedMarker) } else { classified(2, 0.5) };
+        moving.load_state = Some(vec![ModelLoadStatus { model: "p".into(), state: ModelLoadState::RunningLower,
+            unit: Some(ModelComputeUnit::Gpu), reason: Some("compiled entry in place on neural-engine; moving up between requests".into()) }]);
+        frames(&[moving], root, "two.bin");
+        frames(&[classified(3, 0.75)], root, "three.bin");
+        frames(&[ack(4, "p")], root, "ack4.bin");
+        frames(&[classified(5, 0.25)], root, "five.bin");
+        let script = format!(r#"echo "$@" >> "$0/arguments"; if [ -e "$0/started" ]; then next; /bin/cat "$0/ack4.bin"; next; /bin/cat "$0/five.bin"; exec /bin/cat > /dev/null; fi; /usr/bin/touch "$0/started"; next; /bin/cat "$0/ack1.bin"; next; next; /bin/cat "$0/two.bin"; {HOLD}/bin/cat "$0/three.bin"; exec /bin/cat > /dev/null"#);
+        let mootai = child(&script, root);
+        let _backend = mootai.backend(&descriptor("p"), None).unwrap();
+        let classify = |child: &MootAIModelChild| { let child = child.clone(); std::thread::spawn(move || child.classify("p", &request(), &never())) };
+        let first = classify(&mootai);
+        assert!(eventually(|| mootai.requests_in_flight() == 1));
+        let second = classify(&mootai);
+        assert!(eventually(|| root.join("held").exists()));
+        let answer = first.join().unwrap();
+        if error { assert_eq!(answer.unwrap_err(), MootAIFailure::Runtime(RuntimeFailure::ReservedMarker)); }
+        else { assert_eq!(answer.unwrap().scores, scores(0.5)); }
+        assert_eq!(mootai.child_launches(), 1, "must not restart while a request is in flight");
+        std::fs::write(root.join("go"), b"").unwrap();
+        assert_eq!(second.join().unwrap().unwrap().scores, scores(0.75));
+        assert_eq!(mootai.classify("p", &request(), &never()).unwrap().scores, scores(0.25));
+        assert_eq!(mootai.child_launches(), 2);
+        assert_eq!(std::fs::read_to_string(root.join("arguments")).unwrap(), "\n\n");
+    }
+}
+
+#[test]
+fn move_up_to_engine_does_not_restart_gpu_first_child() {
+    let dir = scratch();
+    let root = dir.path();
+    let waiting = WorkerResponse { error_code: Some("waiting".into()), load_state: Some(vec![ModelLoadStatus {
+        model: "p".into(), state: ModelLoadState::Waiting, unit: None,
+        reason: Some("no ANE resources; restart mootai with --gpu-first \"p-model\"".into()) }]),
+        ..WorkerResponse::failure(1, "refused") };
+    frames(&[waiting], root, "waiting.bin");
+    frames(&[ack(2, "p")], root, "ack.bin");
+    let mut moving = classified(3, 0.5);
+    moving.load_state = Some(vec![ModelLoadStatus { model: "p".into(), state: ModelLoadState::RunningLower,
+        unit: Some(ModelComputeUnit::Gpu), reason: Some("compiled entry in place on neural-engine; moving up between requests".into()) }]);
+    frames(&[moving], root, "three.bin");
+    frames(&[classified(4, 0.25)], root, "four.bin");
+    let mootai = child(r#"echo "$@" >> "$0/arguments"; if [ "$1" = "--gpu-first" ]; then next; /bin/cat "$0/ack.bin"; next; /bin/cat "$0/three.bin"; next; /bin/cat "$0/four.bin"; exec /bin/cat > /dev/null; fi; next; /bin/cat "$0/waiting.bin"; exec /bin/cat > /dev/null"#, root);
+    let mut backend = mootai.backend(&descriptor("p"), None).unwrap();
+    assert_eq!(backend.classify(&request(), &never()).unwrap().scores, scores(0.5));
+    assert_eq!(backend.classify(&request(), &never()).unwrap().scores, scores(0.25));
+    assert_eq!(mootai.child_launches(), 2);
+    assert_eq!(std::fs::read_to_string(root.join("arguments")).unwrap(), "\n--gpu-first p-model\n");
+}
+
 /// The request-count recycle: with `maximum_requests` 2, the load (1) and the
 /// first classification (2) end the first child; the next classification
 /// starts a fresh one, which loads the package again (3) and answers (4).
@@ -145,7 +226,7 @@ fn a_child_is_recycled_after_its_maximum_answers() {
     frames(&[ack(3, "p")], root, "ack3.bin");
     frames(&[classified(4, 0.25)], root, "four.bin");
     let mootai = child_with(r#"if [ -e "$0/started" ]; then next; /bin/cat "$0/ack3.bin"; next; /bin/cat "$0/four.bin"; exec /bin/cat > /dev/null; fi; /usr/bin/touch "$0/started"; next; /bin/cat "$0/ack1.bin"; next; /bin/cat "$0/two.bin"; exec /bin/cat > /dev/null"#,
-        root, MootAIChildLimits::new(0, 2, 0), None, None);
+        root, MootAIChildLimits::new(0, 2), None, None);
     let mut backend = mootai.backend(&descriptor("p"), None).unwrap();
     backend.classify(&request(), &never()).unwrap();
     assert_eq!(mootai.child_launches(), 1);

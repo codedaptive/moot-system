@@ -1,6 +1,3 @@
-// TableNameRegistrationTests+MigrationNames.swift
-// TableNameRegistrationTests: C2 R7-R9 migration names, the C2 ladder case and the C2 pass vector.
-
 import Foundation
 import PersistenceKit
 import PersistenceKitSQLite
@@ -10,10 +7,7 @@ import Testing
 
 extension TableNameRegistrationTests {
 
-    // MARK: C2 R7-R9: migration operations that carry a column or index name
 
-    /// C2 R7, migrate: an addColumn named `x"y` on t_ok is refused with that
-    /// exact name. The stored version stays at 1 and t_ok keeps its columns.
     @Test("C2 R7 migrate refuses an addColumn named x\"y and keeps the stored version at 1")
     func refusesAddColumnWithQuote() async throws {
         let url = PersistenceScratchDirectory.url("c2-r7.sqlite")
@@ -32,8 +26,6 @@ extension TableNameRegistrationTests {
         await storage.close()
     }
 
-    /// C2 R8, migrate: a renameColumn from `c_1` to `new-name` is refused with
-    /// the target name. The source name is valid and is not the one reported.
     @Test("C2 R8 migrate refuses a renameColumn to new-name and keeps the stored version at 1")
     func refusesRenameToHyphenatedColumn() async throws {
         let url = PersistenceScratchDirectory.url("c2-r8.sqlite")
@@ -52,8 +44,6 @@ extension TableNameRegistrationTests {
         await storage.close()
     }
 
-    /// C2 R9, migrate: a dropIndex named `idx;drop` is refused with that exact
-    /// name. The stored version stays at 1 and the table list is unchanged.
     @Test("C2 R9 migrate refuses a dropIndex named idx;drop and keeps the stored version at 1")
     func refusesDropIndexWithSemicolon() async throws {
         let url = PersistenceScratchDirectory.url("c2-r9.sqlite")
@@ -70,37 +60,6 @@ extension TableNameRegistrationTests {
         await storage.close()
     }
 
-    // MARK: C2 replayLadder: a column name in a later hop
-
-    /// A bad column name in the second hop of a replayed ladder is refused before
-    /// any hop runs. The valid first hop would add column `a` to `things` if it
-    /// ran, so the absence of `a` afterwards shows the refusal came first.
-    @Test("C2 replayLadder refuses a bad column in the second hop before the first hop's SQL runs")
-    func replayLadderRefusesBadHopColumn() async throws {
-        let url = PersistenceScratchDirectory.url("c2-ladder.sqlite")
-        let storage = try await openStampedAt20(url)
-        let before = try tableNames(at: url)
-        let ladder = SchemaDeclaration(kitID: "RegR6", version: 20, tables: [table("things")], migrations: [
-            Migration(fromVersion: 10, toVersion: 19, operations: [
-                .addColumn(table: "things", column: .text("a", nullable: true)),
-            ]),
-            Migration(fromVersion: 19, toVersion: 20, operations: [
-                .addColumn(table: "things", column: .text("x\"y", nullable: true)),
-            ]),
-        ])
-        await expectRefused(named: "x\"y") { try await storage.replayLadder(schema: ladder, fromVersion: 10) }
-        #expect(try columnNames(of: "things", at: url).contains("a") == false,
-                "the valid first hop must not run: the refusal comes before any SQL")
-        #expect(try tableNames(at: url) == before)
-        await storage.close()
-    }
-
-    // MARK: C2 pass: reserved-word column and index names register and round-trip
-
-    /// Pass vector: t_ok with columns `c_1`, `_c` and `order` (a reserved word,
-    /// so the DDL must quote it), an index on `c_1` and an index on `order`.
-    /// Registration succeeds, the table holds exactly those columns, and a row
-    /// with a value in `order` reads back through the public rowStore.
     @Test("C2 pass: reserved-word column and index names register and a row round-trips")
     func acceptsReservedWordColumnAndRoundTrips() async throws {
         let url = PersistenceScratchDirectory.url("c2-pass.sqlite")

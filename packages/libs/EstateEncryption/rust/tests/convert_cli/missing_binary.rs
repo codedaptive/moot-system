@@ -1,3 +1,4 @@
+// codechi:test zut
 //! The failure text for a `convert` binary that is not built.
 
 use std::path::Path;

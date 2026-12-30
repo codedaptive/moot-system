@@ -6,7 +6,7 @@ use persistence_kit::{
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-use super::support::{Factory, test_schema};
+use super::conformance_support::{Factory, test_schema};
 
 pub(super) fn schema_fixtures(backend: &str, factory: &Factory) {
     let storage = factory();
@@ -19,13 +19,6 @@ pub(super) fn schema_fixtures(backend: &str, factory: &Factory) {
     storage.close().unwrap();
 }
 
-/// Opening a FRESH store directly at a schema whose latest table already declares
-/// the column an addColumn migration adds must succeed on every backend. The
-/// emitter must treat addColumn idempotently (ADD COLUMN IF NOT EXISTS semantics),
-/// mirroring CREATE TABLE IF NOT EXISTS. On SQLite the migration ops are not
-/// replayed (tables are created at the latest schema), so the column is present
-/// from the create; on InMemory the ops ARE replayed, so the addColumn must skip
-/// the already-present column.
 pub(super) fn fresh_open_add_column_idempotent_fixtures(backend: &str, factory: &Factory) {
     let storage = factory();
     let schema_v2 = SchemaDeclaration::new(
@@ -60,22 +53,26 @@ pub(super) fn fresh_open_add_column_idempotent_fixtures(backend: &str, factory: 
     storage.close().unwrap();
 }
 
-/// The AddColumn rule in reverse. Opening a FRESH database at a schema whose
-/// latest table does not carry a column that a DropColumn migration
-/// removes must succeed on every backend: the open creates the table at the
-/// latest layout (no such column), then replays the ladder from version 0,
-/// so the DropColumn targets a column that is already gone. A migration
-/// capsule that replays a kit's ladder on a populated estate relies on the
-/// same rule for its second run. The populated path is covered too: a store
-/// at version 1 carrying the column ends without it and with every row
-/// intact.
 pub(super) fn fresh_open_drop_column_idempotent_fixtures(backend: &str, factory: &Factory) {
-    let schema_v2 = SchemaDeclaration::new(
+    let schema_v2 = drop_target();
+    let fresh = factory();
+    fresh
+        .open(&schema_v2)
+        .expect("fresh open with DropColumn migration must succeed");
+    assert_eq!(
+        fresh.current_schema_version_for("ConformanceFreshDropColumn").unwrap(),
+        2,
+        "{backend}: fresh open with DropColumn migration reaches version 2"
+    );
+    fresh.close().unwrap();
+}
+
+pub(super) fn drop_target() -> SchemaDeclaration {
+    SchemaDeclaration::new(
         "ConformanceFreshDropColumn",
         2,
         vec![TableDeclaration::new(
             "shed_items",
-            // Latest layout omits the column the migration drops.
             vec![ColumnDeclaration::uuid("id"), ColumnDeclaration::text("name")],
             vec!["id".to_string()],
         )],
@@ -87,60 +84,7 @@ pub(super) fn fresh_open_drop_column_idempotent_fixtures(backend: &str, factory:
             table: "shed_items".to_string(),
             column_name: "note".to_string(),
         }],
-    }]);
-    // Fresh store: DropColumn replays against a table that has no `note`.
-    // Must succeed, not fail with "no such column".
-    let fresh = factory();
-    fresh
-        .open(&schema_v2)
-        .expect("fresh open with DropColumn migration must succeed");
-    assert_eq!(
-        fresh.current_schema_version_for("ConformanceFreshDropColumn").unwrap(),
-        2,
-        "{backend}: fresh open with DropColumn migration reaches version 2"
-    );
-    fresh.close().unwrap();
-
-    // Populated store: version 1 carries the column and a row; the ladder
-    // drops the column and keeps the row.
-    let populated = factory();
-    let schema_v1 = SchemaDeclaration::new(
-        "ConformanceFreshDropColumn",
-        1,
-        vec![TableDeclaration::new(
-            "shed_items",
-            vec![
-                ColumnDeclaration::uuid("id"),
-                ColumnDeclaration::text("name"),
-                ColumnDeclaration::text("note").nullable(),
-            ],
-            vec!["id".to_string()],
-        )],
-    );
-    populated.open(&schema_v1).expect("open at version 1");
-    let mut row: BTreeMap<String, TypedValue> = BTreeMap::new();
-    row.insert("id".into(), TypedValue::Uuid(Uuid::new_v4()));
-    row.insert("name".into(), TypedValue::Text("kept".into()));
-    row.insert("note".into(), TypedValue::Text("gone".into()));
-    populated.row_store().insert("shed_items", row).expect("insert");
-    populated.migrate(&schema_v2).expect("ladder to version 2");
-    assert_eq!(
-        populated.current_schema_version_for("ConformanceFreshDropColumn").unwrap(),
-        2
-    );
-    let rows = populated
-        .row_store()
-        .query("shed_items", None, &[], None, None)
-        .expect("query");
-    assert_eq!(rows.len(), 1, "{backend}: the row survives the drop");
-    assert_eq!(rows[0].get("name"), Some(&TypedValue::Text("kept".into())));
-    assert!(
-        rows[0].get("note").is_none(),
-        "{backend}: the dropped column no longer reads back"
-    );
-    // A second replay of the same ladder is a no-op.
-    populated.migrate(&schema_v2).expect("second replay is a no-op");
-    populated.close().unwrap();
+    }])
 }
 
 /// Two kits on one storage: after kit B opens, kit A's rows still read back

@@ -1,3 +1,4 @@
+// codechi:test rit
 // Byte-identical conformance: every fixture in Tests/QueueKitTests/Fixtures/
 // must encode to the same bytes.
 
@@ -10,6 +11,8 @@ use queuekit::{
     HLC, Job, JobId, ObservationStatus, QueueBackend, SignalFile, StreamId,
 };
 use serde_json::{Map, Value};
+
+use crate::filesystem_support::make_dir;
 
 fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -152,9 +155,7 @@ fn make_test_job(i: u32) -> Job {
 
 #[test]
 fn area4_concurrent_claim_filesystem() {
-    let dir = std::env::temp_dir()
-        .join(format!("queuekit-area4-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = make_dir("area4");
 
     let backend = Arc::new(
         FilesystemBackend::new(&dir, 0xDEAD_BEEFu32 as i32).unwrap()
@@ -201,9 +202,7 @@ fn area4_concurrent_claim_filesystem() {
 
 #[test]
 fn claim_orphan_reclaimed_on_mount() {
-    let dir = std::env::temp_dir()
-        .join(format!("queuekit-claimorphan-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = make_dir("claimorphan");
 
     let backend = FilesystemBackend::new(&dir, 7).unwrap();
     let job = make_test_job(0);
@@ -251,9 +250,7 @@ fn claim_orphan_reclaimed_on_mount() {
 fn queue_files_created_with_mode_0600() {
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = std::env::temp_dir()
-        .join(format!("queuekit-mode-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = make_dir("mode");
 
     let backend = FilesystemBackend::new(&dir, 1).unwrap();
     let job = Job {

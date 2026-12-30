@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Two inserts with one `row_id` both land, keyed by that `row_id`.
 
 use persistence_kit::StorageEvent;

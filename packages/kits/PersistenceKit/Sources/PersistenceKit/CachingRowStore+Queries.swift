@@ -49,6 +49,12 @@ extension CachingRowStore {
         try await backing.count(table: table, where: predicate)
     }
 
+    public func countGrouped(
+        table: String, groupBy: GroupKey, where predicate: StoragePredicate?
+    ) async throws -> [RowGroupCount] {
+        try await backing.countGrouped(table: table, groupBy: groupBy, where: predicate)
+    }
+
     /// Lenient corpus scan: forwarded to the backing store so its per-row skip
     /// runs (SQLite and PostgreSQL skip one unreadable row and return the
     /// rest). Without this override the protocol default would run here and

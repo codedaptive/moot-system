@@ -120,6 +120,10 @@ final class FaultingRowStore: RowStore, @unchecked Sendable {
         try await inner.count(table: table, where: predicate)
     }
 
+    func countGrouped(table: String, groupBy: GroupKey, where predicate: StoragePredicate?) async throws -> [RowGroupCount] {
+        try await inner.countGrouped(table: table, groupBy: groupBy, where: predicate)
+    }
+
     // Sync-tagged write paths: forward to inner (faults are query-side only).
 
     func insertSync(table: String, values: [String: TypedValue]) async throws -> RowHandle {

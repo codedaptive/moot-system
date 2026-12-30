@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Generated columns: materialized on insert, recomputed on update, filterable, rendered as SQL.
 
 use super::*;

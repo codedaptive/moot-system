@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Atomic key-file create: stage a temp, publish with no replace (K1-K6)
 
 use crate::*;

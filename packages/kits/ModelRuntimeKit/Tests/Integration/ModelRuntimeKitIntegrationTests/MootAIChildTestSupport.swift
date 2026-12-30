@@ -1,17 +1,3 @@
-// MootAIChildTestSupport.swift
-//
-// The one setup file the mootai child's tests share (MootAIChild*Tests.swift,
-// MootAIMemoryProbeTests.swift, MootAIBackendRefusalDropTests.swift): scripted
-// `/bin/sh` children, their frame files, the reap hold, the kernel watches, the
-// phase timing and the runtime-manager proxy fixtures. It is past 150 lines
-// because the small-files rule gives one folder's tests one setup file.
-//
-// Each script reads one request frame (`next`) before it answers it, as
-// mootai does, so an answer never precedes its request. Request ids run on
-// across children. The helpers in the `MootAIChildFixtures` extension are its
-// members, which each suite adopts, so their short names never meet another test
-// file's; the classes and the runtime-manager proxy fixtures at file scope are
-// not, and their names are unique to this target.
 #if os(macOS)
 import Darwin
 import Foundation
@@ -96,7 +82,7 @@ extension MootAIChildFixtures {
 
     /// Wait for a classification to enter the real backend before it hops to the
     /// child actor, which can be held by a stop throughout this observation.
-    func classificationArrives(at child: MootAIChild, after count: UInt64, within seconds: TimeInterval) async -> Bool {
+    func classificationArrives(at child: MootAIModelChild, after count: UInt64, within seconds: TimeInterval) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while child.classificationRequestsArrived() == count {
             guard ContinuousClock.now < deadline else { return false }
@@ -116,18 +102,16 @@ extension MootAIChildFixtures {
         return .init(pid: pid, startSeconds: info.pbsd.pbi_start_tvsec, startMicroseconds: info.pbsd.pbi_start_tvusec)
     }
 
-    /// Always release and unload a scripted held child before its caller removes the
-    /// directory. Unload waits for the actor's stop and reap, also on a thrown requirement.
     func releasingHeldChild<Result: Sendable>(_ child: MootAIChild, release: URL,
                                               _ body: () async throws -> Result) async rethrows -> Result {
         do {
             let result = try await body()
             FileManager.default.createFile(atPath: release.path, contents: nil)
-            await child.unload(packageID: "p")
+            await child.modelChild("p")?.unload(packageID: "p")
             return result
         } catch {
             FileManager.default.createFile(atPath: release.path, contents: nil)
-            await child.unload(packageID: "p")
+            await child.modelChild("p")?.unload(packageID: "p")
             throw error
         }
     }
@@ -189,8 +173,9 @@ extension MootAIChildFixtures {
             + #"/bin/cat "$0/ack.bin"; /bin/cat > /dev/null; while [ ! -e "$0/release" ]; do /bin/sleep 0.02; done"#,
             in: root, limits: limits)
         let hold = ReapHold()
-        await mootai.setGracefulExitSeconds(0.3)
-        await mootai.setReapObservation { hold.observe($0) }
+        let model = mootai.modelChild(creating: "p")
+        await model.setGracefulExitSeconds(0.3)
+        await model.setReapObservation { hold.observe($0) }
         do {
             timing?.mark("fixture-backend-call")
             let backend = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
@@ -198,33 +183,28 @@ extension MootAIChildFixtures {
             let text = try String(contentsOf: root.appendingPathComponent("pid"), encoding: .utf8)
             let pid = try #require(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
             timing?.mark("held-reap-body-entry")
-            try await body(HeldReap(child: mootai, hold: hold, backend: backend, pid: pid, root: root))
+            try await body(HeldReap(child: mootai, model: model, hold: hold, backend: backend, pid: pid, root: root))
             timing?.mark("held-reap-body-return")
         } catch {
             timing?.mark("failure-cleanup-call")
-            await releaseHeldReap(mootai, hold: hold, release: release)
+            await releaseHeldReap(model, hold: hold, release: release)
             timing?.mark("failure-cleanup-return")
             throw error
         }
         timing?.mark("cleanup-call")
-        await releaseHeldReap(mootai, hold: hold, release: release)
+        await releaseHeldReap(model, hold: hold, release: release)
         timing?.mark("cleanup-return")
     }
 
-    /// The cleanup every held-reap test runs in every exit path: release the hold,
-    /// release the child, clear the hosting, and unload `p`. Clearing the hosting
-    /// lets the unload end the child; a hosted child would be asked to answer the
-    /// unload, and a fixture child that does not answer it holds the test for the
-    /// whole load watchdog.
-    func releaseHeldReap(_ child: MootAIChild, hold: ReapHold, release: URL) async {
+    func releaseHeldReap(_ model: MootAIModelChild, hold: ReapHold, release: URL) async {
         hold.release()
         FileManager.default.createFile(atPath: release.path, contents: nil)
-        await child.host { $0 = MootAIHosting() }
-        await child.unload(packageID: "p")
+        await model.host(MootAIHosting())
+        await model.unload(packageID: "p")
     }
 
     /// The pid of a pending previous child, waiting up to `seconds` for one to appear (checked every 10 ms).
-    func unreapedWithin(_ child: MootAIChild, seconds: TimeInterval) async -> pid_t? {
+    func unreapedWithin(_ child: MootAIModelChild, seconds: TimeInterval) async -> pid_t? {
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(seconds * 1000)))
         while true {
             if let pid = await child.unreapedProcessID() { return pid }
@@ -234,7 +214,7 @@ extension MootAIChildFixtures {
     }
 
     /// Whether no previous child is pending within `seconds` (checked every 10 ms).
-    func pendingClears(_ child: MootAIChild, within seconds: TimeInterval) async -> Bool {
+    func pendingClears(_ child: MootAIModelChild, within seconds: TimeInterval) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(seconds * 1000)))
         while await child.unreapedProcessID() != nil {
             guard ContinuousClock.now < deadline else { return false }
@@ -322,8 +302,8 @@ final class ReapHold: @unchecked Sendable {
 
 /// A child stopped inside a held reap, with what the held-reap tests need.
 struct HeldReap {
-    /// The child, with `p` loaded when the test body starts.
     let child: MootAIChild
+    let model: MootAIModelChild
     /// The reap observation that holds the stopping child.
     let hold: ReapHold
     /// `p`'s backend in the child, made before the stop.

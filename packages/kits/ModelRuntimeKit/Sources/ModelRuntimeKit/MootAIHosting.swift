@@ -22,13 +22,12 @@ public struct MootAIHosting: Sendable, Equatable {
     /// Whether nothing is hosted.
     public var isEmpty: Bool { spanEncoder == nil && pairScorer == nil && workerArguments == nil }
 
-    /// `mootai serve`'s options for this hosting, with `gpuFirst` started
-    /// GPU-first (sorted, so a restart's arguments do not depend on set order).
-    public func arguments(gpuFirst: Set<String>) -> [String] {
+    public func arguments(gpuFirst: Set<String>, startUnit: ModelComputeUnit?) -> [String] {
         var arguments: [String] = []
         if let spanEncoder { arguments += ["--span-encoder", spanEncoder.path] }
         if let pairScorer { arguments += ["--pair-scorer", pairScorer.path] }
         for model in gpuFirst.sorted() { arguments += ["--gpu-first", model] }
+        if let startUnit { arguments += ["--start-unit", startUnit.rawValue] }
         if let workerArguments { arguments += ["--"] + workerArguments }
         return arguments
     }

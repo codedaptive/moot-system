@@ -5,13 +5,12 @@ use std::sync::Arc;
 
 use persistence_kit::{IsolationLevel, StoragePredicate, TypedValue};
 use persistence_kit::storage::{Storage, StorageTransaction};
-use persistence_kit::predicate::OrderClause;
 use persistence_kit::types::{Column, StorageRow};
 
-use crate::backend::QueueBackend;
+use crate::backend::{CLAIM_GATE_RETRY_INTERVAL, DEFAULT_CLAIM_BATCH_LIMIT};
 use crate::error::QueueError;
 use crate::refused_log;
-use crate::job::{ArtifactRef, Job, JobId, ObservationStatus, SessionId, StreamId};
+use crate::job::{hlc_key, ArtifactRef, Job, JobId, ObservationStatus, SessionId, StreamId};
 
 use super::{storage_err, PersistenceKitBackend, QueueKitSchema, QUEUE_KIT_TABLE_NAME};
 
@@ -23,7 +22,7 @@ impl PersistenceKitBackend {
     /// not detected here; its first row operation is refused as `WriteFailed`
     /// (write, write_batch) or `BackendUnavailable` (every other operation).
     pub fn new(storage: Arc<dyn Storage>) -> Self {
-        PersistenceKitBackend { storage }
+        PersistenceKitBackend { storage, claim_gate: None }
     }
 
     /// Declare the QueueKit schema on `storage` by calling
@@ -38,30 +37,6 @@ impl PersistenceKitBackend {
         storage.open(&schema).map_err(storage_err)
     }
 
-    /// The bounded single-session claim behind both drains.
-    ///
-    /// One `Serializable` transaction: (1) read the first `limit` "new" rows (of
-    /// `stream` when given) in HLC order, (2) flip those rows to "cur" under one
-    /// fresh batch session with a `status = "new"` guard, in id chunks
-    /// (`update_in_chunks`) so the bound variable count stays under SQLite's ceiling, (3)
-    /// read back, by the same ids, only the rows that now carry THIS session.
-    /// Step 3's rows are the claimed jobs (SPEC I-3).
-    ///
-    /// Why the read-back and not the step-1 rows: the step-1 rows are what was
-    /// `new` when this drainer looked, not what it won. A backend that does not
-    /// serialize whole transactions lets a second drainer read the same frontier
-    /// before either flips it (InMemoryStorage serializes them; the test
-    /// `GatedStorage` in tests/parity.rs interleaves two blocks to pin this
-    /// case); the guarded flip then gives each row to exactly one session, and
-    /// only the read-back by session knows which. Returning the step-1 rows
-    /// would hand every racing drainer the whole frontier.
-    /// The read-back goes through the id list (primary key), not a bare
-    /// `session_id = ?` scan, so it costs O(limit), not O(queue depth).
-    ///
-    /// The bound is the point: an unbounded claim of a million-job import holds
-    /// every job in memory, makes nothing visible until the whole batch is done,
-    /// and loses all of it if the process stops. A bounded claim lands progress
-    /// every pass and loses at most one batch.
     pub(super) fn claim(
         &self,
         stream: Option<&StreamId>,
@@ -90,21 +65,13 @@ impl PersistenceKitBackend {
 
         self.storage.transaction(IsolationLevel::Serializable, &mut |txn: &dyn StorageTransaction| {
             claimed.clear();
-            let order = vec![
-                OrderClause::ascending(Self::col("physical_time")),
-                OrderClause::ascending(Self::col("logical_count")),
-                OrderClause::ascending(Self::col("node_id")),
-            ];
             let rows = txn
                 .row_store()
-                .query(QUEUE_KIT_TABLE_NAME, Some(&selection), &order, Some(limit), None)?;
+                .query(QUEUE_KIT_TABLE_NAME, Some(&selection), &Self::claim_key_order(), Some(limit), None)?;
             if rows.is_empty() {
                 return Ok(());
             }
 
-            // Every stored id value as read (an empty or non-text id included),
-            // so a row whose id does not parse is still claimed and then retired
-            // by `decode_claimed`, never left at the head of the frontier.
             let ids: Vec<TypedValue> = rows.iter().filter_map(|row| row.get("id").cloned()).collect();
             let mut update_vals = BTreeMap::new();
             update_vals.insert("status".to_string(), TypedValue::Text("cur".to_string()));
@@ -118,9 +85,6 @@ impl PersistenceKitBackend {
                 Some(&status_new),
             )?;
 
-            // Read back what this session actually won (see the doc comment):
-            // a row a concurrent drainer flipped first carries its session, not
-            // ours, and is left out.
             let won = persistence_kit::query_in_chunks(
                 txn.row_store().as_ref(),
                 QUEUE_KIT_TABLE_NAME,
@@ -131,36 +95,24 @@ impl PersistenceKitBackend {
                     TypedValue::Text(session.0.clone()),
                 )),
             )?;
-            // Hand out what decodes; retire what does not (I-6, B-6).
             claimed = Self::decode_claimed(&won, &session, txn)?;
             Ok(())
         }).map_err(storage_err)?;
 
-        // Sort by HLC ascending (SPEC I-4). Required, not cosmetic: the chunked
-        // read-back returns rows in unspecified order.
-        claimed.sort_by(|a, b| {
-            (a.0.submitted_at.physical_time,
-             a.0.submitted_at.logical_count,
-             a.0.submitted_at.node_id)
-                .cmp(&(b.0.submitted_at.physical_time,
-                       b.0.submitted_at.logical_count,
-                       b.0.submitted_at.node_id))
-        });
+        claimed.sort_by_key(|(job, _)| hlc_key(&job.submitted_at));
 
         Ok(claimed)
     }
 
-    /// Drain the queue repeatedly until a pass claims nothing, handing every
-    /// claimed job to `handler`. Used by `watch` (see its body for why
-    /// draining-until-empty per wake — not once per event — is load-robust). A
-    /// claim error or a handler error propagates and ends `watch` with that
-    /// error.
     pub(super) fn drain_until_empty<F>(&self, handler: &F) -> Result<(), QueueError>
     where
         F: Fn(Job, SessionId) -> Result<(), QueueError> + Send + Sync,
     {
         loop {
-            let batch = self.drain_available(crate::backend::DEFAULT_CLAIM_BATCH_LIMIT)?;
+            let Some(batch) = self.claim_if_open(None, DEFAULT_CLAIM_BATCH_LIMIT)? else {
+                std::thread::sleep(CLAIM_GATE_RETRY_INTERVAL);
+                continue;
+            };
             if batch.is_empty() {
                 return Ok(());
             }
@@ -360,47 +312,6 @@ impl PersistenceKitBackend {
         Ok(affected)
     }
 
-    /// List jobs with a given status, optionally filtered by stream_id.
-    pub(super) fn list_jobs(
-        &self,
-        status: &str,
-        stream_id: Option<&StreamId>,
-    ) -> Result<Vec<Job>, QueueError> {
-        let mut preds = vec![
-            StoragePredicate::Eq(Self::col("status"), TypedValue::Text(status.to_string())),
-        ];
-        if let Some(s) = stream_id {
-            preds.push(StoragePredicate::Eq(
-                Self::col("stream_id"),
-                TypedValue::Text(s.0.clone()),
-            ));
-        }
-        let predicate = StoragePredicate::all(preds);
-        let order = vec![
-            OrderClause::ascending(Self::col("physical_time")),
-            OrderClause::ascending(Self::col("logical_count")),
-            OrderClause::ascending(Self::col("node_id")),
-        ];
-        let rows = self.storage.row_store()
-            .query(QUEUE_KIT_TABLE_NAME, Some(&predicate), &order, None, None)
-            .map_err(storage_err)?;
-        // Inspection reads skip a row that does not decode (QUEUEKIT_SPEC §6,
-        // Decode): it is never listed, and never listed with its extensions
-        // replaced. A claimed one was already retired by the drain.
-        Ok(rows.iter().filter_map(|r| Self::decode_row(r).ok()).collect())
-    }
-
-    /// Every job of `stream` still owed work: the pending ("new") jobs in HLC
-    /// order, then the claimed ("cur") jobs in HLC order. A producer uses it
-    /// to see which items already have a job before enqueueing again. Reads
-    /// decodes each row, so the cost is the size of the live frontier, not of
-    /// the whole queue table.
-    pub fn live_jobs(&self, stream: &StreamId) -> Result<Vec<Job>, QueueError> {
-        let mut jobs = self.list_jobs("new", Some(stream))?;
-        jobs.extend(self.list_jobs("cur", Some(stream))?);
-        Ok(jobs)
-    }
-
     /// Reset every in-flight ("cur") job for `stream` back to "new",
     /// clearing the `session_id` so the next `drain_available_for_stream` call
     /// re-claims and re-drives them. Returns the count of reclaimed rows.
@@ -423,31 +334,10 @@ impl PersistenceKitBackend {
     /// Stream-scoped: only this stream's "cur" rows are reset; other streams'
     /// `drain_available_for_stream` (recall-driven dreaming: one per-estate queue,
     pub fn reclaim_in_flight_for_stream(&self, stream: &StreamId) -> Result<usize, QueueError> {
-        let mut reclaimed: usize = 0;
-        let pred = StoragePredicate::And(vec![
-            StoragePredicate::Eq(
-                Self::col("status"),
-                TypedValue::Text("cur".to_string()),
-            ),
-            StoragePredicate::Eq(
-                Self::col("stream_id"),
-                TypedValue::Text(stream.0.clone()),
-            ),
-        ]);
-        self.storage.transaction(IsolationLevel::Serializable, &mut |txn: &dyn StorageTransaction| {
-            let mut update_vals = BTreeMap::new();
-            update_vals.insert("status".to_string(), TypedValue::Text("new".to_string()));
-            // Clear the session_id so the reclaimed rows appear as unowned to
-            // storage-level NULL, not an empty string — consistent with how the
-            // SQLite backend decodes absent session_id columns.
-            update_vals.insert("session_id".to_string(), TypedValue::Null);
-            let count = txn
-                .row_store()
-                .update(QUEUE_KIT_TABLE_NAME, update_vals, &pred)?;
-            reclaimed = count;
-            Ok(())
-        }).map_err(storage_err)?;
-        Ok(reclaimed)
+        self.return_claimed_to_new(StoragePredicate::Eq(
+            Self::col("stream_id"),
+            TypedValue::Text(stream.0.clone()),
+        ))
     }
 
     /// Return the named claimed ("cur") jobs to the pending ("new") frontier,
@@ -466,8 +356,6 @@ impl PersistenceKitBackend {
     /// Ids are released in chunks of `RELEASE_CHUNK` so the IN list stays
     /// under SQLite's bound-variable limit on a very large drained batch.
     pub fn release_jobs(&self, ids: &[JobId]) -> Result<usize, QueueError> {
-        // 500 ids per statement: well under SQLite's bound-variable limit (999
-        // before SQLite 3.32), with room for the `status` bind.
         const RELEASE_CHUNK: usize = 500;
         let mut released: usize = 0;
         for chunk in ids.chunks(RELEASE_CHUNK) {
@@ -475,24 +363,7 @@ impl PersistenceKitBackend {
                 .iter()
                 .map(|id| TypedValue::Text(id.0.clone()))
                 .collect();
-            let pred = StoragePredicate::And(vec![
-                StoragePredicate::Eq(
-                    Self::col("status"),
-                    TypedValue::Text("cur".to_string()),
-                ),
-                StoragePredicate::In(Self::col("id"), id_values),
-            ]);
-            self.storage
-                .transaction(IsolationLevel::Serializable, &mut |txn: &dyn StorageTransaction| {
-                    let mut update_vals = BTreeMap::new();
-                    update_vals.insert("status".to_string(), TypedValue::Text("new".to_string()));
-                    update_vals.insert("session_id".to_string(), TypedValue::Null);
-                    released += txn
-                        .row_store()
-                        .update(QUEUE_KIT_TABLE_NAME, update_vals, &pred)?;
-                    Ok(())
-                })
-                .map_err(storage_err)?;
+            released += self.return_claimed_to_new(StoragePredicate::In(Self::col("id"), id_values))?;
         }
         Ok(released)
     }

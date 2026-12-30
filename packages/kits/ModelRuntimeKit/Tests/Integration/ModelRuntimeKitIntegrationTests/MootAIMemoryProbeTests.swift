@@ -6,7 +6,7 @@ import Testing
 
 /// The mootai child's memory probe: a child's identity by its pipes, its bytes
 /// by that identity, and which owner is told them.
-@Suite("MootAIMemoryProbe")
+@Suite("MootAIMemoryProbe", .processQuiet(.shared))
 struct MootAIMemoryProbeTests: MootAIChildFixtures {
 
 /// The memory probe reads a child by its identity. This test's own `/bin/sleep`
@@ -73,12 +73,13 @@ func aWrongCandidateIsNeverSampledAsTheLaunchedChild() async throws {
 
     let substituted = try child(script, in: root)
     let replacementPID = replacement.process.processIdentifier
-    await substituted.setCandidateProcessID { _ in replacementPID }
+    let model = substituted.modelChild(creating: "p")
+    await model.setCandidateProcessID { _ in replacementPID }
     let backend = try await substituted.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
     #expect(await substituted.childLaunches() == 1)
     #expect(await backend.observedMemory(now: Date()).workerBytes == nil,
             "the replacement's resident bytes were reported as the launched child's")
-    #expect(substituted.memory.residentBytes() == nil)
+    #expect(model.memory.residentBytes() == nil)
     await backend.unload()
 }
 

@@ -10,6 +10,15 @@ import PersistenceKit
 
 struct EncryptionModeTests {
 
+    @Test(arguments: [EstateEncryptionConfig(.off), EstateEncryptionConfig.off])
+    func offConfigCarriesNoKey(config: EstateEncryptionConfig) throws {
+        #expect(config.mode == .off)
+        #expect(config.keyIdentifier == nil)
+        #expect(config.key == nil)
+        #expect(try config.fullDatabaseKeyHex == nil)
+        #expect(!config.usesRowCrypto)
+    }
+
     /// Mode 1: plaintext stores neither a key nor an identifier.
     @Test func plaintextStoresNoKey() {
         let config = EstateEncryptionConfig(.plaintext)

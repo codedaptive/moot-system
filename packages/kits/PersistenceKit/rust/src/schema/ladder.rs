@@ -1,6 +1,4 @@
-//! `SchemaDeclaration` ladder shape: holes, the ladder end, its hops and columns, the hole refusal.
-
-use super::{LadderColumn, Migration, SchemaDeclaration, SchemaOperation};
+use super::SchemaDeclaration;
 
 impl SchemaDeclaration {
     /// True when `stored` is a version this ladder cannot move: nonzero, no
@@ -35,36 +33,6 @@ impl SchemaDeclaration {
             None => true,
             Some(end) => end == self.version,
         }
-    }
-
-    /// The hops that start at or above `from_version`, in ladder order: the
-    /// set a repair replays.
-    pub fn ladder_hops(&self, from_version: i32) -> Vec<&Migration> {
-        let mut hops: Vec<&Migration> = self
-            .migrations
-            .iter()
-            .filter(|m| m.from_version >= from_version)
-            .collect();
-        hops.sort_by_key(|m| m.from_version);
-        hops
-    }
-
-    /// Every column the hops from `from_version` up add. A storage backend
-    /// probes these to tell a stamped-but-incomplete estate from a healthy
-    /// one; the ledger row alone cannot.
-    pub fn ladder_columns(&self, from_version: i32) -> Vec<LadderColumn> {
-        let mut ordered: Vec<LadderColumn> = Vec::new();
-        for hop in self.ladder_hops(from_version) {
-            for op in &hop.operations {
-                if let SchemaOperation::AddColumn { table, column } = op {
-                    let reference = LadderColumn { table: table.clone(), column: column.name.clone() };
-                    if !ordered.contains(&reference) {
-                        ordered.push(reference);
-                    }
-                }
-            }
-        }
-        ordered
     }
 
     /// The refusal a runner returns for a hole, worded for the person who

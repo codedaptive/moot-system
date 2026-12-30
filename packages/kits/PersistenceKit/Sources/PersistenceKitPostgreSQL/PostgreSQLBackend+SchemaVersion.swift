@@ -56,18 +56,10 @@ extension PostgreSQLBackend {
         }
     }
 
-    func applyMigrations(_ schema: SchemaDeclaration) async throws {
-        try await open(schema: schema)
-    }
-
-    /// Move the per-kit version key `schema_version:<oldKitID>` to
-    /// `schema_version:<newKitID>` (SPEC I-7a). The presence checks and the
-    /// UPDATE run in one transaction on one connection, so the conflict check
-    /// and the rewrite are atomic. The global `schema_version` key is a
-    /// maximum across kits and does not change.
     func renameSchemaKit(from oldKitID: String, to newKitID: String) async throws -> SchemaKitRenameOutcome {
         let conn = try await pool.acquire()
         defer { Task { await pool.release(conn) } }
+        guard try await Self.isBaseTable("_storagekit_meta", connection: conn, logger: logger) else { return .noRow }
         try await conn.executeSimple("BEGIN", logger: logger)
         do {
             let outcome: SchemaKitRenameOutcome
@@ -93,18 +85,12 @@ extension PostgreSQLBackend {
         }
     }
 
-    /// The per-kit version for `kitID`, or nil when no `schema_version:<kitID>`
-    /// key exists. Distinct from `readSchemaVersion(kitID:connection:)`, which
-    /// folds "no key" into 0; the rename must tell the two apart.
-    private func ledgerVersion(kitID: String, connection: PostgresConnection) async throws -> Int? {
+    package func ledgerVersion(kitID: String, connection: PostgresConnection) async throws -> Int? {
         let rows = try await connection.executeParameterized(
             "SELECT \"value\" FROM \"_storagekit_meta\" WHERE \"key\" = $1",
             bindings: [.text("schema_version:\(kitID)")],
             logger: logger
         )
-        // A stored value that does not read as a 32-bit integer raises, as
-        // `readSchemaVersion` does; only a missing
-        // key is nil.
         for try await row in rows {
             let access = row.makeRandomAccess()
             let text = try? access["value"].decode(String?.self, context: .default)

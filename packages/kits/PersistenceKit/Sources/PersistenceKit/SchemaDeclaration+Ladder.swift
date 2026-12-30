@@ -35,31 +35,6 @@ extension SchemaDeclaration {
         return end == version
     }
 
-    /// The hops that start at or above `fromVersion`, in ladder order: the
-    /// set a repair replays.
-    public func ladderHops(fromVersion: Int) -> [Migration] {
-        migrations
-            .filter { $0.fromVersion >= fromVersion }
-            .sorted(by: { $0.fromVersion < $1.fromVersion })
-    }
-
-    /// Every column the hops from `fromVersion` up add. A storage backend
-    /// probes these to tell a stamped-but-incomplete estate from a healthy
-    /// one; the ledger row alone cannot.
-    public func ladderColumns(fromVersion: Int) -> [LadderColumn] {
-        var seen: Set<LadderColumn> = []
-        var ordered: [LadderColumn] = []
-        for hop in ladderHops(fromVersion: fromVersion) {
-            for op in hop.operations {
-                if case .addColumn(let table, let column) = op {
-                    let ref = LadderColumn(table: table, column: column.name)
-                    if seen.insert(ref).inserted { ordered.append(ref) }
-                }
-            }
-        }
-        return ordered
-    }
-
     /// The refusal a runner throws for a hole, worded for the person who
     /// sees it: which kit, which version, and that a newer or older build
     /// is the only thing that moves it.

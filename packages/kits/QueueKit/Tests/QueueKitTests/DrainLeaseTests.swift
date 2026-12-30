@@ -11,6 +11,7 @@
 import Testing
 import Foundation
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 @Suite("DrainLease — recall-driven dreaming")
 struct DrainLeaseTests {
@@ -19,9 +20,7 @@ struct DrainLeaseTests {
 
     /// A temporary directory for one test, cleaned up on scope exit.
     private func withTempDir(_ body: (URL) throws -> Void) throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("DrainLeaseTests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
         try body(dir)
     }

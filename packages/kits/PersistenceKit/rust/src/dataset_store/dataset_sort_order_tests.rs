@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Tests: the dataset sort order (PERSISTENCEKIT_SPEC I-26).
 
 use super::*;

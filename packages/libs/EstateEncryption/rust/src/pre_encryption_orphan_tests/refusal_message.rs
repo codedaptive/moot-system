@@ -1,3 +1,4 @@
+// codechi:test zut
 //! T10 and T11: the refusal's pinned, keyless message and its `PartialEq`.
 
 use super::support::{aside_path, canonical_path, recovery_text, write_file, PLAINTEXT_ASIDE};

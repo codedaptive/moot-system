@@ -1,3 +1,4 @@
+// codechi:test rit
 //! A tombstone the storage refuses is not applied. The
 //! storage an engine applies into can refuse a peer's delete: LocusKit's
 //! inbound seam refuses an erase of a drawer this device holds as ever

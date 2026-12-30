@@ -92,6 +92,7 @@ impl Storage for RefusingStorage {
     // A wrapper forwards both: their defaults answer `FeatureGated`.
     fn table_exists(&self, name: &str) -> StorageResult<bool> { self.inner.table_exists(name) }
     fn open_existing(&self, schema: &SchemaDeclaration) -> StorageResult<()> { self.inner.open_existing(schema) }
+    fn open_existing_for_upgrade(&self, schema: &SchemaDeclaration) -> StorageResult<()> { self.inner.open_existing_for_upgrade(schema) }
     fn transaction(&self, isolation: IsolationLevel,
         block: &mut dyn FnMut(&dyn StorageTransaction) -> StorageResult<()>) -> StorageResult<()> {
         let (fails, transient) = (self.fails, self.transient);

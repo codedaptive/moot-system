@@ -11,6 +11,7 @@ import SubstrateTypes
 import PersistenceKit
 import PersistenceKitInMemory
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 /// States the S-205 opening contract on the Swift port.
 ///
@@ -49,15 +50,6 @@ struct UndeclaredStorageRefusalTests {
 
     func makeStore() throws -> QueueCheckpointStore {
         try QueueCheckpointStore(queue: QueueKit(backend: makeBackend()))
-    }
-
-    func makeJob(_ i: Int = 0) -> Job {
-        Job(
-            id: JobID.generate(),
-            streamID: stream,
-            submittedAt: HLC(physicalTime: 1_700_000_000_000 + Int64(i),
-                             logicalCount: 0, nodeID: 1),
-            priority: 50, payload: Data(), extensions: [:])
     }
 
     let stream = StreamID(rawValue: "s")
@@ -110,12 +102,12 @@ struct UndeclaredStorageRefusalTests {
 
     @Test func backendWriteIsWriteFailed() async {
         let backend = makeBackend()
-        await expectWriteFailed("write") { try await backend.write(makeJob()) }
+        await expectWriteFailed("write") { try await backend.write(indexedJob(0, stream: "s")) }
     }
 
     @Test func backendWriteBatchIsWriteFailed() async {
         let backend = makeBackend()
-        await expectWriteFailed("writeBatch") { _ = try await backend.writeBatch([makeJob(0), makeJob(1)]) }
+        await expectWriteFailed("writeBatch") { _ = try await backend.writeBatch([indexedJob(0, stream: "s"), indexedJob(1, stream: "s")]) }
     }
 
     // MARK: - PersistenceKitBackend: every other op -> backendUnavailable
@@ -232,12 +224,12 @@ struct UndeclaredStorageRefusalTests {
 
     @Test func facadeSendIsWriteFailed() async {
         let queue = QueueKit(backend: makeBackend())
-        await expectWriteFailed("QueueKit.send") { try await queue.send(makeJob()) }
+        await expectWriteFailed("QueueKit.send") { try await queue.send(indexedJob(0, stream: "s")) }
     }
 
     @Test func facadeSendBatchIsWriteFailed() async {
         let queue = QueueKit(backend: makeBackend())
-        await expectWriteFailed("QueueKit.send(batch:)") { _ = try await queue.send(batch: [makeJob(0), makeJob(1)]) }
+        await expectWriteFailed("QueueKit.send(batch:)") { _ = try await queue.send(batch: [indexedJob(0, stream: "s"), indexedJob(1, stream: "s")]) }
     }
 
     @Test func facadeDrainIsBackendUnavailable() async {
@@ -346,13 +338,11 @@ struct UndeclaredStorageRefusalTests {
 
     // MARK: - Positive half: opening the schema on the same instance
 
-    /// After `openSchema(on:)` on the same storage instance, the table is
-    /// declared there and the backend works: one write, one pending job.
     @Test func openSchemaOnSameInstanceThenWriteAndCountSucceed() async throws {
         let storage = makeUnopenedStorage()
         try await PersistenceKitBackend.openSchema(on: storage)
         let backend = PersistenceKitBackend(storage: storage)
-        try await backend.write(makeJob())
+        try await backend.write(indexedJob(0, stream: "s"))
         #expect(try await backend.pendingCount() == 1)
     }
 }

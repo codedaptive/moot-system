@@ -36,7 +36,7 @@ pub use job::{
     encode_job, encode_signal, filename_for_job, sortable_hlc,
 };
 pub use identifier::{MAX_CLAIM_IDENTIFIER_UTF8_BYTES, MAX_STREAM_ID_UTF8_BYTES};
-pub use backend::{QueueBackend, DEFAULT_CLAIM_BATCH_LIMIT};
+pub use backend::{QueueBackend, QueueClaimGate, DEFAULT_CLAIM_BATCH_LIMIT};
 pub use filesystem::FilesystemBackend;
 pub use facade::QueueKit;
 pub use facade::QueueLatencyWindow;

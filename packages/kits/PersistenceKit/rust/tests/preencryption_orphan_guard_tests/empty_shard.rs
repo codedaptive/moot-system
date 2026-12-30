@@ -1,3 +1,4 @@
+// codechi:test rit
 //! V16 and V17: shard create and merge with a zero-length file beside its aside.
 
 use crate::common;

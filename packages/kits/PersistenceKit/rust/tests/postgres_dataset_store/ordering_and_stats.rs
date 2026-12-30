@@ -1,3 +1,4 @@
+// codechi:test zit
 //! C-collation text ordering and column statistics.
 
 use uuid::Uuid;

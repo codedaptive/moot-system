@@ -5,7 +5,7 @@ import Testing
 
 /// A child that dies: the resend to a fresh child, the crash report, and the
 /// endings that are not crashes.
-@Suite("MootAIChild deaths")
+@Suite("MootAIChild deaths", .processQuiet(.shared))
 struct MootAIChildDeathTests: MootAIChildFixtures {
 
 /// The child aborts (as Core AI does on an engine refusal) while it holds a
@@ -54,25 +54,29 @@ func writeToAChildWithNoReaderIsTyped() async throws {
     await #expect(throws: MootAIFailure.self) { _ = try await backend.classify(request()) }
 }
 
-/// A load that never answers is ended by the load watchdog, so one wedged
-/// compile cannot hold every other model's requests; a watchdog's kill is the
-/// parent's choice and reports no package.
-@Test("a load the child never answers ends at the load watchdog and reports nothing")
-func aWedgedLoadEndsAtItsWatchdog() async throws {
-    let timing = ChildPhaseTiming()
-    defer { timing.report("aWedgedLoadEndsAtItsWatchdog") }
+@Test("a load the child holds is never timed and ends on the child's answer")
+func aHeldLoadEndsOnTheChildsAnswer() async throws {
     let root = try scratch()
     defer { try? FileManager.default.removeItem(at: root) }
+    try frames([ack(1, "q")], in: root, "ack.bin")
     let deaths = DeathLog()
-    let mootai = try child("exec /bin/sleep 30", in: root, limits: MootAIChildLimits(loadTimeoutSeconds: 1),
-                           onChildDeath: { deaths.add($0) })
-    timing.mark("backend-call")
-    let start = ContinuousClock.now
-    await #expect(throws: MootAIFailure.timedOut("mootai request deadline exceeded")) {
-        _ = try await mootai.backend(descriptor: try descriptor("q"), judgeTemplateSHA256: nil)
+    let mootai = try child(#"next; /usr/bin/touch "$0/loading"; while [ ! -e "$0/answer" ]; do /bin/sleep 0.02; done; /bin/cat "$0/ack.bin"; exec /bin/cat > /dev/null"#,
+                           in: root, onChildDeath: { deaths.add($0) })
+    let answer = root.appendingPathComponent("answer")
+    let package = try descriptor("q")
+    let load = Task { try await mootai.backend(descriptor: package, judgeTemplateSHA256: nil) }
+    defer {
+        FileManager.default.createFile(atPath: answer.path, contents: nil)
+        load.cancel()
     }
-    #expect(start.duration(to: .now) < .seconds(8))
-    timing.mark("backend-timeout-checked")
+    try #require(await appears(root.appendingPathComponent("loading"), within: 5))
+    let model = try #require(mootai.modelChild("q"))
+    #expect(await model.watchdogTimeouts() == [nil])
+    #expect(await model.requestsInFlight() == 1)
+    try Data().write(to: answer)
+    let backend = try await load.value
+    #expect(backend.packageID == "q")
+    #expect(await mootai.childLaunches() == 1)
     #expect(deaths.all.isEmpty)
 }
 
@@ -106,23 +110,6 @@ func endingsThatAreNotCrashesReportNothing() async throws {
         timing.mark("\(ending) classification-return")
         #expect(quiet.all.isEmpty, "\(ending)")
     }
-}
-
-/// A child that crashes during an unload reports nothing: an unload holds no
-/// package's work. The second package keeps the child through the unload.
-@Test("a crash during an unload reports no package")
-func aCrashDuringAnUnloadReportsNothing() async throws {
-    let root = try scratch()
-    defer { try? FileManager.default.removeItem(at: root) }
-    try frames([ack(1)], in: root, "one.bin")
-    try frames([ack(2, "q")], in: root, "two.bin")
-    let deaths = DeathLog()
-    let mootai = try child(#"next; /bin/cat "$0/one.bin"; next; /bin/cat "$0/two.bin"; next; kill -ABRT $$"#, in: root,
-                           onChildDeath: { deaths.add($0) })
-    let first = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
-    _ = try await mootai.backend(descriptor: try descriptor("q"), judgeTemplateSHA256: nil)
-    await first.unload()
-    #expect(deaths.all.isEmpty)
 }
 }
 #endif

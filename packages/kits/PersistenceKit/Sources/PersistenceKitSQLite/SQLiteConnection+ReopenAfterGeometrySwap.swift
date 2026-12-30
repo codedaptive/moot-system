@@ -42,7 +42,7 @@ extension SQLiteConnection {
         }
         handle = newHandle
         do {
-            try Self.setBusyTimeout(busyTimeout, on: newHandle, failurePrefix: "geometry reopen")
+            try Self.setBusyTimeout(busyTimeout, on: newHandle)
         } catch {
             close()
             throw error

@@ -74,15 +74,13 @@ pub(super) fn storage_after_rolled_back_inner_level_rename() -> Scratched<Sqlite
     storage
 }
 
-/// `OldKit` owns `drawers` and `nodes` but has no ledger row. A version-0 open
-/// records no ledger row, and it still registers its tables under its kit id.
-/// That is how this helper gets an owner with no row. The rename that follows is
-/// NoRow, and the helper asserts that outcome.
 pub(super) fn storage_after_no_row_rename() -> Scratched<SqliteStorage> {
     let storage = uncached_sqlite_storage!();
     storage
         .open(&SchemaDeclaration::new("OldKit", 0, base_tables()))
         .expect("open OldKit at version 0");
+    use crate::common::fixture_sql::FixtureSql;
+    storage.seed_sql("DELETE FROM _storagekit_migrations WHERE kit_id = 'OldKit'");
     let outcome = storage
         .rename_schema_kit("OldKit", "NewKit")
         .expect("rename OldKit to NewKit");

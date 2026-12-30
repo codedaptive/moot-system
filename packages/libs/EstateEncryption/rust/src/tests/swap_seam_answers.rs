@@ -1,3 +1,4 @@
+// codechi:test zut
 //! How the reporting swap classifies a seam's answer that names the input another way,
 //! a looping `-wal` link, and an lstat that fails (T7 to T10).
 

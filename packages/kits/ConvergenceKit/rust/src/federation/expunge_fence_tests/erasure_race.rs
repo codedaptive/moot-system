@@ -1,3 +1,4 @@
+// codechi:test zit
 //! An erasure that commits while a capture or a built batch is held.
 
 use super::fixtures::*;

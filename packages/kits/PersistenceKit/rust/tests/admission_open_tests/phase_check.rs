@@ -1,3 +1,4 @@
+// codechi:test zit
 //! B-35: every write before `activate` is refused by the phase check, and every write path works after it.
 
 use super::*;

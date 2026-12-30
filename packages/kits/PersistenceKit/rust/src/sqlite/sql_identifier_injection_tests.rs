@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: SQL-identifier injection is refused on every write path.
 
 use super::*;

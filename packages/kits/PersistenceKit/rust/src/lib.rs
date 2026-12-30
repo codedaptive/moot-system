@@ -37,6 +37,7 @@ pub mod estate_migration;
 // gc_pin and snapshot_registry types accessed via module path (like replication).
 pub mod gc_pin;
 pub mod generated_column;
+mod group_key;
 pub mod hashing_row_store;
 pub mod in_list;
 pub mod inmemory;
@@ -51,12 +52,16 @@ pub mod layout_signature;
 pub mod maintenance;
 pub mod observer;
 pub mod postgres;
+pub mod postgres_redaction;
+#[doc(hidden)]
+pub mod schema_migrations_seam;
 pub mod postgres_tls;
 pub mod predicate;
 pub mod incremental_replication;
 pub mod replication;
 // The process-wide resident index memory ledger (SPEC I-22a).
 pub mod resident_memory_ledger;
+mod row_group_count;
 pub mod row_key_derivation;
 pub mod row_store;
 pub mod schema;
@@ -64,8 +69,12 @@ pub mod snapshot_registry;
 // The one SQL string-literal and identifier quoter (SPEC I-21a); re-exported
 // below.
 pub mod sql_quoting;
+pub(crate) mod skip_log;
+pub(crate) mod skip_summary_sink;
+pub(crate) mod default_skip_summary;
 pub mod sqlite;
 pub mod storage;
+pub mod storage_layout;
 // The public timestamp codec (SPEC I-3): ISO-8601 text <-> epoch milliseconds
 // and the write clamp, used by both backends and by the kits above.
 pub mod timestamp;
@@ -73,6 +82,7 @@ mod tx_coordinator;
 mod estate_file_state_through;
 mod main_file_head;
 mod open_flags_without_create;
+mod python_surface;
 // Self-report telemetry via IntellectusLib.
 // report_storage_stats wraps StorageIntrospection::stats and emits persistence.db.*
 // metrics. Off by default — zero cost when monitoring is disabled.
@@ -111,9 +121,9 @@ pub use encryption::{
     apply_install_encryption_to_conn_with_backup,
     attach_with_install_key, check_pre_encryption_orphan, create_install_key,
     ensure_install_key, install_key_path, install_key_path_occupied, load_install_key, remove_install_key, repair_install_key,
-    sqlite_open_v2,
+    restore_estate_install_key, sqlite_open_v2,
     AeadProvider, AesGcmAeadProvider, EncryptionMode, EstateEncryptionConfig,
-    InstallKeyBackup, InstallKeyRepair, InstallKeySource, LoadedInstallKey, RowCrypto,
+    InstallKeyBackup, InstallKeyRepair, InstallKeyRestore, InstallKeySource, LoadedInstallKey, RowCrypto,
     INSTALL_KEY_FILE,
 };
 // Owner-only custody (files, and keys under HKEY_CURRENT_USER), re-exported
@@ -126,19 +136,23 @@ pub use estate_encryption::{
     create_new_owner_only, current_user_key_owned_by_current_user,
     restrict_current_user_key_to_owner, OwnerOnlyTarget,
 };
+pub use estate_encryption::is_escaped_scalar;
+#[cfg(not(windows))]
+pub use estate_encryption::platform_default_from_home;
 pub use error::*;
 pub use generated_column::*;
+pub use group_key::GroupKey;
+pub use row_group_count::RowGroupCount;
 pub use introspection::{StorageIntrospection, StorageStats};
 pub use inventory_snapshot::*;
 pub use layout_signature::{layout_signature_digest, layout_signature_text};
 pub use database_inventory::{capture_inventory, TableInventory};
 pub use telemetry::report_storage_stats;
 pub use observer::*;
-pub use postgres::{
-    audit_layout_ladder, ArchivedRelation, PostgresStorage, ARCHIVE_MANIFEST_TABLE_NAME,
-    ARCHIVE_SCHEMA_NAME, AUDIT_LAYOUT_KIT_ID, ESTATE_SCHEMA_NAME,
-};
+pub use postgres::{PostgresStorage, ARCHIVE_MANIFEST_TABLE_NAME, ARCHIVE_SCHEMA_NAME, ESTATE_SCHEMA_NAME};
+pub use postgres_redaction::redact_postgres_secrets;
 pub use predicate::*;
+pub use python_surface::run_python_surface;
 pub use resident_memory_ledger::ResidentMemoryLedger;
 // Replication types are not re-exported at crate root to avoid namespace collision.
 // Import them as `use persistence_kit::replication::{replicate, flush, hydrate, ...}`.
@@ -150,7 +164,7 @@ pub use row_store::*;
 pub use schema::*;
 pub use sql_quoting::{quote_identifier, quote_string_literal};
 pub use sqlite::{
-    AuditChronologyRepairReport, SqliteEstateFileState, SqliteJournalFormat, SqliteShard,
+    SqliteEstateFileState, SqliteJournalFormat, SqliteShard,
     SqliteStorage,
 };
 // Test seam: the steps `SqliteStorage::with_open_step_hook` reports. Absent
@@ -158,6 +172,7 @@ pub use sqlite::{
 #[cfg(any(test, feature = "test-support"))]
 pub use sqlite::SqliteOpenStep;
 pub use storage::*;
+pub use storage_layout::{STORAGE_LAYOUT_KIT_ID, STORAGE_LAYOUT_VERSION};
 pub use types::*;
 
 #[cfg(test)]
@@ -172,6 +187,12 @@ mod migrate_cache_eviction_tests;
 mod caching_row_store_tests;
 #[cfg(test)]
 mod skip_corrupt_forward_tests;
+#[cfg(test)]
+mod skip_log_tests;
+#[cfg(test)]
+mod default_skip_summary_tests;
+#[cfg(test)]
+mod row_store_count_grouped_default_tests;
 #[cfg(test)]
 mod encryption_tests;
 // The autocommit check and its test-only full-disk seam (PERSISTENCEKIT_SPEC

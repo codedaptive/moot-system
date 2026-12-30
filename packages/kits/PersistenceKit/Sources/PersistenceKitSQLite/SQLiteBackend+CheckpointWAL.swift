@@ -7,17 +7,9 @@ import PersistenceKit
 
 extension SQLiteBackend {
 
-    /// Refuses before activation and while a transaction is open on this
-    /// backend, then runs `PRAGMA wal_checkpoint` in `mode` and returns its
-    /// row. It takes no gate and leaves every checkpoint bracket's depth and
-    /// threshold as they are.
-    ///
-    /// The transaction refusal covers another task too: `runTransaction`
-    /// holds BEGIN IMMEDIATE across actor suspensions, and a checkpoint run
-    /// on the connection inside that transaction would fail in SQLite.
     func checkpointWAL(mode: WalCheckpointMode) throws -> WalCheckpointResult {
         try refuseWriteBeforeActivation(operation: "checkpointWAL")
-        if inTransaction {
+        if inTransaction || readSnapshotOwner != nil {
             throw StorageError.backendError(underlying: "checkpointWAL: a transaction is open on this storage")
         }
         let stmt = try connection.prepare("PRAGMA wal_checkpoint(\(mode == .passive ? "PASSIVE" : "TRUNCATE"))")

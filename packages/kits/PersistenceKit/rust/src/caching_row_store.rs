@@ -35,7 +35,7 @@ mod parent_chain_provider;
 mod row_store_impl;
 mod temporal_cache_key;
 mod temporal_query;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod test_seams;
 mod transaction_cache_eviction;
 

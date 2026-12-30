@@ -81,6 +81,14 @@ impl RowStore for OuterRows {
     fn count(&self, table: &str, predicate: Option<&StoragePredicate>) -> StorageResult<usize> {
         self.inner.count(table, predicate)
     }
+    fn count_grouped(
+        &self,
+        table: &str,
+        group_by: &crate::GroupKey,
+        predicate: Option<&StoragePredicate>,
+    ) -> StorageResult<Vec<crate::RowGroupCount>> {
+        self.inner.count_grouped(table, group_by, predicate)
+    }
 }
 
 pub(super) struct OuterBlobs {

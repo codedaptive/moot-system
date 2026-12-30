@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The SQLite dataset route checks identifiers before schema discovery.
 
 use persistence_kit::error::StorageError;

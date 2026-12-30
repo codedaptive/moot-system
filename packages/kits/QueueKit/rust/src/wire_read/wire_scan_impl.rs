@@ -7,7 +7,7 @@ use super::{push_members, WireScan};
 use super::Member;
 
 impl WireScan {
-    /// How many path nodes the scan made (the linearity gates read this).
+    #[cfg(test)]
     pub(crate) fn node_count(&self) -> usize {
         self.nodes.len()
     }

@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Hash-on-write: update and upsert hash the full merged row.
 
 use persistence_kit::row_store::RowStore;

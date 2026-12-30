@@ -21,6 +21,8 @@ public protocol RowStore: Sendable {
     ) async throws -> [StorageRow]
     func count(table: String, where predicate: StoragePredicate?) async throws -> Int
 
+    func countGrouped(table: String, groupBy: GroupKey, where predicate: StoragePredicate?) async throws -> [RowGroupCount]
+
     /// Corpus scan that skips rows with a corrupt stored value rather than
     /// failing the entire scan.
     ///
@@ -31,24 +33,6 @@ public protocol RowStore: Sendable {
     /// estate. For **point lookups** (single-row fetches by primary key) use
     /// `query(...)`, which is strict: a corrupt value in a point-lookup row is
     /// an unambiguous data-integrity failure and the caller must know about it.
-    ///
-    /// ## Contract
-    ///
-    /// Returns `(cleanRows, skippedCount)`. Rows that decode without error
-    /// appear in `cleanRows`. Rows that fail with `StorageError.corruptStoredValue`
-    /// are counted in `skippedCount` and logged via OSLog. Any other error
-    /// (engine failure, connectivity, locking) is re-thrown — those are systemic
-    /// failures, not data problems.
-    ///
-    /// ## Default implementation
-    ///
-    /// Calls `query(...)` and promotes a top-level `corruptStoredValue` error to
-    /// `([], 1)`. The SQLite and PostgreSQL row stores override this to skip
-    /// individual corrupt rows without aborting the scan, and every wrapping
-    /// row store (`CachingRowStore`, `HashingRowStore`, and the LocusKit and
-    /// GeniusLocusKit decorators) forwards it to the store it wraps, so the
-    /// default runs only on a store that cannot hold an unreadable value
-    /// (InMemory) or a test double.
     func querySkipCorrupt(
         table: String,
         where predicate: StoragePredicate?,

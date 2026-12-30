@@ -17,7 +17,7 @@ extension PostgreSQLBackend {
     /// same-named one, so a kit's newer version brings its newer layout;
     /// tables its ladder drops leave the view. The first declaration's kit id
     /// and version stay; the per-kit meta keys carry versions.
-    static func mergedDeclarations(_ current: SchemaDeclaration?, _ schema: SchemaDeclaration) -> SchemaDeclaration {
+    package static func mergedDeclarations(_ current: SchemaDeclaration?, _ schema: SchemaDeclaration) -> SchemaDeclaration {
         guard let current else { return schema }
         var tables = current.tables
         for table in schema.tables {

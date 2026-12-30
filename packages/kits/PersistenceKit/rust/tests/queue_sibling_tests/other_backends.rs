@@ -1,17 +1,20 @@
+// codechi:test zit
 //! `queue_sibling` on InMemory and PostgreSQL estates, and per-filename sibling IDs.
 
 use persistence_kit::{
-    BackendConfiguration, EstateConfiguration, ResidencyHint, SqliteTempStore, StorageError,
+    BackendConfiguration, EstateConfiguration, ResidencyHint, SqliteSynchronous, SqliteTempStore, StorageError,
 };
 
 #[test]
 fn inmemory_sibling_carries_cache_and_temp_store_options() {
     let config = EstateConfiguration::new(uuid::Uuid::new_v4(), BackendConfiguration::InMemory)
         .with_sqlite_cache_size(1234)
-        .with_sqlite_temp_store(SqliteTempStore::Memory);
+        .with_sqlite_temp_store(SqliteTempStore::Memory)
+        .with_sqlite_synchronous(SqliteSynchronous::Full);
     let sibling = config.queue_sibling("queue.sqlite").unwrap();
     assert_eq!(sibling.sqlite_cache_size, Some(1234));
     assert_eq!(sibling.sqlite_temp_store, SqliteTempStore::Memory);
+    assert_eq!(sibling.sqlite_synchronous(), SqliteSynchronous::Full);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Security hardening tests for the Rust port.
 //!
 //! Identifier guard: caller-supplied column names must be rejected when they

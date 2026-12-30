@@ -1,3 +1,4 @@
+// codechi:test zut
 //! R-78: how an estate manifest is read, and the manifests that refuse the create.
 
 use crate::*;

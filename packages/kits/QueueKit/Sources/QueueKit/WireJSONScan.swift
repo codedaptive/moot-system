@@ -85,14 +85,10 @@ enum WireJSONScan {
                 switch slot {
                 case .container(let id): root = id
                 case .number: rootNumber = slot
+                case .other: break
                 }
                 return
             }
-            // An integral number in an array is not recorded: an index never
-            // repeats, so no first occurrence needs holding, and "nothing
-            // recorded" already reads as written-as-integer. This keeps the map
-            // to containers, fractional numbers and object members.
-            if top.isArray, case .number(text: nil) = slot { return }
             let edge = WireNumberForms.Edge(parent: top.node, member: top.isArray ? .index(top.index) : .key(top.key))
             if slots[edge] == nil { slots[edge] = slot }
         }
@@ -222,10 +218,12 @@ enum WireJSONScan {
                 case 0x22:
                     var none: [UInt8]? = nil
                     try string(into: &none)
-                case 0x74, 0x66, 0x6E:  // true false null
+                    if frames.last?.isArray != true { record(.other) }
+                case 0x74, 0x66, 0x6E:
                     let word: [UInt8] = c == 0x74 ? Array("true".utf8) : c == 0x66 ? Array("false".utf8) : Array("null".utf8)
                     guard i + word.count <= n, Array(b[i..<i + word.count]) == word else { throw refuse("an unknown literal", at: i) }
                     i += word.count
+                    if frames.last?.isArray != true { record(.other) }
                 case 0x2D, 0x30...0x39:
                     let start = i
                     if b[i] == 0x2D { i += 1 }
@@ -241,9 +239,9 @@ enum WireJSONScan {
                         if i < n, b[i] == 0x2B || b[i] == 0x2D { i += 1 }
                         guard digits() > 0 else { throw refuse("a malformed number", at: start) }
                     }
-                    // The text is kept only for a number written with a fraction
-                    // or exponent; an integral one is recorded as such.
-                    record(.number(text: integral ? nil : String(decoding: b[start..<i], as: UTF8.self)))
+                    if !integral || frames.last?.isArray != true {
+                        record(.number(text: String(decoding: b[start..<i], as: UTF8.self)))
+                    }
                 default:
                     throw refuse("a byte that does not start a value", at: i)
                 }

@@ -1,3 +1,4 @@
+// codechi:test zit
 use convergence_kit::SyncValueBox;
 
 use super::support::*;
@@ -54,6 +55,8 @@ timestamp_vector!(accept decode_accepts_scaled_mantissa: "10e2" => 1000);
 timestamp_vector!(accept decode_accepts_negative_exponent_integral: "1000e-3" => 1);
 timestamp_vector!(accept decode_accepts_leading_zero_exponent: "1e0000000000000000000003" => 1000);
 timestamp_vector!(accept decode_accepts_long_zero_fraction: format!("1000.{}", "0".repeat(40)) => 1000);
+timestamp_vector!(accept decode_accepts_ten_thousand_zero_fraction: format!("1.{}", "0".repeat(10_000)) => 1);
+timestamp_vector!(accept decode_accepts_zero_with_long_padded_negative_exponent: format!("-0e-{}127", "0".repeat(10_000)) => 0);
 timestamp_vector!(accept decode_accepts_negative_zero: "-0" => 0);
 timestamp_vector!(accept decode_accepts_negative_zero_float: "-0.0" => 0);
 timestamp_vector!(accept decode_accepts_zero_at_exponent_limit: "0e127" => 0);
@@ -94,6 +97,7 @@ timestamp_vector!(refuse EXPONENT_OUT_OF_RANGE, decode_refuses_negative_exponent
 timestamp_vector!(refuse EXPONENT_OUT_OF_RANGE, decode_refuses1e400: "1e400");
 timestamp_vector!(refuse EXPONENT_OUT_OF_RANGE, decode_refuses_zero_with_negative_exponent_past_limit: "0e-128");
 timestamp_vector!(refuse EXPONENT_OUT_OF_RANGE, decode_refuses_leading_zero_exponent_past_limit: "1e0000000000000000000128");
+timestamp_vector!(refuse EXPONENT_OUT_OF_RANGE, decode_refuses_zero_with_unbounded_exponent_digits: format!("0e{}", "9".repeat(10_000)));
 
 /// The payload may come before `kind` in the object. The rule is judged on the
 /// whole object, so the order does not change the result.

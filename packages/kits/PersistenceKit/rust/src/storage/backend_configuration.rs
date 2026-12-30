@@ -1,6 +1,6 @@
 //! `BackendConfiguration`: which backend an estate opens, and its connection settings.
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum BackendConfiguration {
     InMemory,
     /// SQLite backend (sqlite.rs) — WAL-mode rusqlite over a

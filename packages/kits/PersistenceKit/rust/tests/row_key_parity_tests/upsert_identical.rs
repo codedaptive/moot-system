@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Control: an upsert with identical values still records a change.
 
 use persistence_kit::StorageEvent;

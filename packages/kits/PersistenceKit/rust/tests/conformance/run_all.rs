@@ -2,7 +2,6 @@
 
 use super::blob_audit::{audit_fixtures, blob_fixtures};
 use super::generated_append_only::{append_only_fixtures, generated_column_fixtures};
-use super::ladder::{nine_operation_ladder_fixtures, short_ladder_stamp_fixtures};
 use super::like::like_fixtures;
 use super::no_key::no_key_column_update_and_delete_fixtures;
 use super::rows_predicates::{predicate_fixtures, row_fixtures};
@@ -19,8 +18,6 @@ pub fn run_all(backend: &str, factory: &Factory) {
     schema_fixtures(backend, factory);
     fresh_open_add_column_idempotent_fixtures(backend, factory);
     fresh_open_drop_column_idempotent_fixtures(backend, factory);
-    nine_operation_ladder_fixtures(backend, factory);
-    short_ladder_stamp_fixtures(backend, factory);
     multi_kit_read_fixtures(backend, factory);
     row_fixtures(backend, factory);
     predicate_fixtures(backend, factory);

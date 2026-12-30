@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The owner thread writes and nests inside its own bracket, and a panic or rollback releases it cleanly.
 
 use super::*;

@@ -1,9 +1,10 @@
 //! Setup for the rollback cases: the timestamp estate, the schemas and the survival assertion.
 
+use crate::common::sqlite_at::sqlite_at;
 use crate::common::ScratchDir;
 use std::sync::Arc;
 use persistence_kit::error::StorageError;
-use persistence_kit::schema::{ColumnDeclaration, Migration, SchemaDeclaration, TableDeclaration};
+use persistence_kit::schema::{ColumnDeclaration, SchemaDeclaration, TableDeclaration};
 use persistence_kit::sqlite::SqliteStorage;
 use persistence_kit::types::{ColumnType, TypedValue};
 use persistence_kit::{IsolationLevel, Storage};
@@ -11,16 +12,8 @@ use super::support::*;
 
 /// A raw TEXT timestamp whose declared decoding is observably different from
 /// an undeclared read's text value.
-pub(super) fn write_timestamp_estate(storage: &dyn Storage) {
-    let setup = SchemaDeclaration::new(SETUP_KIT, 1, vec![]).with_migrations(vec![Migration {
-        from_version: 0,
-        to_version: 1,
-        operations: vec![both(
-            "CREATE TABLE legacy (id TEXT PRIMARY KEY, happened TEXT); \
-             INSERT INTO legacy VALUES ('row-1', '2000-01-01T00:00:00.000Z')",
-        )],
-    }]);
-    storage.open(&setup).expect("create raw timestamp table");
+pub(super) fn write_timestamp_estate(storage: &impl crate::common::fixture_sql::FixtureSql) {
+    storage.seed_sql("CREATE TABLE legacy (id TEXT PRIMARY KEY, happened TEXT); INSERT INTO legacy VALUES ('row-1', '2000-01-01T00:00:00.000Z')");
     storage.open(&stamp_legacy(3)).expect("stamp timestamp kit");
 }
 

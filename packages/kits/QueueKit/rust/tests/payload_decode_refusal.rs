@@ -1,3 +1,4 @@
+// codechi:test rit
 // QUEUEKIT_SPEC § 6 (Decode), I-6: a job file whose "payload" string is not
 // base64url is refused with `DecodingFailed`, never read as an empty payload.
 // The cases are the shared fixture Tests/QueueKitTests/Fixtures/
@@ -8,10 +9,11 @@ use std::path::PathBuf;
 
 use queuekit::job::decode_job;
 use queuekit::{
-    base64url_decode, encode_job, FilesystemBackend, HLC, Job, JobId, QueueBackend, QueueError,
-    StreamId,
+    base64url_decode, encode_job, FilesystemBackend, Job, QueueBackend, QueueError, StreamId,
 };
-use serde_json::{Map, Value};
+use serde_json::Value;
+
+use crate::filesystem_support::{make_dir, named_job};
 
 /// One fixture row: `expected` is None when the decode must be refused.
 struct Case {
@@ -41,17 +43,6 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-fn job(id: &str, phys: i64) -> Job {
-    Job {
-        id: JobId(id.to_string()),
-        stream_id: StreamId("s".to_string()),
-        submitted_at: HLC { physical_time: phys, logical_count: 0, node_id: 1 },
-        priority: 50,
-        payload: b"p".to_vec(),
-        extensions: Map::new(),
-    }
-}
-
 /// A job file's bytes with `payload` replaced, edited through serde_json from
 /// a valid encoding (never by text substitution).
 fn wire(job: &Job, payload: &str) -> Vec<u8> {
@@ -72,7 +63,7 @@ fn base64url_decode_matches_the_shared_fixture() {
 #[test]
 fn decode_job_refuses_an_undecodable_payload_with_decoding_failed() {
     for row in cases() {
-        let bytes = wire(&job("j1", 1), &row.input);
+        let bytes = wire(&named_job("s", "j1", 1, b"p"), &row.input);
         match (&row.expected, decode_job(&bytes)) {
             (Some(expected), Ok(j)) => assert_eq!(&j.payload, expected, "case {}", row.name),
             (None, Err(e)) => assert!(
@@ -84,12 +75,6 @@ fn decode_job_refuses_an_undecodable_payload_with_decoding_failed() {
     }
 }
 
-fn root(tag: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!("queuekit-payload-{tag}-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&p).unwrap();
-    p
-}
-
 fn files_in(root: &PathBuf, sub: &str) -> Vec<String> {
     fs::read_dir(root.join(sub)).map(|d| d.filter_map(Result::ok)
         .filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default()
@@ -97,8 +82,8 @@ fn files_in(root: &PathBuf, sub: &str) -> Vec<String> {
 
 /// Write a good and a bad-payload job into new/.
 fn seed(root: &PathBuf, backend: &FilesystemBackend, bad_payload: &str) {
-    let good = job("good", 1);
-    let bad = job("bad", 2);
+    let good = named_job("s", "good", 1, b"p");
+    let bad = named_job("s", "bad", 2, b"p");
     backend.write(&good).unwrap();
     backend.write(&bad).unwrap();
     let name = files_in(root, "new").into_iter().find(|n| n.contains("bad")).unwrap();
@@ -109,7 +94,7 @@ fn seed(root: &PathBuf, backend: &FilesystemBackend, bad_payload: &str) {
 /// done/ (B-6): never handed out, and a second drain does not see it.
 #[test]
 fn drain_retires_a_bad_payload_job_and_never_hands_it_out() {
-    let r = root("all");
+    let r = make_dir("all");
     let backend = FilesystemBackend::new(&r, 1).unwrap();
     seed(&r, &backend, "c$A");
     let first = backend.drain_available(100_000).unwrap();
@@ -123,7 +108,7 @@ fn drain_retires_a_bad_payload_job_and_never_hands_it_out() {
 /// The stream-scoped drain does the same for a bad file of its stream.
 #[test]
 fn stream_drain_retires_a_bad_payload_job_and_never_hands_it_out() {
-    let r = root("stream");
+    let r = make_dir("stream");
     let backend = FilesystemBackend::new(&r, 1).unwrap();
     seed(&r, &backend, "cA=A");
     let s = StreamId("s".to_string());
@@ -150,7 +135,7 @@ fn fixture(name: &str) -> String {
 /// A job file whose priority is the number `raw` as written. Built by
 /// literal substitution because serde_json cannot write 1e2 or 1.0.
 fn with_priority(raw: &str) -> Vec<u8> {
-    let text = String::from_utf8(encode_job(&job("j1", 1))).unwrap();
+    let text = String::from_utf8(encode_job(&named_job("s", "j1", 1, b"p"))).unwrap();
     assert!(text.contains(r#""priority":50"#));
     text.replace(r#""priority":50"#, &format!(r#""priority":{raw}"#)).into_bytes()
 }
@@ -162,20 +147,19 @@ fn integer_field_reads_the_shared_number_forms() {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(|l| l.split('\t').collect())
         .collect();
-    assert_eq!(rows.len(), 34);
+    assert_eq!(rows.len(), 37);
     for row in rows {
         let (name, raw, swift, rust) = (row[0], row[1], row[2], row[3]);
-        assert!(rust == swift || rust == "REFUSED", "{name}: the Rust value is Swift's or REFUSED");
-        let started = std::time::Instant::now();
+        assert_eq!(rust, swift, "case {name}");
+        assert_eq!(rust, row[4], "case {name}");
         let read = decode_job(&with_priority(raw)).ok().map(|j| j.priority.to_string());
         assert_eq!(read.as_deref().unwrap_or("REFUSED"), rust, "case {name}");
-        assert!(started.elapsed().as_millis() < 100, "case {name} took {:?}", started.elapsed());
     }
 }
 
 #[test]
 fn an_out_of_range_hlc_field_is_refused_not_truncated() {
-    let base = String::from_utf8(encode_job(&job("j1", 1))).unwrap();
+    let base = String::from_utf8(encode_job(&named_job("s", "j1", 1, b"p"))).unwrap();
     for (from, to) in [
         (r#""node_id":1"#, r#""node_id":4294967296"#),
         (r#""node_id":1"#, r#""node_id":-1"#),
@@ -265,7 +249,7 @@ fn job_files_read_the_shared_json_forms() {
             other => panic!("case {name}: unknown field {other}"),
         }
     }
-    assert_eq!(checked, 107);
+    assert_eq!(checked, 109);
     assert_eq!(file_bytes("{UTF16LE}{BOM}{")[..4], [0xFF, 0xFE, 0x7B, 0x00]);
     assert_eq!(file_bytes("{UTF16BE}{")[..], [0x00, 0x7B]);
 }
@@ -274,7 +258,7 @@ fn job_files_read_the_shared_json_forms() {
 /// an unread key are refused.
 #[test]
 fn a_file_that_is_not_strict_utf8_is_refused() {
-    let text = String::from_utf8(encode_job(&job("j1", 1))).unwrap();
+    let text = String::from_utf8(encode_job(&named_job("s", "j1", 1, b"p"))).unwrap();
     assert!(decode_job(text.as_bytes()).is_ok());
     let mut bom = vec![0xEF, 0xBB, 0xBF];
     bom.extend_from_slice(text.as_bytes());

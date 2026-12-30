@@ -71,19 +71,19 @@ impl Storage for SqliteStorage {
         &self,
         limits: InventorySnapshotLimits,
     ) -> InventorySnapshotResult<InventorySnapshot> {
-        // Snapshot reads must begin after any writer transaction ends. The
-        // coordinator blocks a different thread's bracket; a same-thread
-        // request inside one cannot wait for itself, so it fails closed.
         self.tx_coord.acquire();
         let mut inner = self.inner.lock().unwrap();
+        if inner.read_snapshot_owner == Some(std::thread::current().id()) {
+            return Err(InventorySnapshotError::from(StorageError::TransactionConflict {
+                detail: "inventory snapshot: refused inside a read snapshot".to_owned(),
+            }));
+        }
         let result = (|| {
             if inner.tx_depth != 0 {
                 return Err(InventorySnapshotError::from(StorageError::TransactionConflict {
                     detail: "inventory snapshot requires a fresh SQLite read transaction".to_owned(),
                 }));
             }
-            // This is deliberately a deferred read transaction, never the
-            // BEGIN IMMEDIATE writer helper used by Storage::transaction.
             inner
                 .conn
                 .execute_batch("BEGIN")
@@ -106,33 +106,21 @@ impl Storage for SqliteStorage {
                 }
             }
         })();
-        // Keep an enclosing same-thread writer bracket's coordinator claim
-        // intact when the snapshot correctly refuses to run inside it.
         let depth = inner.tx_depth;
         drop(inner);
         self.tx_coord.release_if_closed(depth);
         result
     }
 
-    // Schema DDL (open, migrate, rename_schema_kit, replay_ladder) is a write:
-    // it takes a `WriteTurn` like the row writers, so a call from another
-    // thread waits for an open bracket instead of running inside it and being
-    // rolled back with it. The bracket's own thread re-enters and runs inside
-    // its bracket.
-    /// Apply the schema, evicting this storage's present-read cache at scope end
-    /// on success or failure. Emits no `TableChange`; a first open's cache is empty.
     fn open(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         let _cache_eviction = crate::caching_row_store::TransactionCacheEviction(self.cache.as_deref());
-        // Validate SQL names, then the kit ID, before the write turn, the
-        // ledger table or the schema merge is touched.
         schema.validate_table_names()?;
         let _turn = self.tx_coord.write_turn();
         let mut inner = self.inner.lock().map_err(|_| StorageError::BackendError {
             underlying: "open: the connection lock is poisoned".into(),
         })?;
-        // `CREATE ... IF NOT EXISTS` of a table that exists writes nothing, so
-        // `query_only` alone would let an admitted storage's open succeed.
         inner.require_activated("open")?;
+        refuse_old_storage_layout(&inner.conn, &self.config)?;
         inner.run_write(|inner| apply_schema(inner, schema))
     }
     fn close(&self) -> StorageResult<()> {
@@ -149,17 +137,30 @@ impl Storage for SqliteStorage {
     }
     fn current_schema_version(&self) -> StorageResult<i32> {
         let guard = self.inner.lock().unwrap();
-        let v: i64 = guard
+        let statement_error = |e: rusqlite::Error| StorageError::BackendError {
+            underlying: format!("schema version: {e}"),
+        };
+        let mut statement = guard
             .conn
-            .query_row(
-                r#"SELECT MAX("version") FROM "_storagekit_migrations""#,
-                [],
-                |r| r.get::<_, Option<i64>>(0).map(|o| o.unwrap_or(0)),
-            )
-            .map_err(|e| StorageError::BackendError {
-                underlying: format!("schema version: {e}"),
-            })?;
-        Ok(v as i32)
+            .prepare(r#"SELECT "version", upper(typeof("version")) FROM "_storagekit_migrations""#)
+            .map_err(statement_error)?;
+        let rows = statement
+            .query_map([], |r| Ok((r.get::<_, SqlValue>(0)?, r.get::<_, String>(1)?)))
+            .map_err(statement_error)?;
+        let mut max: Option<i64> = None;
+        for row in rows {
+            let (stored, class) = row.map_err(statement_error)?;
+            let SqlValue::Integer(stored) = stored else {
+                return Err(StorageError::BackendError {
+                    underlying: format!("_storagekit_migrations.version is not an integer: stored as {class}"),
+                });
+            };
+            max = max.max(Some(stored));
+        }
+        let Some(max) = max else { return Ok(0) };
+        i32::try_from(max).map_err(|_| StorageError::BackendError {
+            underlying: format!("_storagekit_migrations.version is outside the i32 range: {max}"),
+        })
     }
 
     /// The kit's ledger version, read through `schema_ledger_version_for`:
@@ -254,103 +255,27 @@ impl Storage for SqliteStorage {
                 underlying: "has_no_tables: injected catalog read failure".into(),
             });
         }
-        guard.conn
-            .query_row(
-                "SELECT NOT EXISTS (SELECT 1 FROM main.sqlite_master WHERE type = 'table')",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|e| map_sql_err(e, "main.sqlite_master"))
+        has_no_tables(&guard.conn)
     }
 
-    /// Read-only registration (SPEC I-7). Order, and a refusal changes
-    /// nothing: `validate_table_names`; the kit's ledger version must equal
-    /// `schema.version` (an absent ledger or unknown kit reads 0; other ledger
-    /// read errors propagate); every declared table must exist in `main` and carry every
-    /// declared column with the native type the SQLite DDL emits for its
-    /// `ColumnType`, read from `PRAGMA main.table_xinfo`. A JSON column also
-    /// accepts TEXT: shipped migrations declared JSON extension columns as
-    /// TEXT while fresh declarations use BLOB, and a current estate must open
-    /// without being rewritten. Extra physical columns and undeclared tables
-    /// are accepted; keys, constraints and indices are not checked.
-    ///
-    /// The declarations then register through `register_table_declarations`
-    /// under the same rule `open` and `migrate` apply (the first registration
-    /// of a table is kept when another kit already owns it; the same kit
-    /// replaces), with `record_undo` false. No DDL runs, no table or ledger
-    /// row is written, and an enclosing transaction's rollback does not
-    /// remove a later registration, even with an identical layout. The inner
-    /// lock serializes validation and registry update without a write turn, so
-    /// this call does not wait for another thread's open transaction.
-    /// Registration-identity checks protect it from that transaction's rollback.
-    /// The present-read cache is evicted at scope end because reads now decode
-    /// by the registered types.
+    fn schema_ladder_base(&self) -> Option<crate::storage::SchemaLadderBase<'_>> {
+        Some(crate::storage::SchemaLadderBase {
+            backend: crate::storage::schema_ladder_backend::SchemaLadderBackend::Sqlite(self),
+        })
+    }
+
+    fn database_has_user_tables(&self) -> StorageResult<bool> {
+        self.has_no_tables().map(|none| !none)
+    }
+
     fn open_existing(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
-        let _cache_eviction = crate::caching_row_store::TransactionCacheEviction(self.cache.as_deref());
-        schema.validate_table_names()?;
-        let mut guard = self.inner.lock().unwrap();
-        // Probe before reading: only an absent ledger or unknown kit is version
-        // zero. Preparation, stepping and decoding errors must reach the caller.
-        // Only a `table` in main's catalog is the ledger; a view or other
-        // object with the ledger's name reads as no ledger, as in the Swift port.
-        let version = if main_base_table_exists(&guard.conn, "_storagekit_migrations")? {
-            guard.conn.query_row(
-                r#"SELECT "version" FROM "_storagekit_migrations" WHERE "kit_id" = ?"#,
-                [&schema.kit_id], |row| row.get::<_, i32>(0),
-            ).optional().map_err(|e| map_sql_err(e, "_storagekit_migrations"))?.unwrap_or(0)
-        } else {
-            0
-        };
-        if version != schema.version {
-            return Err(StorageError::ConstraintViolation {
-                detail: format!("frozen schema requires migration: {}", schema.kit_id),
-            });
-        }
-        for table in &schema.tables {
-            let incomplete = || StorageError::ConstraintViolation {
-                detail: format!("frozen schema is incomplete: {}", table.name),
-            };
-            // `table_xinfo` lists generated columns too, as the layout probe in
-            // `apply_schema` does. An absent table lists no row.
-            let mut statement = guard
-                .conn
-                .prepare(&format!("PRAGMA main.table_xinfo({})", quote_identifier(&table.name)))
-                .map_err(|e| map_sql_err(e, &table.name))?;
-            let physical: BTreeMap<String, String> = statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?.unwrap_or_default().to_uppercase(),
-                    ))
-                })
-                .map_err(|e| map_sql_err(e, &table.name))?
-                .collect::<rusqlite::Result<_>>()
-                .map_err(|e| map_sql_err(e, &table.name))?;
-            let complete = !physical.is_empty()
-                && table.columns.iter().all(|column| {
-                    let stored = physical.get(&column.name).map(String::as_str);
-                    stored == Some(native_type(column.column_type))
-                        || (column.column_type == ColumnType::Json && stored == Some("TEXT"))
-                });
-            if !complete {
-                return Err(incomplete());
-            }
-        }
-        register_table_declarations(&mut guard, schema, false);
-        Ok(())
+        open_existing_schema(self, schema, true)
     }
 
-    /// Move the ledger row for `old_kit_id` to `new_kit_id` (SPEC I-7a). The
-    /// presence checks and the UPDATE run under the one connection lock, so
-    /// no other ledger write can interleave between the conflict check and
-    /// the rewrite; `kit_id` is the table's primary key and the check
-    /// guarantees the UPDATE cannot collide. `version` and `applied_at` are
-    /// untouched. Once the UPDATE succeeds, the kit's per-table ownership
-    /// entries follow it immediately, so a migrate in the same bracket sees
-    /// the new owner. The level's shared declaration undo log restores layouts
-    /// and ownership on rollback in reverse write order. Both kit IDs must be
-    /// non-empty bytes 0x21..=0x7e; refusal precedes write admission and ledger
-    /// access, including for equal IDs or an absent ledger.
+    fn open_existing_for_upgrade(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
+        open_existing_schema(self, schema, false)
+    }
+
     fn rename_schema_kit(
         &self,
         old_kit_id: &str,
@@ -358,14 +283,13 @@ impl Storage for SqliteStorage {
     ) -> StorageResult<SchemaKitRenameOutcome> {
         validate_kit_id(old_kit_id)?;
         validate_kit_id(new_kit_id)?;
-        // DDL write: waits for another thread's open bracket (see `open`).
         let _turn = self.tx_coord.write_turn();
         let mut guard = self.inner.lock().unwrap();
         guard.require_activated("rename_schema_kit")?;
-        // Autocommit check around the write (PERSISTENCEKIT_SPEC B-2c).
         guard.run_write(|guard| {
-            // "no row" and "row at version 0" must be told apart here, which is
-            // why this does not go through `current_schema_version_for`.
+            if !main_base_table_exists(&guard.conn, "_storagekit_migrations")? {
+                return Ok(SchemaKitRenameOutcome::NoRow);
+            }
             let ledger_version = |kit_id: &str| -> StorageResult<Option<i32>> {
                 guard
                     .conn
@@ -398,8 +322,6 @@ impl Storage for SqliteStorage {
                 .map_err(|e| StorageError::BackendError {
                     underlying: format!("rename schema kit: {e}"),
                 })?;
-            // Move only after the ledger UPDATE succeeds. NoRow, Conflict and
-            // failed updates cannot change the declaration owner.
             let mut moved_tables = Vec::new();
             for (table, owner) in &mut guard.table_kit_ids {
                 if owner == old_kit_id {
@@ -420,19 +342,15 @@ impl Storage for SqliteStorage {
         })
     }
 
-    /// Run migrations, evicting this storage's present-read cache at scope end
-    /// on success or failure, even after a committed hop. Emits no `TableChange`.
     fn migrate(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
         let _cache_eviction = crate::caching_row_store::TransactionCacheEviction(self.cache.as_deref());
-        // Validate all SQL identifiers, then the kit ID, before write admission
-        // or ledger access (see `open`).
         schema.validate_table_names()?;
-        // DDL write: waits for another thread's open bracket (see `open`).
         let _turn = self.tx_coord.write_turn();
         let mut inner = self.inner.lock().map_err(|_| StorageError::BackendError {
             underlying: "migrate: the connection lock is poisoned".into(),
         })?;
         inner.require_activated("migrate")?;
+        refuse_old_storage_layout(&inner.conn, &self.config)?;
         inner.run_write(|inner| apply_schema(inner, schema))
     }
 
@@ -441,54 +359,26 @@ impl Storage for SqliteStorage {
         _isolation: IsolationLevel,
         block: &mut dyn FnMut(&dyn StorageTransaction) -> StorageResult<()>,
     ) -> StorageResult<()> {
-        // BEGIN IMMEDIATE takes the write lock up front so the block's first
-        // mutation can't fail on a busy DB mid-transaction. The lock on
-        // `inner` is taken only to issue each bracket statement and released
-        // before the block runs — the block's sub-stores re-lock per call, so
-        // holding it across `block` would deadlock against them.
-        //
-        // Isolation: `tx_coord` owns the WHOLE bracket across both entry points
-        // on this connection — `transaction()` and `append_rows` — not just this
-        // function. `acquire()` blocks until any OTHER thread's open bracket
-        // fully closes before this call proceeds, so an unrelated concurrent
-        // caller's independent transaction can never be silently absorbed as a
-        // SAVEPOINT inside this bracket and discarded by this bracket's rollback.
-        //
-        // Same-thread reentrancy (a block that itself opens a `transaction()`
-        // or reaches `append_rows`) is unaffected: `acquire()` returns
-        // immediately for the thread that already owns the bracket, and
-        // `Inner::nest_begin` takes the SAVEPOINT path whenever `tx_depth` is
-        // already ≥ 1.
-        //
-        // Plain writes: `block` receives this storage itself, so its sub-stores
-        // are the same ones any other caller gets. What keeps another thread's
-        // plain write out of this bracket is the `WriteTurn` each writer takes:
-        // it waits until the bracket closes, then runs on its own, in arrival
-        // order. This thread's writes, through any handle on this storage, run
-        // inside the bracket.
         self.tx_coord.acquire();
         let mut inner = self.inner.lock().unwrap();
-        if let Err(error) = inner.require_activated("transaction") {
+        if inner.read_snapshot_owner == Some(std::thread::current().id()) {
+            return Err(StorageError::TransactionConflict {
+                detail: "transaction: refused inside a read snapshot".to_owned(),
+            });
+        }
+        if let Err(error) = inner.require_transaction_allowed("transaction") {
             let depth = inner.tx_depth;
             drop(inner);
             self.tx_coord.release_if_closed(depth);
             return Err(error);
         }
         if let Err(e) = inner.nest_begin() {
-            // Failed before opening anything (or failed to add a further
-            // nested level) — release ownership if that leaves depth at 0,
-            // otherwise the owning thread keeps it for its still-open outer
-            // bracket.
             let depth = inner.tx_depth;
             drop(inner);
             self.tx_coord.release_if_closed(depth);
             return Err(map_sql_err(e, "transaction"));
         }
         drop(inner);
-        // Unwind guard: a panic in `block` rolls this level back and releases
-        // ownership on the way out. Without it the owner stays set and every
-        // other thread's write waits forever for a bracket nobody can close.
-        // The normal paths below disarm it and close the level themselves.
         struct Unwind<'a> {
             inner: &'a Mutex<Inner>,
             coord: &'a TxCoordinator,
@@ -501,8 +391,6 @@ impl Storage for SqliteStorage {
                     inner.nest_rollback();
                     let depth = inner.tx_depth;
                     drop(inner);
-                    // A panic while a sub-store held the lock poisoned it; the
-                    // level is rolled back, so later callers may use it.
                     self.inner.clear_poison();
                     self.coord.release_if_closed(depth);
                 }
@@ -522,7 +410,6 @@ impl Storage for SqliteStorage {
                 result
             }
             Err(e) => {
-                // Best-effort rollback; surface the block's error regardless.
                 let mut inner = self.inner.lock().unwrap();
                 inner.nest_rollback();
                 let depth = inner.tx_depth;

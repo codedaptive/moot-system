@@ -1,3 +1,4 @@
+// codechi:test zit
 use convergence_kit::pairing::{PairingProposal, PairingAcceptance, HyperplaneFamilySpec};
 
 // ── Hostile hyperplane-family dimension ────────────────────────

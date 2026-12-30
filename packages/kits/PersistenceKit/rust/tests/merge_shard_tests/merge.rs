@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `Storage::merge_shard`: the copy, its rollback, and the caller's own transaction.
 
 use persistence_kit::inmemory::InMemoryStorage;
@@ -98,7 +99,7 @@ fn missing_shard_fails() {
 #[test]
 fn install_keyed_merge_decrypts_the_shard() {
     let dir = TempDir::new("keyed");
-    ensure_install_key(&dir.0).expect("install key");
+    ensure_install_key(&dir.0, &key_backup(&dir.0)).expect("install key");
     let estate = sqlite_at(&dir.file("estate.sqlite"));
     let shard = dir.file("estate.shard.sqlite");
     write_shard(&shard, &[("k", "keyed")]);

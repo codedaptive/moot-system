@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The row-crypto seam on the `ssc_facts` column.
 
 // ─────────────────────────────────────────────────────────────────────────────

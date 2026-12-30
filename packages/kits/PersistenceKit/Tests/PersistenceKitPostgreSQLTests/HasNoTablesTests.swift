@@ -1,24 +1,3 @@
-// HasNoTablesTests.swift
-//
-// `Storage.hasNoTables()` on PostgreSQL.
-//
-// Live: each case runs on a database of its own (`.freshPostgreSQLDatabase`). Without
-// POSTGRES_TEST_URL each is a recorded skip, or a failure when POSTGRES_TEST_REQUIRED
-// is exactly 1, as the other PostgreSQL cases are. A skipped case is not a passed one.
-//
-// The rule these cases hold the implementation to: every non-system, non-temporary
-// schema of the database counts, the estate schema `moot` among them; relations of kind
-// r (ordinary), p (partitioned) and f (foreign) count; views, materialized views,
-// sequences and indexes do not. The pool may create `moot` on its first connection
-// (SPEC I-9a). That creates no table, so a fresh database still answers true.
-//
-// Raw DDL batches share one admin connection through withStatements, with one
-// statement per call. A foreign table needs a
-// foreign data wrapper: the case creates one with no handler, which needs no extension.
-// An index on a materialized view is a table-free fixture, so it is exercised here. An
-// index on a table is not: it is always accompanied by that table, which counts on its
-// own. TOAST tables accompany counted tables and cannot be isolated in a table-free fixture.
-
 import Foundation
 import PersistenceKit
 import PersistenceKitPostgreSQL
@@ -101,10 +80,10 @@ struct HasNoTablesPostgreSQLTests {
         await storage.close()
     }
 
-    /// A table in the public schema with no row counts, and no ledger is present beside it.
     @Test(.freshPostgreSQLDatabase) func ordinaryTablePresenceIsIndependentOfRows() async throws {
         guard let url = PostgreSQLTestDatabase.url else { return }
-        _ = try await PostgreSQLTestDatabase.strings("CREATE TABLE public.pk_probe_empty (id integer)", in: url)
+        _ = try await PostgreSQLTestDatabase.strings("CREATE SCHEMA IF NOT EXISTS moot", in: url)
+        _ = try await PostgreSQLTestDatabase.strings("CREATE TABLE moot.pk_probe_empty (id integer)", in: url)
         let storage = makePostgreSQLStorage(url)
         #expect(try await storage.schemaLedgerVersion(for: "tx") == .absent,
                 "no ledger may be present for this to isolate the table")
@@ -112,12 +91,11 @@ struct HasNoTablesPostgreSQLTests {
         await storage.close()
     }
 
-    /// A foreign database holds a populated table in the public schema and no ledger. It is
-    /// not empty, so the fact is false.
     @Test(.freshPostgreSQLDatabase) func foreignTableWithoutLedgerHasTables() async throws {
         guard let url = PostgreSQLTestDatabase.url else { return }
-        _ = try await PostgreSQLTestDatabase.strings("CREATE TABLE public.pk_probe_legacy (id integer)", in: url)
-        _ = try await PostgreSQLTestDatabase.strings("INSERT INTO public.pk_probe_legacy VALUES (1)", in: url)
+        _ = try await PostgreSQLTestDatabase.strings("CREATE SCHEMA IF NOT EXISTS moot", in: url)
+        _ = try await PostgreSQLTestDatabase.strings("CREATE TABLE moot.pk_probe_legacy (id integer)", in: url)
+        _ = try await PostgreSQLTestDatabase.strings("INSERT INTO moot.pk_probe_legacy VALUES (1)", in: url)
         let storage = makePostgreSQLStorage(url)
         #expect(try await storage.schemaLedgerVersion(for: "tx") == .absent)
         #expect(try await storage.hasNoTables() == false)
@@ -153,10 +131,7 @@ struct HasNoTablesPostgreSQLTests {
         await storage.close()
     }
 
-    /// A table in each user schema counts, and a table of each counted relkind counts. Each
-    /// shape is created alone, checked, dropped, and the database is checked empty again, so
-    /// no shape can be answered by another.
-    @Test(.freshPostgreSQLDatabase) func postgresUserSchemasAndTableKindsCount() async throws {
+    @Test(.freshPostgreSQLDatabase) func postgresOnlyEstateTableKindsCount() async throws {
         guard let url = PostgreSQLTestDatabase.url else { return }
         try await PostgreSQLTestDatabase.withStatements(in: url) { read in
             for statement in [
@@ -190,12 +165,12 @@ struct HasNoTablesPostgreSQLTests {
                 RelationShape(label: "estate schema stray table", schema: "moot", kind: "r",
                               create: "CREATE TABLE moot.pk_probe (id integer)",
                               drop: "DROP TABLE moot.pk_probe"),
-                RelationShape(label: "partitioned table", schema: "historical", kind: "p",
-                              create: "CREATE TABLE historical.pk_probe (id integer) PARTITION BY RANGE (id)",
-                              drop: "DROP TABLE historical.pk_probe"),
-                RelationShape(label: "foreign table", schema: "historical", kind: "f",
-                              create: "CREATE FOREIGN TABLE historical.pk_probe (id integer) SERVER pk_probe_server",
-                              drop: "DROP FOREIGN TABLE historical.pk_probe"),
+                RelationShape(label: "partitioned table", schema: "moot", kind: "p",
+                              create: "CREATE TABLE moot.pk_probe (id integer) PARTITION BY RANGE (id)",
+                              drop: "DROP TABLE moot.pk_probe"),
+                RelationShape(label: "foreign table", schema: "moot", kind: "f",
+                              create: "CREATE FOREIGN TABLE moot.pk_probe (id integer) SERVER pk_probe_server",
+                              drop: "DROP FOREIGN TABLE moot.pk_probe"),
             ]
             for shape in shapes {
                 _ = try await read(shape.create)
@@ -203,7 +178,7 @@ struct HasNoTablesPostgreSQLTests {
                     "SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
                         + "WHERE n.nspname = '\(shape.schema)' AND c.relname = 'pk_probe'")
                 #expect(kinds == [shape.kind], "\(shape.label): the relation must exist for the check to mean anything")
-                #expect(try await storage.hasNoTables() == false, "\(shape.label) must count")
+                #expect(try await storage.hasNoTables() == (shape.schema != "moot"), "\(shape.label)")
                 _ = try await read(shape.drop)
                 #expect(try await storage.hasNoTables(), "\(shape.label) dropped: the database is empty again")
             }
@@ -211,24 +186,21 @@ struct HasNoTablesPostgreSQLTests {
         }
     }
 
-    /// Views, a materialized view, an index on that materialized view, a sequence and a
-    /// temporary table of another session do not count. The fixtures accumulate, with the
-    /// fact checked after each addition.
     @Test(.freshPostgreSQLDatabase) func postgresExcludedRelationsDoNotCount() async throws {
         guard let url = PostgreSQLTestDatabase.url else { return }
         try await PostgreSQLTestDatabase.withStatements(in: url) { read in
             let storage = makePostgreSQLStorage(url)
             #expect(try await storage.hasNoTables())
-            _ = try await read("CREATE VIEW public.pk_probe_view AS SELECT 1 AS x")
+            _ = try await read("CREATE VIEW moot.pk_probe_view AS SELECT 1 AS x")
             #expect(try await storage.hasNoTables(), "a view is not a table")
-            _ = try await read("CREATE MATERIALIZED VIEW public.pk_probe_matview AS SELECT 1 AS x")
+            _ = try await read("CREATE MATERIALIZED VIEW moot.pk_probe_matview AS SELECT 1 AS x")
             #expect(try await storage.hasNoTables(), "a materialized view is not a table")
-            _ = try await read("CREATE INDEX pk_probe_matview_x ON public.pk_probe_matview (x)")
+            _ = try await read("CREATE INDEX pk_probe_matview_x ON moot.pk_probe_matview (x)")
             #expect(try await storage.hasNoTables(), "an index on a materialized view is not a table")
-            _ = try await read("CREATE SEQUENCE public.pk_probe_seq")
+            _ = try await read("CREATE SEQUENCE moot.pk_probe_seq")
             #expect(try await storage.hasNoTables(), "a sequence is not a table")
             let excluded = try await read(
-                "SELECT count(*)::text FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+                "SELECT count(*)::text FROM pg_class WHERE relnamespace = 'moot'::regnamespace "
                     + "AND relname LIKE 'pk_probe%' AND relkind IN ('v', 'm', 'i', 'S')")
             #expect(excluded == ["4"],
                     "the view, materialized view, index and sequence must exist for the check to mean anything")

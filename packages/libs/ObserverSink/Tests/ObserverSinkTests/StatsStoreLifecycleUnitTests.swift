@@ -16,11 +16,17 @@ private let expectedNotOpenReason =
 @Suite("StatsStore lifecycle")
 struct StatsStoreLifecycleTests {
 
-    /// Vector 5: the predicate is true only for backendUnavailable carrying
-    /// exactly the not-open reason.
+    @Test func migrationRequiredDescription() {
+        let error = ObserverSinkError.migrationRequired(stored: 6, required: 7)
+        #expect(error.description == "ObserverSink stats store schema version 6 is below 7; run mootx01 upgrade")
+    }
+
     @Test func notOpenRefusalIsIdentified() {
         #expect(StatsStore.notOpenReason == expectedNotOpenReason)
         #expect(StatsStore.isNotOpenRefusal(StorageError.backendUnavailable(reason: StatsStore.notOpenReason)))
+        #expect(StatsStore.isNotOpenRefusal(ObserverSinkError.storage(.backendUnavailable(reason: expectedNotOpenReason))))
+        #expect(!StatsStore.isNotOpenRefusal(ObserverSinkError.storage(.backendUnavailable(reason: "disk unplugged"))))
+        #expect(!StatsStore.isNotOpenRefusal(ObserverSinkError.migrationRequired(stored: 6, required: 7)))
         #expect(!StatsStore.isNotOpenRefusal(StorageError.backendUnavailable(reason: "disk unplugged")))
         #expect(!StatsStore.isNotOpenRefusal(StorageError.backendError(underlying: StatsStore.notOpenReason)))
     }

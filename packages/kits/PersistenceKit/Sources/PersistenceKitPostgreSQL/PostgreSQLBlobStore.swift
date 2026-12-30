@@ -35,18 +35,8 @@ final class PostgreSQLBlobStore: BlobStore, Sendable {
         }
     }
 
-    private func ensureBlobTable(_ conn: PostgresConnection) async throws {
-        try await conn.executeSimple("""
-            CREATE TABLE IF NOT EXISTS "_storagekit_blobs" (
-              "key" TEXT PRIMARY KEY,
-              "data" BYTEA NOT NULL
-            )
-            """, logger: Logger(label: "pg.blob"))
-    }
-
     func put(key: BlobKey, bytes: Data) async throws {
         try await withConnection { conn in
-            try await ensureBlobTable(conn)
             try await conn.executeDrained("""
                 INSERT INTO "_storagekit_blobs" ("key", "data") VALUES ($1, $2)
                 ON CONFLICT ("key") DO UPDATE SET "data" = EXCLUDED."data"
@@ -57,7 +47,6 @@ final class PostgreSQLBlobStore: BlobStore, Sendable {
 
     func get(key: BlobKey) async throws -> Data? {
         try await withConnection { conn in
-            try await ensureBlobTable(conn)
             let rows = try await conn.executeParameterized(
                 "SELECT \"data\" FROM \"_storagekit_blobs\" WHERE \"key\" = $1",
                 bindings: [.text(key)],
@@ -87,7 +76,6 @@ final class PostgreSQLBlobStore: BlobStore, Sendable {
 
     func delete(key: BlobKey) async throws {
         try await withConnection { conn in
-            try await ensureBlobTable(conn)
             try await conn.executeDrained(
                 "DELETE FROM \"_storagekit_blobs\" WHERE \"key\" = $1",
                 bindings: [.text(key)],
@@ -107,7 +95,6 @@ final class PostgreSQLBlobStore: BlobStore, Sendable {
 
     func listKeys() async throws -> [BlobKey] {
         try await withConnection { conn in
-            try await ensureBlobTable(conn)
             let rows = try await conn.executeParameterized(
                 "SELECT \"key\" FROM \"_storagekit_blobs\"",
                 bindings: [],
@@ -128,5 +115,16 @@ final class PostgreSQLBlobStore: BlobStore, Sendable {
             }
             return keys
         }
+    }
+}
+
+extension PostgreSQLBackend {
+    package static func ensureBlobTable(_ conn: PostgresConnection) async throws {
+        try await conn.executeSimple("""
+            CREATE TABLE IF NOT EXISTS "_storagekit_blobs" (
+              "key" TEXT PRIMARY KEY,
+              "data" BYTEA NOT NULL
+            )
+            """, logger: Logger(label: "pg.blob"))
     }
 }

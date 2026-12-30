@@ -1,3 +1,4 @@
+// codechi:test zut
 // Registry link query status and value type decisions.
 use super::registry_link_outcome::registry_link_outcome;
 

@@ -1,3 +1,4 @@
+import PersistenceKitSchemaMigrations
 import Foundation
 import PersistenceKit
 import PersistenceKitSQLite
@@ -33,7 +34,7 @@ struct SQLiteReopenSameVersionIntegrationTests {
             let storage = try SQLiteStorage(configuration: configuration)
             try await storage.open(schema: versionOne)
             _ = try await storage.rowStore.insert(table: "migration_marker", values: ["id": .text("hop"), "runs": .int(0)])
-            try await storage.migrate(to: versionTwo)
+            try await migrateSchema(of: storage, to: versionTwo, admission: mintSchemaUpgradeAdmission())
             _ = try await storage.rowStore.insert(table: "records", values: [
                 "id": .text("a"), "title": .text("alpha"), "amount": .int(-17),
                 "payload": .blob(Data([0x00, 0x80, 0xff])), "note": .text("first"),

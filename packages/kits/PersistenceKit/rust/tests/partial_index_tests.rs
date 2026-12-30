@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `IndexDeclaration::predicate`: a partial index. Pinned:
 //!   1. The predicate renders with literals (DDL cannot bind), one fixed
 //!      spelling shared by both SQL dialects and by the Swift port.

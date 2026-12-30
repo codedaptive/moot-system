@@ -2,20 +2,16 @@
 
 use super::*;
 
-/// Parse a PostgreSQL connection string before any connection is attempted,
-/// so a refused string is a configuration error and not a connect failure.
-///
-/// A refused string raises `StorageError::InvalidConfiguration` with the
-/// reason `invalid connection string: <reason>` (PERSISTENCEKIT_SPEC I-9a).
-/// The reason is the parser's cause (for example `invalid port`), never the
-/// input: the string carries the password and error text reaches logs. The
-/// crate's own error Display is the bare words `invalid connection string`,
-/// so the cause is read from its `source()`.
 pub(super) fn parse_connection_string(conn_str: &str) -> StorageResult<postgres::Config> {
     conn_str.parse::<postgres::Config>().map_err(|e| {
         let cause = std::error::Error::source(&e)
             .map(|c| c.to_string())
             .unwrap_or_else(|| "not parseable".to_string());
+        let cause = match cause.as_str() {
+            text if text.starts_with("unexpected character") => "unexpected character",
+            text if text.starts_with("unknown option") => "unknown option",
+            text => text,
+        };
         StorageError::InvalidConfiguration { reason: format!("invalid connection string: {cause}") }
     })
 }

@@ -1,3 +1,4 @@
+import PersistenceKitSchemaMigrations
 // withIndicesDropped drop and recreate failures, and the DEBUG seams that
 // inject them (disk full, a failed window statement).
 
@@ -15,7 +16,7 @@ struct WithIndicesDroppedFailureTests: WithIndicesDroppedFixture {
         try await storage.open(schema: Self.schema)
         let v2 = SchemaDeclaration(kitID: "WithIndicesDropped", version: 2, tables: [],
             migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [.dropTable(name: "items")])])
-        try await storage.migrate(to: v2)
+        try await migrateSchema(of: storage, to: v2, admission: mintSchemaUpgradeAdmission())
         let flag = Flag()
         do {
             try await storage.withIndicesDropped(["A"]) { await flag.set() }
@@ -42,7 +43,7 @@ struct WithIndicesDroppedFailureTests: WithIndicesDroppedFixture {
             try await storage.withIndicesDropped(["F"]) { }
             Issue.record("expected recreate failure")
         } catch StorageError.backendError(let detail) {
-            #expect(detail == "withIndicesDropped: recreate index \"F\" failed: invalidQuery(detail: \"a literal predicate value must be an integer or text\")")
+            #expect(detail == "withIndicesDropped: recreate index \"F\" failed: invalid query: a literal predicate value must be an integer or text")
         } catch {
             Issue.record("expected backendError, got \(error)")
         }

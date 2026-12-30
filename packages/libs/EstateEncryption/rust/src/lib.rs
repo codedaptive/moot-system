@@ -84,11 +84,16 @@ pub fn sqlite_open_v2<P: AsRef<Path>>(
     if recorded != rusqlite::ffi::SQLITE_OK {
         return Err(MigrationError::SqliteInitializeFailed { rc: recorded });
     }
-    Ok(Connection::open_with_flags(path, flags).and_then(|connection| {
-        configure_sqlite_dqs(&connection)?;
-        Ok(connection)
-    }))
+    Ok(Connection::open_with_flags(path, flags)
+        .map_err(primary_open_error)
+        .and_then(|connection| {
+            configure_sqlite_dqs(&connection)?;
+            Ok(connection)
+        }))
 }
+
+mod primary_open_error;
+use primary_open_error::primary_open_error;
 
 mod configure_sqlite_dqs;
 use configure_sqlite_dqs::configure_sqlite_dqs;
@@ -155,8 +160,7 @@ use with_cipher_status_override::with_cipher_status_override;
 
 mod escaped_for_display;
 pub use escaped_for_display::escaped_for_display;
-#[cfg(not(windows))]
-use escaped_for_display::is_escaped_scalar;
+pub use escaped_for_display::is_escaped_scalar;
 
 mod quoted_for_display;
 pub use quoted_for_display::quoted_for_display;
@@ -183,7 +187,11 @@ mod check_pre_encryption_orphan;
 pub use check_pre_encryption_orphan::check_pre_encryption_orphan;
 
 mod pre_encryption_aside;
-use pre_encryption_aside::pre_encryption_aside;
+pub use pre_encryption_aside::pre_encryption_aside;
+mod pre_encryption_aside_files;
+pub use pre_encryption_aside_files::pre_encryption_aside_files;
+mod pre_encryption_aside_files_type;
+pub use pre_encryption_aside_files_type::PreEncryptionAsideFiles;
 
 mod is_empty_regular_file;
 use is_empty_regular_file::is_empty_regular_file;
@@ -436,6 +444,9 @@ mod sqlite_floor_tests;
 mod sqlite_init_once_tests;
 
 #[cfg(test)]
+mod primary_open_error_tests;
+
+#[cfg(test)]
 mod install_key_tests;
 
 #[cfg(test)]
@@ -622,9 +633,6 @@ pub use install_key_file_name::INSTALL_KEY_FILE_NAME;
 mod install_key_backup_directory_name;
 pub use install_key_backup_directory_name::INSTALL_KEY_BACKUP_DIRECTORY_NAME;
 
-mod install_key_backup_registry_subkey;
-pub use install_key_backup_registry_subkey::INSTALL_KEY_BACKUP_REGISTRY_SUBKEY;
-
 mod install_key_path;
 pub use install_key_path::install_key_path;
 
@@ -634,7 +642,30 @@ pub use install_key_backup::InstallKeyBackup;
 #[cfg(not(windows))]
 mod platform_default_from_home;
 #[cfg(not(windows))]
-use platform_default_from_home::platform_default_from_home;
+pub use platform_default_from_home::platform_default_from_home;
+
+#[cfg(not(windows))]
+mod platform_default_from_home_in_folder;
+#[cfg(not(windows))]
+pub use platform_default_from_home_in_folder::platform_default_from_home_in_folder;
+
+mod escape_control_scalars;
+pub(crate) use escape_control_scalars::escape_control_scalars;
+
+mod is_plain_backup_name;
+pub(crate) use is_plain_backup_name::is_plain_backup_name;
+
+mod check_backup_folder_name;
+pub(crate) use check_backup_folder_name::check_backup_folder_name;
+
+mod install_key_backup_product;
+pub use install_key_backup_product::InstallKeyBackupProduct;
+
+mod mootx01_install_key_backup_product;
+pub(crate) use mootx01_install_key_backup_product::MOOTX01_INSTALL_KEY_BACKUP_PRODUCT;
+
+mod install_key_backup_registry_subkey_for;
+pub use install_key_backup_registry_subkey_for::install_key_backup_registry_subkey_for;
 
 mod install_key_source;
 pub use install_key_source::InstallKeySource;
@@ -825,6 +856,12 @@ pub use create_install_key::create_install_key;
 mod remove_install_key;
 pub use remove_install_key::remove_install_key;
 
+mod remove_install_key_backup;
+pub use remove_install_key_backup::remove_install_key_backup;
+
+mod move_install_key_backup;
+pub use move_install_key_backup::move_install_key_backup;
+
 mod first_entry_other_than_key;
 use first_entry_other_than_key::first_entry_other_than_key;
 
@@ -854,6 +891,12 @@ use list_backup_temps::list_backup_temps;
 
 mod unlink_backup_temps;
 use unlink_backup_temps::unlink_backup_temps;
+
+mod check_record_removal;
+use check_record_removal::check_record_removal;
+
+mod remove_checked_record;
+use remove_checked_record::remove_checked_record;
 
 mod is_backup_temp_name;
 use is_backup_temp_name::is_backup_temp_name;

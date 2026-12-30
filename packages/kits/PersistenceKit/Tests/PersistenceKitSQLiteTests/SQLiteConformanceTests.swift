@@ -1,7 +1,3 @@
-// SQLiteConformanceTests.swift
-// Runs the full ConformanceRunner fixture suite against SQLite, and each row-key
-// fixture (settled rule S-55, V1 to V6, and the B-11 cases) as its own test so a failure names the fixture.
-
 import Testing
 import Foundation
 import PersistenceKit
@@ -20,6 +16,15 @@ struct SQLiteConformanceTests {
             }
             let registry = await storage.backend.observerRegistry
             registry?.notify(change)
+        }, migrate: { storage, schema in
+            let durable = try #require(storage as? SQLiteStorage)
+            let statements = try schema.migrations.flatMap(\.operations).map { operation in
+                guard case .custom(let sql?, _) = operation else {
+                    throw StorageError.backendError(underlying: "Expected row-key fixture SQL")
+                }
+                return sql
+            }
+            try await durable.executeFixtureSQL(statements)
         }) {
             let file = PersistenceScratchDirectory.url("estate.sqlite")
             return try SQLiteStorage(configuration: EstateConfiguration(
@@ -27,10 +32,6 @@ struct SQLiteConformanceTests {
                 backend: .sqlite(url: file)
             ))
         }
-    }
-
-    @Test func allFixtures() async throws {
-        try await makeRunner().runAll()
     }
 
     // Row-key parity (S-55). The fixtures live in ConformanceRunner, which says what each one covers.

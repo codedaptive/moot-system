@@ -1,3 +1,4 @@
+import PersistenceKitSQLiteTestSupport
 // SchemaLedgerVersionReadFixtures.swift
 // SchemaLedgerVersionTests setup: both reads and the integer-ledger estate.
 

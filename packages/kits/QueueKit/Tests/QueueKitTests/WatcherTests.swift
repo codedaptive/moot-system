@@ -32,6 +32,7 @@
 import Testing
 import Foundation
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 /// Upper bound for every wait in this file. A correct watcher answers far sooner.
 /// Exceeding the bound is recorded as a failure instead of a hang.
@@ -46,7 +47,7 @@ struct WatcherTests {
     // written, and a second onChange is required. The initial call is the
     // drain pass, which C1 places after attach, so the write is observed.
     @Test func watcherFiresOnNewFile() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-watcher")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let calls = CallCounter()
@@ -74,7 +75,7 @@ struct WatcherTests {
     // first snapshot, so a file written after that call is a detected change
     // and must produce a second onChange.
     @Test func watchPollFallbackDetectsChange() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-poll")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let calls = CallCounter()
@@ -103,7 +104,7 @@ struct WatcherTests {
     // in the cancelled state and must return normally without waiting for an
     // event.
     @Test func watchReturnsWhenCancelledBeforeEntry() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-precancel")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let calls = CallCounter()
@@ -125,7 +126,7 @@ struct WatcherTests {
     // Task.sleep throws on cancellation. The watch must catch that and return
     // normally, not propagate CancellationError to the caller.
     @Test func watchPollReturnsNormallyWhenCancelled() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-poll-cancel")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let calls = CallCounter()
@@ -154,7 +155,7 @@ struct WatcherTests {
     // a job. C1 places that call after the first snapshot, so the job is a
     // change the next poll tick must report as a second onChange.
     @Test func watchPollSeesJobWrittenDuringInitialDrain() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-poll-drain")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
         let job = dir.appendingPathComponent("job-during-drain.txt")
 
@@ -182,7 +183,7 @@ struct WatcherTests {
     // must end with that error, so the error from an event-driven call, not
     // only the initial one, is surfaced.
     @Test func watchNewDirectoryRethrowsOnChangeError() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-watch-throw")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
         let job = dir.appendingPathComponent("job-throw.txt")
 
@@ -205,7 +206,7 @@ struct WatcherTests {
 
     // C3 through watchPoll called directly: the same sequence on the poll path.
     @Test func watchPollRethrowsOnChangeError() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-poll-throw")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
         let job = dir.appendingPathComponent("job-throw.txt")
 
@@ -234,7 +235,7 @@ struct WatcherTests {
     // registered, per C1) confirms the watch is attached. Then the Task is
     // cancelled, and the watch must return normally within the bound.
     @Test func kqueueWatchReturnsWhenTaskCancelled() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-kqueue-cancel")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let calls = CallCounter()
@@ -261,7 +262,7 @@ struct WatcherTests {
     // writes a job. C1 places that call after the kqueue source is registered,
     // so the write must produce a kqueue event and a second onChange.
     @Test func kqueueSeesJobWrittenDuringInitialDrain() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-kqueue-drain")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
         let job = dir.appendingPathComponent("job-during-drain.txt")
 
@@ -303,7 +304,7 @@ struct WatcherLinuxTests {
     // The first onChange confirms the watch is attached. Cancelling the Task
     // must end the watch with a normal return.
     @Test func linuxInotifyReturnsWhenTaskCancelled() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-inotify-cancel")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let calls = CallCounter()
@@ -330,7 +331,7 @@ struct WatcherLinuxTests {
     // inside the first onChange. C1 places that call after inotify_add_watch,
     // so the job's IN_CREATE / IN_MOVED_TO event must produce a second onChange.
     @Test func linuxInotifySeesJobWrittenDuringInitialDrain() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-inotify-drain")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
         let job = dir.appendingPathComponent("job-during-drain.txt")
 
@@ -358,7 +359,7 @@ struct WatcherLinuxTests {
     // diagnostics only. It is not asserted, because the inotify loop's 500 ms
     // poll timeout makes worst-case latency non-deterministic.
     @Test func linuxInotifyDeliversSecondCall() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-inotify")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let calls = CallCounter()
@@ -388,7 +389,7 @@ struct WatcherLinuxTests {
     // when inotify is unavailable, must call onChange after its first snapshot
     // and again after a file is written.
     @Test func linuxPollFallbackCoversInotifyGap() async throws {
-        let dir = try makeWatchDirectory(prefix: "qk-linux-poll")
+        let dir = try makeQueueRoot()
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let calls = CallCounter()
@@ -520,14 +521,6 @@ private actor CallCounter {
         guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
         waiters.remove(at: index).continuation.resume(returning: false)
     }
-}
-
-/// Creates an empty directory with a unique name under the temporary directory.
-private func makeWatchDirectory(prefix: String) throws -> URL {
-    let dir = FileManager.default.temporaryDirectory
-        .appendingPathComponent("\(prefix)-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    return dir
 }
 
 /// Runs `watch` in an unstructured Task and reports how it ended to `counter`.

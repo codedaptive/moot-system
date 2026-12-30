@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A start during a held reap is refused (S-196 gates G1 to G5, and the fault gates).
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -148,7 +149,7 @@ fn s196_mapping_runtime_entries_report_the_live_refusal_as_unavailable() {
         let generation = StructuredGenerationRequest { request_id: Uuid::new_v4(), rendered_input: b"text".to_vec(),
             maximum_output_tokens: 4, deadline_millis: now_millis() + 1_000 };
         let generated = owner.generate(&generation, &cancelled);
-        let loaded = child.load_backend(&descriptor("q"), None).map(|_| ());
+        let loaded = child.backend(&descriptor("q"), None).map(|_| ()).map_err(|failure| failure.runtime_failure());
         (classified, generated, loaded)
     }).recv_timeout(SETTLE);
     let pending = stop.mootai.stops_pending();

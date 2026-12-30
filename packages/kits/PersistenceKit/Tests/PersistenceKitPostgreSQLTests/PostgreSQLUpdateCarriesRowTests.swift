@@ -225,15 +225,9 @@ struct PostgreSQLUpdateCarriesRowTests {
           .freshPostgreSQLDatabase)
     func postgresUndeclaredRowIdUpdateCarriesOnlyRowId() async throws {
         try await withLiveStorage { storage in
-            // Version 2 declares the same tables, so the table the migration creates is undeclared.
             let create = #"CREATE TABLE "undeclared_rows" ("row_id" UUID NOT NULL, "name" TEXT NOT NULL, "v" TEXT NOT NULL)"#
             let seed = #"INSERT INTO "undeclared_rows" ("row_id", "name", "v") VALUES ('11111111-1111-4111-8111-111111111111', 'a', 'x'), ('22222222-2222-4222-8222-222222222222', 'a', 'x')"#
-            try await storage.migrate(to: SchemaDeclaration(
-                kitID: Self.schema.kitID, version: 2, tables: Self.schema.tables,
-                migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [
-                    .custom(sqlite: nil, postgresql: create),
-                    .custom(sqlite: nil, postgresql: seed),
-                ])]))
+            try await storage.executeFixtureSQL([create, seed])
             let r1 = try #require(UUID(uuidString: "11111111-1111-4111-8111-111111111111"))
             let r2 = try #require(UUID(uuidString: "22222222-2222-4222-8222-222222222222"))
             let seen = try await changes(on: storage, table: "undeclared_rows") {

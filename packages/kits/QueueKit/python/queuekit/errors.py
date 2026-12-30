@@ -33,7 +33,8 @@ class InvalidIdentifier(QueueError):
     """A stream_id, job id, or other caller-supplied identifier contains a path
     separator, equals '.' or '..', contains an ASCII control character, or (at
     write) a stream id and job id together longer than
-    MAX_CLAIM_IDENTIFIER_UTF8_BYTES UTF-8 bytes.
+    MAX_CLAIM_IDENTIFIER_UTF8_BYTES UTF-8 bytes, or (at drain lease) a stream id
+    longer than MAX_STREAM_ID_UTF8_BYTES UTF-8 bytes.
     """
     pass
 

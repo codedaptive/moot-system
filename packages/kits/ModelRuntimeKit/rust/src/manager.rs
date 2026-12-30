@@ -29,9 +29,14 @@ mod admission_shortfall;
 mod idle_victims;
 mod unload_due;
 mod idle_reaper;
+mod admission_descriptor;
 mod drop_for_model_runtime_manager;
 #[cfg(test)]
+mod test_setup;
+#[cfg(test)]
 mod tests;
+#[cfg(feature = "test-seams")]
+pub mod test_seams;
 
 pub use runtime_capability::*;
 pub use runtime_reserve_request::*;
@@ -62,6 +67,7 @@ use admission_shortfall::admission_shortfall;
 use idle_victims::idle_victims;
 use unload_due::unload_due;
 use idle_reaper::idle_reaper;
+use admission_descriptor::admission_descriptor;
 #[cfg(test)]
 use crate::{ModelPackageDescriptor, RuntimeFailure, RuntimeHostPolicy, RuntimePriority};
 #[cfg(test)]

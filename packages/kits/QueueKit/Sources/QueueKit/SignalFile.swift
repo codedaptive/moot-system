@@ -47,9 +47,9 @@ public struct SignalFile: Sendable, Codable {
         self.artifacts = try c.decode([ArtifactRef].self, forKey: .artifacts)
         let h = try c.nestedContainer(
             keyedBy: HLCKeys.self, forKey: .completed_at)
-        let phys = try h.decode(Int64.self, forKey: .physical_time)
-        let logical = try h.decode(Int32.self, forKey: .logical_count)
-        let nodeUnsigned = try h.decode(UInt32.self, forKey: .node_id)
+        let phys = try WholeNumberField.decode(h, forKey: .physical_time, in: Int64.min...Int64.max, from: decoder)
+        let logical = Int32(try WholeNumberField.decode(h, forKey: .logical_count, in: Int64(Int32.min)...Int64(Int32.max), from: decoder))
+        let nodeUnsigned = UInt32(try WholeNumberField.decode(h, forKey: .node_id, in: 0...Int64(UInt32.max), from: decoder))
         self.completedAt = HLC(
             physicalTime: phys,
             logicalCount: logical,

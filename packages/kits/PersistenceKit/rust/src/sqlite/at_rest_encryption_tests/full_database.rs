@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Unit tests: whole-file (SQLCipher) encryption on the SQLite backend.
 
 use super::*;
@@ -140,9 +141,8 @@ fn sibling_db_key_activates_whole_file_encryption() {
         raw.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0));
     assert!(n.is_ok(), "without a sibling key the estate is a normal SQLite file");
 
-    // The service writes the shared key. New estates in this directory are
-    // whole-file encrypted even though the caller passes a plaintext config.
-    crate::ensure_install_key(&dir).expect("ensure install key");
+    crate::ensure_install_key(&dir, &crate::InstallKeyBackup::Directory(dir.join("key-backup")))
+        .expect("ensure install key");
     let enc_path = dir.join("locked.sqlite").to_string_lossy().into_owned();
     {
         let s = make_storage_at_path(&enc_path, EstateEncryptionConfig::plaintext());

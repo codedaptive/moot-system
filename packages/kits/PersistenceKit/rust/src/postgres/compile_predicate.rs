@@ -86,7 +86,7 @@ pub(super) fn compile_predicate(
             validate_sql_identifier(&c.name)?;
             Ok(format!("\"{}\" IS NULL", c.name))
         }
-        StoragePredicate::IsNotNull(c) => {
+        StoragePredicate::IsNotNull(c) | StoragePredicate::IsText(c) => {
             validate_sql_identifier(&c.name)?;
             Ok(format!("\"{}\" IS NOT NULL", c.name))
         }

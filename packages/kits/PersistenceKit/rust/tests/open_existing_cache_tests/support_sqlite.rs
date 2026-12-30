@@ -57,7 +57,8 @@ pub(super) fn sqlite_warm_with_foreign_rewrite(tag: &str) -> SqliteFixture {
         r#"INSERT INTO "legacy" ("id", "made") VALUES ('{}', '{MADE_TEXT}')"#,
         id.to_string().to_uppercase()
     );
-    setup.open(&setup_creating(ddl, &seed)).expect("setup creates legacy with raw SQL");
+    use crate::common::fixture_sql::FixtureSql;
+    setup.seed_sql(&format!("{ddl}; {seed}"));
     setup.open(&stamp_legacy()).expect("kit legacy is stamped at 3");
     setup.close().expect("close the setup instance");
     drop(setup);

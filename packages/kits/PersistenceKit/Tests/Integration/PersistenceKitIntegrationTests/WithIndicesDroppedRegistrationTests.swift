@@ -1,6 +1,4 @@
-// Which indices withIndicesDropped knows: declared by open, openExisting,
-// replayLadder and migrate, unregistered by a rollback; healed at the next open.
-
+import PersistenceKitSchemaMigrations
 import Foundation
 import PersistenceKit
 import PersistenceKitTestSupport
@@ -15,7 +13,7 @@ struct WithIndicesDroppedRegistrationTests: WithIndicesDroppedFixture {
         try await storage.open(schema: Self.v1)
         do {
             try await storage.transaction { _ in
-                try await storage.migrate(to: Self.v2)
+                try await migrateSchema(of: storage, to: Self.v2, admission: mintSchemaUpgradeAdmission())
                 try await storage.openExisting(schema: Self.v2)
                 throw BlockFailure.sample
             }
@@ -35,7 +33,7 @@ struct WithIndicesDroppedRegistrationTests: WithIndicesDroppedFixture {
         try await storage.open(schema: Self.v1)
         do {
             try await storage.transaction { _ in
-                try await storage.migrate(to: Self.v2)
+                try await migrateSchema(of: storage, to: Self.v2, admission: mintSchemaUpgradeAdmission())
                 try await storage.openExisting(schema: Self.v2Other)
                 throw BlockFailure.sample
             }
@@ -55,7 +53,7 @@ struct WithIndicesDroppedRegistrationTests: WithIndicesDroppedFixture {
         try await storage.open(schema: Self.v1)
         do {
             try await storage.transaction { _ in
-                try await storage.migrate(to: Self.v2)
+                try await migrateSchema(of: storage, to: Self.v2, admission: mintSchemaUpgradeAdmission())
                 throw BlockFailure.sample
             }
             Issue.record("expected rollback")
@@ -85,20 +83,6 @@ struct WithIndicesDroppedRegistrationTests: WithIndicesDroppedFixture {
         await storage.close()
     }
 
-    @Test func replayLadderDeclaresIndices() async throws {
-        let (first, url) = try Self.makeStorage()
-        try await first.open(schema: Self.v1)
-        await first.close()
-        let storage = try SQLiteStorage(configuration: Self.configuration(url))
-        try await storage.replayLadder(schema: Self.v2, fromVersion: 1)
-        #expect(try Self.indexSQL("X", at: url) == ["CREATE INDEX \"X\" ON \"items\" (\"value\")"])
-        try await storage.withIndicesDropped(["X"]) { () async throws in
-            #expect(try Self.indexSQL("X", at: url).isEmpty)
-        }
-        #expect(try Self.indexSQL("X", at: url) == ["CREATE INDEX \"X\" ON \"items\" (\"value\")"])
-        await storage.close()
-    }
-
     @Test func migrateHealsACrashedAwayIndex() async throws {
         let (first, url) = try Self.makeStorage()
         try await first.open(schema: Self.schema)
@@ -106,7 +90,7 @@ struct WithIndicesDroppedRegistrationTests: WithIndicesDroppedFixture {
         try Self.execute("DROP INDEX A", at: url)
         #expect(try Self.indexSQL("A", at: url).isEmpty)
         let storage = try SQLiteStorage(configuration: Self.configuration(url))
-        try await storage.migrate(to: Self.schema)
+        try await migrateSchema(of: storage, to: Self.schemaV2, admission: mintSchemaUpgradeAdmission())
         #expect(try Self.indexSQL("A", at: url) == ["CREATE INDEX \"A\" ON \"items\" (\"value\")"])
         await storage.close()
     }
@@ -125,14 +109,14 @@ struct WithIndicesDroppedRegistrationTests: WithIndicesDroppedFixture {
         await storage.close()
     }
 
-    @Test func aCrashInsideTheWindowHealsAtTheNextWriterOpen() async throws {
+    @Test func aCrashInsideTheWindowHealsAtTheNextLadderRun() async throws {
         let (first, url) = try Self.makeStorage()
         try await first.open(schema: Self.schema)
         await first.close()
         try Self.execute("DROP INDEX A", at: url)
         #expect(try Self.indexSQL("A", at: url).isEmpty)
         let reopened = try SQLiteStorage(configuration: Self.configuration(url))
-        try await reopened.open(schema: Self.schema)
+        try await migrateSchema(of: reopened, to: Self.schemaV2, admission: mintSchemaUpgradeAdmission())
         #expect(try Self.indexSQL("A", at: url) == ["CREATE INDEX \"A\" ON \"items\" (\"value\")"])
         await reopened.close()
     }

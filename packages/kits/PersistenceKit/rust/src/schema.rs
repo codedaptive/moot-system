@@ -4,26 +4,24 @@
 mod check_projected_read;
 mod column_declaration;
 mod column_role;
-mod fold_migration_declarations;
+pub(crate) mod fold_migration_declarations;
 mod index_collation;
 mod index_declaration;
 mod ladder;
-mod ladder_column;
 mod literal_sql;
 mod migration;
 mod schema_declaration;
 mod schema_operation;
 mod table_declaration;
+mod table_declaration_declared_column_type;
 mod validate_kit_id;
 mod validate_table_names;
 
 pub(crate) use check_projected_read::check_projected_read;
 pub use column_declaration::ColumnDeclaration;
 pub use column_role::ColumnRole;
-pub(crate) use fold_migration_declarations::fold_migration_declarations;
 pub use index_collation::IndexCollation;
 pub use index_declaration::IndexDeclaration;
-pub use ladder_column::LadderColumn;
 pub use migration::Migration;
 pub use schema_declaration::SchemaDeclaration;
 pub use schema_operation::SchemaOperation;

@@ -17,14 +17,11 @@ import Logging
 /// `parseConnectionString`; nothing outside this package sees the pool.
 package actor PostgreSQLPool {
     let connectionString: String
+    nonisolated let secretForms: PostgresSecretForms
     let poolSize: Int
     let connectionTimeout: TimeInterval
     private let idleTimeout: TimeInterval
-    /// The estate schema every connection's search_path is pinned to
-    /// (`PostgreSQLStorage.estateSchemaName`).
     let estateSchema: String
-    /// Set once the estate schema is known to exist, so the existence check
-    /// runs on the pool's first connection only, not on every one.
     var estateSchemaReady = false
     let eventLoopGroup: any EventLoopGroup
 
@@ -39,6 +36,7 @@ package actor PostgreSQLPool {
          idleTimeout: TimeInterval,
          estateSchema: String) {
         self.connectionString = connectionString
+        self.secretForms = PostgresSecretForms(connectionString: connectionString)
         self.poolSize = poolSize
         self.connectionTimeout = connectionTimeout
         self.idleTimeout = idleTimeout

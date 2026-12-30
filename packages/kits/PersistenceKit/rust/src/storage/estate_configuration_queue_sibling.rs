@@ -17,13 +17,6 @@ impl EstateConfiguration {
     /// processes — all processes that open the same estate file share exactly
     /// one queue file.
     ///
-    /// The encryption configuration is carried over verbatim — an encrypted
-    /// estate produces an encrypted queue, sharing the cipher key so QueueKit
-    /// can open the queue file without additional key distribution. The
-    /// `cache_config`, `novel_token_tagger`, `residency_hint`,
-    /// `install_key_backup`, `sqlite_cache_size` and `sqlite_temp_store` are
-    /// carried over the same way, in both the `Sqlite` and `InMemory` cases.
-    ///
     /// # Backend behaviour
     ///
     /// - `Sqlite { path, busy_timeout_secs }` — returns a new `Sqlite` config
@@ -89,13 +82,11 @@ impl EstateConfiguration {
                     install_key_backup: self.install_key_backup.clone(),
                     sqlite_cache_size: self.sqlite_cache_size,
                     sqlite_temp_store: self.sqlite_temp_store,
+                    sqlite_synchronous: self.sqlite_synchronous,
                 })
             }
 
             BackendConfiguration::InMemory => {
-                // An InMemory estate gets an InMemory queue: both are ephemeral
-                // and live only for the duration of the session. Correct for
-                // tests and transient session estates.
                 Ok(EstateConfiguration {
                     estate_id: sibling_id,
                     backend: BackendConfiguration::InMemory,
@@ -106,6 +97,7 @@ impl EstateConfiguration {
                     install_key_backup: self.install_key_backup.clone(),
                     sqlite_cache_size: self.sqlite_cache_size,
                     sqlite_temp_store: self.sqlite_temp_store,
+                    sqlite_synchronous: self.sqlite_synchronous,
                 })
             }
 

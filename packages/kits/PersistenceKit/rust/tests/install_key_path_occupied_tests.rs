@@ -1,3 +1,4 @@
+// codechi:test rit
 //! `install_key_path_occupied(directory)`: the public question the SQLite open
 //! asks before it keys a file. True when anything (a regular file, a directory,
 //! a link, live or dangling) is at `<directory>/db.key`, or when that path

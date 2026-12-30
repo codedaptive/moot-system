@@ -28,20 +28,12 @@ extension FederationStateActor {
     ///   (no DDL, no ledger write), once per enable, then purge. Tombstones
     ///   that reach the purge while that attach runs await it rather than
     ///   attaching again.
-    /// - Any other version, or `openExisting` refusing with
-    ///   `StorageError.constraintViolation` or `.featureGated`: the storage
-    ///   cannot attach. The backends throw those two cases from `openExisting`
-    ///   only for permanent schema refusals, so the purge is skipped for the
-    ///   rest of the enable and the skip is logged once.
     ///
     /// That state is cached per enable (`cloudKitOutboxAttachment`) and used
     /// only while `generation`, captured with `storage`, is still current. A
     /// tombstone from a pull that outlived its enable runs the same decision
     /// against its own storage without reading or writing the cache.
     ///
-    /// Every other error, from the version read, the attach or the purge's
-    /// query, is rethrown as `SyncError.transportFailure` (`InboundApplyRead`),
-    /// so the pull counts a conflict and skew replay keeps the record queued.
     /// A failed per-entry delete is skipped. The tombstone's own transaction
     /// has already committed by then.
     ///

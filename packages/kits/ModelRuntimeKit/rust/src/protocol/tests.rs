@@ -1,3 +1,4 @@
+// codechi:test zit
 use std::io::Cursor;
 use super::*;
 
@@ -59,6 +60,35 @@ fn a_classification_score_crosses_the_wire_bit_for_bit() {
         let decoded: WorkerResponse = serde_json::from_str(&encoded).unwrap();
         let actual = decoded.classification.unwrap().scores[0].value.to_bits();
         assert_eq!(actual, bits, "round-trip {text}: got {actual:016x}, expected {bits:016x}");
+    }
+}
+
+#[test]
+fn classifier_load_frame_reads_whole_numbers() {
+    let rows: [(&str, Option<i64>); 7] = [
+        ("9007199254740992", Some(9007199254740992)),
+        ("9007199254740992.0", Some(9007199254740992)),
+        ("-0.0", Some(0)),
+        ("9007199254740993", None),
+        ("9007199254740994.0", None),
+        ("9007199254740993.0", None),
+        ("4503599627370497.5", None),
+    ];
+    for field in ["inputLimit", "assetBytes"] {
+        let negative_limit = (field == "inputLimit").then_some(("-1", None));
+        for (text, expected) in rows.into_iter().chain(negative_limit) {
+            let (input_limit, asset_bytes) = if field == "inputLimit" { (text, "4") } else { ("8", text) };
+            let json = format!(
+                r#"{{"protocolVersion":6,"requestId":1,"classifierLoad":{{"descriptor":{{"packageID":"p","checkpointRevision":"r","assets":[{{"name":"n","path":"/m/n","sha256":"","bytes":{asset_bytes}}}],"tokenizerHash":"","architecture":"arch","precision":"fp16","backendABI":"abi","adapterVersion":"a","supportedTaskKinds":["K"],"languages":["en"],"inputLimit":{input_limit},"outputLimit":0,"installedBytes":0,"estimatedPeakBytes":1}}}}}}"#
+            );
+            let mut frame = (json.len() as u32).to_be_bytes().to_vec();
+            frame.extend_from_slice(json.as_bytes());
+            let decoded = read_frame::<WorkerRequest>(&mut frame.as_slice()).ok().map(|request| {
+                let descriptor = request.classifier_load.unwrap().descriptor;
+                if field == "inputLimit" { descriptor.input_limit as i64 } else { descriptor.assets[0].bytes }
+            });
+            assert_eq!(decoded, expected, "{field} {text}");
+        }
     }
 }
 

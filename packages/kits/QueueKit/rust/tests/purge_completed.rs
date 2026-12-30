@@ -1,3 +1,4 @@
+// codechi:test rit
 // purge_completed.rs — bounded removal of old done jobs (SPEC B-10; R-321, S-301).
 //
 // `purge_completed(stream, submitted_before_ms, limit)` removes up to `limit`
@@ -17,43 +18,15 @@
 use std::path::PathBuf;
 
 use queuekit::{
-    encode_job, encode_signal, filename_for_job, FilesystemBackend, Job, JobId, ObservationStatus,
+    encode_job, encode_signal, filename_for_job, Job, JobId, ObservationStatus,
     QueueBackend, QueueError, QueueKit, SignalFile, StreamId, HLC,
 };
 use serde_json::Map;
 
+use crate::filesystem_support::{make_backend, TempDir};
+
 const P: i64 = 1_700_000_000_000;
 const CUTOFF: i64 = P + 5;
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("queuekit-purge-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).expect("create temp dir");
-        TempDir { path }
-    }
-
-    fn done(&self) -> PathBuf {
-        self.path.join("done")
-    }
-
-    fn cur(&self) -> PathBuf {
-        self.path.join("cur")
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-fn fs_backend(dir: &TempDir) -> FilesystemBackend {
-    FilesystemBackend::new(&dir.path, 1).expect("make FilesystemBackend")
-}
 
 fn stream(name: &str) -> StreamId {
     StreamId(name.to_string())
@@ -164,7 +137,7 @@ fn signal_path(dir: &TempDir, id: &str) -> PathBuf {
 #[test]
 fn filesystem_purge_removes_the_oldest_done_jobs_before_the_cutoff() {
     let dir = TempDir::new();
-    let backend = fs_backend(&dir);
+    let backend = make_backend(&dir);
     let jobs = assert_removes_the_oldest_before_the_cutoff(&backend);
     for (job, kept) in jobs.iter().zip([false, false, false, true, true]) {
         assert_eq!(dir.done().join(filename_for_job(job)).exists(), kept, "job file of {}", job.id.0);
@@ -175,28 +148,25 @@ fn filesystem_purge_removes_the_oldest_done_jobs_before_the_cutoff() {
 #[test]
 fn filesystem_purge_is_bounded_and_idempotent() {
     let dir = TempDir::new();
-    assert_bounded_and_idempotent(&fs_backend(&dir));
+    assert_bounded_and_idempotent(&make_backend(&dir));
 }
 
 #[test]
 fn filesystem_purge_orders_tied_submit_times_by_logical_count_then_node() {
     let dir = TempDir::new();
-    assert_orders_tied_submit_times(&fs_backend(&dir));
+    assert_orders_tied_submit_times(&make_backend(&dir));
 }
 
 #[test]
 fn filesystem_purge_spares_new_cur_and_other_streams() {
     let dir = TempDir::new();
-    assert_spares_new_cur_and_other_streams(&fs_backend(&dir));
+    assert_spares_new_cur_and_other_streams(&make_backend(&dir));
 }
 
-/// A done/ file is purged only when it decodes as a Job and has its signal: a
-/// garbage file, a decodable job with no signal, and a signal whose job is in
-/// cur/ all stay.
 #[test]
 fn filesystem_purge_spares_unsignalled_and_refused_files_and_orphan_signals() {
     let dir = TempDir::new();
-    let backend = fs_backend(&dir);
+    let backend = make_backend(&dir);
     let a = make_job("a", "s", 1);
     make_done(&backend, std::slice::from_ref(&a));
 
@@ -257,7 +227,7 @@ fn filesystem_purge_surfaces_a_done_listing_failure() {
         }
     }
     let dir = TempDir::new();
-    let backend = fs_backend(&dir);
+    let backend = make_backend(&dir);
     make_done(&backend, &[make_job("a", "s", 1)]);
     let _restore = RestoreMode(dir.done());
     std::fs::set_permissions(dir.done(), std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -265,22 +235,18 @@ fn filesystem_purge_surfaces_a_done_listing_failure() {
     assert!(matches!(result, Err(QueueError::BackendUnavailable(_))), "{result:?}");
 }
 
-/// A missing done/ holds no done jobs: the purge returns 0.
 #[test]
 fn filesystem_purge_of_a_missing_done_directory_removes_nothing() {
     let dir = TempDir::new();
-    let backend = fs_backend(&dir);
+    let backend = make_backend(&dir);
     std::fs::remove_dir_all(dir.done()).unwrap();
     assert_eq!(backend.purge_completed(&stream("s"), CUTOFF, 10).unwrap(), 0);
 }
 
-/// A decodable done job whose id is not a valid path component ("x/y") is not
-/// purged, even with a file at done/x/y.signal: the id names the signal path,
-/// so the purge never follows it outside done/.
 #[test]
 fn filesystem_purge_skips_a_job_whose_id_is_not_a_path_component() {
     let dir = TempDir::new();
-    let backend = fs_backend(&dir);
+    let backend = make_backend(&dir);
     let job_file = dir.done().join("planted-s-x-y");
     std::fs::write(&job_file, encode_job(&make_job("x/y", "s", 1))).unwrap();
     std::fs::create_dir(dir.done().join("x")).unwrap();
@@ -292,11 +258,10 @@ fn filesystem_purge_skips_a_job_whose_id_is_not_a_path_component() {
     assert!(signal.exists());
 }
 
-/// The facade forwards to the backend's purge (B-10).
 #[test]
 fn facade_purge_completed_runs_the_backend_purge() {
     let dir = TempDir::new();
-    let boxed: Box<dyn QueueBackend> = Box::new(fs_backend(&dir));
+    let boxed: Box<dyn QueueBackend> = Box::new(make_backend(&dir));
     let queue = QueueKit::new(boxed);
     make_done(queue.backend().as_ref(), &[make_job("a", "s", 1), make_job("b", "s", 2)]);
     assert_eq!(queue.purge_completed(&stream("s"), CUTOFF, 10).unwrap(), 2);
@@ -306,33 +271,26 @@ fn facade_purge_completed_runs_the_backend_purge() {
 #[cfg(feature = "persistencekit")]
 mod pk {
     use super::*;
-    use persistence_kit::inmemory::InMemoryStorage;
+    use crate::kit_job_support::{make_backend, make_kit};
     use persistence_kit::{BackendConfiguration, EstateConfiguration};
     use queuekit::backend::WatchHandler;
     use queuekit::{ArtifactRef, PersistenceKitBackend, QueueCheckpointStore, QueueError, SessionId};
     use std::any::Any;
     use std::sync::Arc;
 
-    fn in_memory_backend() -> PersistenceKitBackend {
-        let cfg = EstateConfiguration::new(uuid::Uuid::new_v4(), BackendConfiguration::InMemory);
-        let storage = Arc::new(InMemoryStorage::new(cfg));
-        PersistenceKitBackend::open_schema(storage.as_ref()).expect("open_schema");
-        PersistenceKitBackend::new(storage)
-    }
-
     #[test]
     fn persistence_kit_purge_removes_the_oldest_done_jobs_before_the_cutoff() {
-        assert_removes_the_oldest_before_the_cutoff(&in_memory_backend());
+        assert_removes_the_oldest_before_the_cutoff(&make_backend());
     }
 
     #[test]
     fn persistence_kit_purge_is_bounded_and_idempotent() {
-        assert_bounded_and_idempotent(&in_memory_backend());
+        assert_bounded_and_idempotent(&make_backend());
     }
 
     #[test]
     fn persistence_kit_purge_orders_tied_submit_times_by_logical_count_then_node() {
-        assert_orders_tied_submit_times(&in_memory_backend());
+        assert_orders_tied_submit_times(&make_backend());
     }
 
     /// 901 done jobs, one more than the 900-id delete chunk (IN_LIST_CHUNK_SIZE,
@@ -342,7 +300,7 @@ mod pk {
     // Its cost is PersistenceKit InMemory (whole-state clone per transaction, inmemory.rs:813; linear IN-list checks per candidate row, inmemory.rs:2045), reported to that lane (QueueKit NOTE #9667).
     #[test]
     fn persistence_kit_purge_crosses_the_delete_chunk_boundary() {
-        let backend = in_memory_backend();
+        let backend = make_backend();
         let s = stream("s");
         let jobs: Vec<Job> = (0..901).map(|i| make_job(&format!("j{i:04}"), "s", 1 + i)).collect();
         backend.write_batch(&jobs).unwrap();
@@ -358,7 +316,7 @@ mod pk {
     /// cutoff: the purge leaves it readable.
     #[test]
     fn persistence_kit_purge_spares_new_cur_other_streams_and_checkpoints() {
-        let queue = QueueKit::new(in_memory_backend());
+        let queue = make_kit();
         let store = QueueCheckpointStore::new(&queue).unwrap();
         let id = JobId("checkpoint".into());
         let stamp = HLC { physical_time: P + 1, logical_count: 0, node_id: 1 };
@@ -416,7 +374,7 @@ mod pk {
     /// The trait default removes nothing and returns 0 (B-10).
     #[test]
     fn default_purge_completed_removes_nothing() {
-        let backend = DefaultOnly { inner: in_memory_backend() };
+        let backend = DefaultOnly { inner: make_backend() };
         make_done(&backend, &[make_job("a", "s", 1)]);
         assert_eq!(backend.purge_completed(&stream("s"), CUTOFF, 10).unwrap(), 0);
         assert_eq!(completed_ids(&backend.inner, "s"), vec!["a"]);

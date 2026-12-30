@@ -1,3 +1,4 @@
+// codechi:test zut
 //! A case variant of an absent source sibling, on a case-insensitive volume, exits 1
 //! and leaves no file.
 

@@ -1,3 +1,4 @@
+// codechi:test rit
 // await_drain_snapshot.rs — the await-empty latch reads the outstanding count
 // as ONE snapshot.
 //
@@ -13,11 +14,9 @@
 
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
-use persistence_kit::inmemory::InMemoryStorage;
-use persistence_kit::{BackendConfiguration, EstateConfiguration};
+use crate::kit_job_support::make_backend;
 use queuekit::backend::WatchHandler;
 use queuekit::persistencekit::PersistenceKitBackend;
 use queuekit::{
@@ -126,13 +125,8 @@ fn job(seq: u64, stream: &str) -> Job {
     }
 }
 
-/// Four "encode" jobs claimed by a claimant that then died (all "cur"),
-/// plus, when `other_stream` is set, one pending job on another stream.
 fn killed_claimant_queue(other_stream: bool) -> PersistenceKitBackend {
-    let cfg = EstateConfiguration::new(uuid::Uuid::new_v4(), BackendConfiguration::InMemory);
-    let storage = Arc::new(InMemoryStorage::new(cfg));
-    PersistenceKitBackend::open_schema(storage.as_ref()).expect("open_schema");
-    let backend = PersistenceKitBackend::new(storage);
+    let backend = make_backend();
     for i in 1..=4 {
         backend.write(&job(i, "encode")).unwrap();
     }

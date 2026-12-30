@@ -1,3 +1,4 @@
+// codechi:test rit
 // `impl QueueBackend for Box<dyn QueueBackend>` must forward EVERY trait method,
 // including the ones that carry a default body.
 //
@@ -61,6 +62,10 @@ impl QueueBackend for SpyBackend {
     ) -> Result<usize, QueueError> {
         self.record("complete_batch");
         Ok(completions.len())
+    }
+    fn release(&self, _job_id: &JobId, _session: &SessionId) -> Result<(), QueueError> {
+        self.record("release");
+        Ok(())
     }
     fn in_flight(&self) -> Result<Vec<Job>, QueueError> {
         self.record("in_flight");
@@ -130,6 +135,14 @@ impl QueueBackend for SpyBackend {
     }
     fn newest_submitted_at(&self, _stream: &StreamId) -> Result<Option<HLC>, QueueError> {
         self.record("newest_submitted_at");
+        Ok(None)
+    }
+    fn claim_pass(
+        &self,
+        _stream: Option<&StreamId>,
+        _limit: usize,
+    ) -> Result<Option<Vec<(Job, SessionId)>>, QueueError> {
+        self.record("claim_pass");
         Ok(None)
     }
     fn as_any(&self) -> &dyn Any {
@@ -245,4 +258,22 @@ fn boxed_newest_submitted_at_runs_the_backend_override() {
         assert_eq!(via(b, |b| b.newest_submitted_at(&s)).unwrap(), None);
     });
     assert_eq!(log, vec!["newest_submitted_at"], "boxed newest_submitted_at must reach the override");
+}
+
+#[test]
+fn boxed_release_runs_the_backend_override() {
+    let log = calls_through_box(|b| {
+        via(b, |b| b.release(&JobId("j1".into()), &SessionId("s1".into()))).unwrap();
+    });
+    assert_eq!(log, vec!["release"], "boxed release must reach the override, not the unsupported default");
+}
+
+#[test]
+fn boxed_claim_pass_runs_the_backend_override() {
+    let s = StreamId("s".into());
+    let log = calls_through_box(|b| {
+        assert_eq!(via(b, |b| b.claim_pass(None, 1)).unwrap().map(|v| v.len()), None);
+        assert_eq!(via(b, |b| b.claim_pass(Some(&s), 1)).unwrap().map(|v| v.len()), None);
+    });
+    assert_eq!(log, vec!["claim_pass", "claim_pass"], "boxed claim_pass must reach the override, not the plain drain");
 }

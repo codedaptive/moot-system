@@ -153,14 +153,6 @@ private struct SignallingBackend: ModelRuntimeBackend {
     func unload() async { onUnload() }
 }
 
-/// A descriptor for package `packageID`; the loader stubs read only its id.
-private func descriptor(_ packageID: String) -> ModelPackageDescriptor {
-    ModelPackageDescriptor(packageID: packageID, checkpointRevision: "r", assets: [],
-        tokenizerHash: "", architecture: "a", precision: "p", backendABI: "b", adapterVersion: "v",
-        supportedTaskKinds: [], languages: [], inputLimit: 1, outputLimit: 0,
-        installedBytes: 0, estimatedPeakBytes: 0)
-}
-
 /// Whether `error` is a load's own failure, or the `unavailable` a caller sees once
 /// that failure is recorded as `off` (`ModelHost.requireAvailable`).
 private func isLoadFailureOrUnavailable(_ error: (any Error)?) -> Bool {
@@ -210,6 +202,11 @@ struct ModelHostTests {
         #expect(brokenStatus?.state == .off && brokenStatus?.reason == "no r<rows>_l<length> entrypoint")
         let expectedAbsent: ModelLoadStatus = ModelLoadStatus(model: "absent", state: .off, reason: "not hosted by this process")
         #expect(absentStatus == expectedAbsent)
+        let noRungReason: String = "neural-engine: compiled entry missing; not compiled at use; gpu: no gpu provider"
+        await host.record("no-rung", failure: ModelComputeLadder.NoRung(reason: noRungReason))
+        let noRungStatus: ModelLoadStatus? = await host.loadStates().first { (status: ModelLoadStatus) -> Bool in
+            status.model == "no-rung" }
+        #expect(noRungStatus == ModelLoadStatus(model: "no-rung", state: .off, reason: noRungReason))
         let waitingData: Data = try JSONEncoder().encode(try #require(refusedStatus))
         let waiting: [String: Any]? = try JSONSerialization.jsonObject(with: waitingData) as? [String: Any]
         let lowerData: Data = try JSONEncoder().encode(try #require(lowerStatus))
@@ -285,8 +282,6 @@ struct ModelHostTests {
         #expect(trailingValue == "m")
     }
 
-    // Only this test writes gpuFirstModels. It uses a model name no other test loads, so the
-    // process-wide set does not affect their loads; the defer clears the set on return.
     @Test("a GPU-first model starts at the GPU and runs lower; the process default is the ladder")
     func gpuFirst() async throws {
         #expect(ModelProcessPolicy.engineRefusalRule == .fallBack && ModelProcessPolicy.gpuFirstModels.isEmpty)
@@ -300,13 +295,27 @@ struct ModelHostTests {
         #expect(started.withLock { $0 } == .gpu)
         #expect(await host.loadStates() == [ModelLoadStatus(model: "gpu-first-only", state: .runningLower, unit: .gpu,
                                                            reason: "started GPU-first (--gpu-first)")])
+        await host.recheckAfterCompile(model: "gpu-first-only", unit: .neuralEngine,
+            compiles: [ModelUnitCompile(model: "gpu-first-only", unit: .neuralEngine, outcome: .compiled)],
+            queueHoldsMore: false)
+        #expect(await host.loadStates() == [ModelLoadStatus(model: "gpu-first-only", state: .runningLower, unit: .gpu,
+                                                           reason: "started GPU-first (--gpu-first)")])
         #expect(ModelProcessPolicy.isEngineRefusal(ModelEngineRefusal(model: "m", reason: "r")))
         #expect(!ModelProcessPolicy.isEngineRefusal(Broken()))
-        // Core AI's KernelError on the engine rung's load is how it fails while another process holds the engine.
         struct Contended: Error, CustomStringConvertible {
             var description: String { #"loadFailed("entrypoint 'r1_l32': KernelError(kernelName: "main")")"# }
         }
         #expect(ModelProcessPolicy.isEngineRefusal(Contended()))
+    }
+
+    @Test("a start unit floors where a model starts, and a model started there runs lower")
+    func startUnit() async {
+        let host = ModelHost(loaders: ModelHostLoaders())
+        #expect(host.startingUnit(for: "start-unit-only", startUnit: .gpu) == .gpu)
+        #expect(host.startingUnit(for: "start-unit-only", preferring: .cpu, startUnit: .gpu) == .cpu)
+        await host.record("start-unit-only", placement: HostedPlacement(unit: .gpu), startUnit: .gpu)
+        #expect(await host.loadStates() == [ModelLoadStatus(model: "start-unit-only", state: .runningLower, unit: .gpu,
+                                                           reason: "started on the gpu (--start-unit)")])
     }
 
     // Eight callers race the first call of one hosted model. One load builds the
@@ -505,22 +514,17 @@ struct ModelHostTests {
         #expect(await host.loadStates().first { $0.model == "shared" }?.state == .running)
     }
 
-    // The first backend load fails behind the latch. Every caller that joined it gets
-    // an error and the state is off. After unloadBackend, the next load runs the loader again.
     @Test("a failed load reaches every joined caller, and an unloaded backend loads again")
     func failedBackendLoadIsSharedAndReloadsAfterUnload() async throws {
+        let descriptor = try validDescriptor()
+        let packageID = descriptor.packageID
         let latch = LoadLatch()
         let host = ModelHost(loaders: ModelHostLoaders(backends: { _, _ in
-            // The first invocation fails; a later one succeeds.
             let invocation = await latch.enter()
             if invocation == 1 { throw Broken() }
             return (backend: IdleBackend(), placement: nil)
         }))
-        latch.observe { await host.joinCount(.backend, "pkg-tiny") >= 1 }
-        let descriptor = ModelPackageDescriptor(packageID: "pkg-tiny", checkpointRevision: "r", assets: [],
-            tokenizerHash: "", architecture: "a", precision: "p", backendABI: "b", adapterVersion: "v",
-            supportedTaskKinds: [], languages: [], inputLimit: 1, outputLimit: 0,
-            installedBytes: 0, estimatedPeakBytes: 0)
+        latch.observe { await host.joinCount(.backend, packageID) >= 1 }
         let outcomes = try await withThrowingTaskGroup(of: (any Error)?.self) { group in
             for _ in 0..<8 {
                 group.addTask {
@@ -539,22 +543,17 @@ struct ModelHostTests {
         #expect(latch.count == 1)
         #expect(outcomes.count == 8)
         #expect(outcomes.allSatisfy(isLoadFailureOrUnavailable))
-        #expect(await host.loadStates().first { $0.model == "pkg-tiny" }?.state == .off)
-        await host.unloadBackend("pkg-tiny")
+        #expect(await host.loadStates().first { $0.model == packageID }?.state == .off)
+        await host.unloadBackend(packageID)
         _ = try await host.loadBackend(descriptor, judgeTemplateSHA256: nil)
         #expect(latch.count == 2)
-        #expect(await host.loadStates().first { $0.model == "pkg-tiny" }?.state == .running)
+        #expect(await host.loadStates().first { $0.model == packageID }?.state == .running)
     }
 
-    // `unloadAll` runs while a backend load is held open. The load is discarded: its
-    // caller gets `unloaded`, the backend it produced is unloaded, nothing is stored or
-    // recorded, and the package loads again on the next call. The ordering uses streams,
-    // never a sleep: the stored backend `other` signals its unload, which unloadAll makes
-    // after it marks the load discarded and before it waits for the load, and only then
-    // is the held load released. unloadAll is awaited before the caller, so the held
-    // unload count read then shows unloadAll returned only after the discarded load ended.
     @Test("unloadAll discards a backend load in flight: its caller gets unloaded, nothing stays loaded, and it loads again")
     func unloadAllDiscardsABackendLoadInFlight() async throws {
+        let held = try validDescriptor("held")
+        let other = try validDescriptor("other")
         let entered = AsyncStream.makeStream(of: Void.self)
         let gate = AsyncStream.makeStream(of: Void.self)
         let otherUnloaded = AsyncStream.makeStream(of: Void.self)
@@ -562,52 +561,47 @@ struct ModelHostTests {
         let heldUnloads = Counter()
         let otherUnloads = Counter()
         let host = ModelHost(loaders: ModelHostLoaders(backends: { descriptor, _ in
-            if descriptor.packageID == "other" {
+            if descriptor.packageID == other.packageID {
                 return (backend: SignallingBackend { otherUnloads.next(); otherUnloaded.continuation.yield() },
                         placement: nil)
             }
-            // The first load of `held` waits for the test's release; a later one returns at once.
             if loads.next() == 1 {
                 entered.continuation.yield()
                 for await _ in gate.stream { break }
             }
             return (backend: SignallingBackend { heldUnloads.next() }, placement: nil)
         }))
-        _ = try await host.loadBackend(descriptor("other"), judgeTemplateSHA256: nil)
+        _ = try await host.loadBackend(other, judgeTemplateSHA256: nil)
         let leader = Task { () -> (any Error)? in
             do {
-                _ = try await host.loadBackend(descriptor("held"), judgeTemplateSHA256: nil)
+                _ = try await host.loadBackend(held, judgeTemplateSHA256: nil)
                 return nil
             } catch {
                 return error
             }
         }
         for await _ in entered.stream { break }
-        // The bound is far past the test's release, so the load ends within it.
         let unloading = Task { await host.unloadAll(within: .seconds(60)) }
         for await _ in otherUnloaded.stream { break }
         gate.continuation.yield()
         #expect(await unloading.value == [])
         #expect(heldUnloads.current == 1)
         let outcome = await leader.value
-        #expect(outcome as? ModelHostError == .unloaded("held"))
-        #expect(await host.backend("held") == nil)
-        #expect(await host.backend("other") == nil)
+        #expect(outcome as? ModelHostError == .unloaded(held.packageID))
+        #expect(await host.backend(held.packageID) == nil)
+        #expect(await host.backend(other.packageID) == nil)
         #expect(heldUnloads.current == 1)
         #expect(otherUnloads.current == 1)
         #expect(await host.loadStates().isEmpty)
-        _ = try await host.loadBackend(descriptor("held"), judgeTemplateSHA256: nil)
+        _ = try await host.loadBackend(held, judgeTemplateSHA256: nil)
         #expect(loads.current == 2)
-        #expect(await host.loadStates().first { $0.model == "held" }?.state == .running)
+        #expect(await host.loadStates().first { $0.model == held.packageID }?.state == .running)
     }
 
-    // `unloadBackend("held")` runs while loads of `held` and `kept` are both held open.
-    // The `held` load is discarded: its caller gets `unloaded`, the backend it produced is
-    // unloaded, nothing is stored or recorded for it, and it loads again on the next call.
-    // The `kept` load is left alone and stores its backend. The ordering uses streams,
-    // never a sleep: each load signals its entry and waits for the test's release.
     @Test("unloadBackend discards that package's load in flight and leaves another package's load alone")
     func unloadBackendDiscardsThatPackagesLoadInFlight() async throws {
+        let held = try validDescriptor("held")
+        let kept = try validDescriptor("kept")
         let heldEntered = AsyncStream.makeStream(of: Void.self)
         let keptEntered = AsyncStream.makeStream(of: Void.self)
         let heldGate = AsyncStream.makeStream(of: Void.self)
@@ -616,98 +610,91 @@ struct ModelHostTests {
         let heldUnloads = Counter()
         let keptUnloads = Counter()
         let host = ModelHost(loaders: ModelHostLoaders(backends: { descriptor, _ in
-            if descriptor.packageID == "kept" {
+            if descriptor.packageID == kept.packageID {
                 keptEntered.continuation.yield()
                 for await _ in keptGate.stream { break }
                 return (backend: SignallingBackend { keptUnloads.next() }, placement: nil)
             }
-            // The first load of `held` waits for the test's release; a later one returns at once.
             if heldLoads.next() == 1 {
                 heldEntered.continuation.yield()
                 for await _ in heldGate.stream { break }
             }
             return (backend: SignallingBackend { heldUnloads.next() }, placement: nil)
         }))
-        let held = Task { await loadOutcome(host, "held") }
+        let heldLoad = Task { await loadOutcome(host, held) }
         for await _ in heldEntered.stream { break }
-        let kept = Task { await loadOutcome(host, "kept") }
+        let keptLoad = Task { await loadOutcome(host, kept) }
         for await _ in keptEntered.stream { break }
-        await host.unloadBackend("held")
+        await host.unloadBackend(held.packageID)
         heldGate.continuation.yield()
-        #expect(await held.value as? ModelHostError == .unloaded("held"))
+        #expect(await heldLoad.value as? ModelHostError == .unloaded(held.packageID))
         #expect(heldUnloads.current == 1)
-        #expect(await host.backend("held") == nil)
-        #expect(await host.loadStates().allSatisfy { $0.model != "held" })
+        #expect(await host.backend(held.packageID) == nil)
+        #expect(await host.loadStates().allSatisfy { $0.model != held.packageID })
         keptGate.continuation.yield()
-        #expect(await kept.value == nil)
-        #expect(await host.backend("kept") != nil)
+        #expect(await keptLoad.value == nil)
+        #expect(await host.backend(kept.packageID) != nil)
         #expect(keptUnloads.current == 0)
-        #expect(await host.loadStates().first { $0.model == "kept" }?.state == .running)
-        _ = try await host.loadBackend(descriptor("held"), judgeTemplateSHA256: nil)
+        #expect(await host.loadStates().first { $0.model == kept.packageID }?.state == .running)
+        _ = try await host.loadBackend(held, judgeTemplateSHA256: nil)
         #expect(heldLoads.current == 2)
-        #expect(await host.loadStates().first { $0.model == "held" }?.state == .running)
+        #expect(await host.loadStates().first { $0.model == held.packageID }?.state == .running)
     }
 
-    // `unloadBackend` on a package loaded to completion unloads its backend once,
-    // holds nothing for it, forgets its state, and leaves another package's backend loaded.
     @Test("unloadBackend unloads a stored backend and forgets it, leaving another package loaded")
     func unloadBackendUnloadsAStoredBackend() async throws {
+        let stored = try validDescriptor("stored")
+        let other = try validDescriptor("other")
         let unloads = Counter()
         let host = ModelHost(loaders: ModelHostLoaders(backends: { descriptor, _ in
-            if descriptor.packageID == "stored" {
+            if descriptor.packageID == stored.packageID {
                 return (backend: SignallingBackend { unloads.next() }, placement: nil)
             }
             return (backend: IdleBackend(), placement: nil)
         }))
-        _ = try await host.loadBackend(descriptor("stored"), judgeTemplateSHA256: nil)
-        _ = try await host.loadBackend(descriptor("other"), judgeTemplateSHA256: nil)
-        await host.unloadBackend("stored")
+        _ = try await host.loadBackend(stored, judgeTemplateSHA256: nil)
+        _ = try await host.loadBackend(other, judgeTemplateSHA256: nil)
+        await host.unloadBackend(stored.packageID)
         #expect(unloads.current == 1)
-        #expect(await host.backend("stored") == nil)
-        #expect(await host.backend("other") != nil)
-        #expect(await host.loadStates().map(\.model) == ["other"])
+        #expect(await host.backend(stored.packageID) == nil)
+        #expect(await host.backend(other.packageID) != nil)
+        #expect(await host.loadStates().map(\.model) == [other.packageID])
     }
 
-    // `unloadAll` over a backend load that does not end by itself returns once its
-    // deadline passes and reports that package abandoned. Released afterwards, the
-    // abandoned load stores and records nothing, unloads what it built, and its caller
-    // gets `unloaded`; the package then loads again. The 50 ms deadline is the thing
-    // under test; the gate, not a sleep, holds the load open.
     @Test("unloadAll returns by its deadline over a hung load, reports it abandoned, and the load stores nothing later")
     func unloadAllAbandonsALoadStillRunningAtItsDeadline() async throws {
+        let hung = try validDescriptor("hung")
         let entered = AsyncStream.makeStream(of: Void.self)
         let gate = AsyncStream.makeStream(of: Void.self)
         let loads = Counter()
         let unloads = Counter()
         let host = ModelHost(loaders: ModelHostLoaders(backends: { _, _ in
-            // The first load waits for the test's release; a later one returns at once.
             if loads.next() == 1 {
                 entered.continuation.yield()
                 for await _ in gate.stream { break }
             }
             return (backend: SignallingBackend { unloads.next() }, placement: nil)
         }))
-        let hung = Task { await loadOutcome(host, "hung") }
+        let hungLoad = Task { await loadOutcome(host, hung) }
         for await _ in entered.stream { break }
         let abandoned = await host.unloadAll(within: .milliseconds(50))
-        #expect(abandoned == ["hung"])
+        #expect(abandoned == [hung.packageID])
         #expect(unloads.current == 0)
-        #expect(await host.backend("hung") == nil)
+        #expect(await host.backend(hung.packageID) == nil)
         gate.continuation.yield()
-        #expect(await hung.value as? ModelHostError == .unloaded("hung"))
+        #expect(await hungLoad.value as? ModelHostError == .unloaded(hung.packageID))
         #expect(unloads.current == 1)
-        #expect(await host.backend("hung") == nil)
+        #expect(await host.backend(hung.packageID) == nil)
         #expect(await host.loadStates().isEmpty)
-        _ = try await host.loadBackend(descriptor("hung"), judgeTemplateSHA256: nil)
+        _ = try await host.loadBackend(hung, judgeTemplateSHA256: nil)
         #expect(loads.current == 2)
-        #expect(await host.loadStates().first { $0.model == "hung" }?.state == .running)
+        #expect(await host.loadStates().first { $0.model == hung.packageID }?.state == .running)
     }
 }
 
-/// A backend load of `packageID` through `host`: nil on success, else the error it threw.
-private func loadOutcome(_ host: ModelHost, _ packageID: String) async -> (any Error)? {
+private func loadOutcome(_ host: ModelHost, _ descriptor: ModelPackageDescriptor) async -> (any Error)? {
     do {
-        _ = try await host.loadBackend(descriptor(packageID), judgeTemplateSHA256: nil)
+        _ = try await host.loadBackend(descriptor, judgeTemplateSHA256: nil)
         return nil
     } catch {
         return error

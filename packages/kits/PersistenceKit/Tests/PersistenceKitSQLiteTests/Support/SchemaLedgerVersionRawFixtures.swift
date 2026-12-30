@@ -31,24 +31,6 @@ func rawLedgerRowForK(at url: URL) throws -> (value: String, storageClass: Strin
     }
     return (String(cString: value), String(cString: kind))
 }
-
-/// The bytes of the database file at `url`. The file must exist (a constructed
-/// store has written its header), so a failed read throws rather than passing
-/// for "no file".
-func mainFileBytes(_ url: URL) throws -> Data {
-    try Data(contentsOf: url)
-}
-
-/// The bytes of the `-wal` sidecar of `url`. SQLite may create an empty `-wal`
-/// on the first read in WAL mode, so a missing `-wal` reads as empty bytes; any
-/// non-empty `-wal` content still shows as a change. A `-wal` that exists but
-/// cannot be read throws.
-func walFileBytes(_ url: URL) throws -> Data {
-    let wal = URL(fileURLWithPath: url.path + "-wal")
-    guard FileManager.default.fileExists(atPath: wal.path) else { return Data() }
-    return try Data(contentsOf: wal)
-}
-
 /// Whether `main.sqlite_master` names `_storagekit_migrations`, read on a raw
 /// read-only connection so the check neither writes nor runs through the code
 /// under test. A failed open, prepare or step throws, never reads as absent.

@@ -13,7 +13,7 @@ extension SQLiteBackend {
     /// Makes `.addColumn` and `.dropColumn` idempotent (SQLite lacks
     /// ADD COLUMN IF NOT EXISTS and DROP COLUMN IF EXISTS). PRAGMA table_info
     /// returns one row per column; column index 1 is the column name.
-    func columnExists(table: String, column: String) throws -> Bool {
+    package func columnExists(table: String, column: String) throws -> Bool {
         let stmt = try connection.prepare("PRAGMA table_info(\(SQLQuoting.identifier(table)))")
         defer { stmt.finalize() }
         while try stmt.step() {
@@ -22,23 +22,22 @@ extension SQLiteBackend {
         return false
     }
 
-    /// The no-argument `currentSchemaVersion()`: the largest version in the
-    /// ledger across every kit.
     func currentSchemaVersion() throws -> Int {
-        let stmt = try connection.prepare("SELECT MAX(\"version\") FROM \"_storagekit_migrations\"")
+        let stmt = try connection.prepare("SELECT \"version\" FROM \"_storagekit_migrations\"")
         defer { stmt.finalize() }
-        if try stmt.step() {
-            return Int(stmt.columnInt64(0))
+        var maximum: Int?
+        while try stmt.step() {
+            let storageClass = stmt.columnType(0)
+            guard storageClass == SQLITE_INTEGER else {
+                throw StorageError.backendError(underlying:
+                    "_storagekit_migrations.version is not an integer: stored as \(Self.storageClassName(storageClass))")
+            }
+            maximum = max(maximum ?? Int.min, Int(stmt.columnInt64(0)))
         }
-        return 0
+        return maximum ?? 0
     }
 
-    /// The version recorded for `kitID`, read through `schemaLedgerVersion(for:)`:
-    /// 0 when the ledger is absent or holds no row for the kit, the row's version
-    /// otherwise. Every error of that read propagates (a failed probe, a ledger
-    /// without a `version` column, a stored value that is not an integer), so
-    /// `applyMigrations` never replays the ladder over a damaged row.
-    func currentSchemaVersion(kitID: String) throws -> Int {
+    package func currentSchemaVersion(kitID: String) throws -> Int {
         switch try schemaLedgerVersion(for: kitID) {
         case .absent: return 0
         case .version(let version): return version
@@ -54,12 +53,7 @@ extension SQLiteBackend {
         return .version(try strictLedgerVersion(kitID: kitID) ?? 0)
     }
 
-    /// Whether `main.sqlite_master` holds the `_storagekit_migrations` base table.
-    /// Probes the catalog (`mainHasBaseTable`) rather than catching a read's error,
-    /// so a damaged ledger or a failed read propagates instead of passing for an
-    /// absent ledger. NOCASE matches how the engine resolves the name in the ledger
-    /// reads.
-    private func hasMigrationsLedger() throws -> Bool {
+    func hasMigrationsLedger() throws -> Bool {
         try mainHasBaseTable("_storagekit_migrations")
     }
 
@@ -79,34 +73,40 @@ extension SQLiteBackend {
         return nil
     }
 
-    /// The ledger row's version for `kitID` as `schemaLedgerVersion(for:)` reads
-    /// it (and through it `currentSchemaVersion(kitID:)`, `openExistingSchema`
-    /// and `applyMigrations`): nil when the kit has no row, and a thrown
-    /// `backendError` only when the row's storage class is not INTEGER. SQLite
-    /// keeps text, a real or NULL in an INTEGER column, and
-    /// `sqlite3_column_int64` would coerce any of them to a number (text and
-    /// NULL to 0), so a damaged row would read as a real version. The storage
-    /// class is checked instead; NULL is an error too, because the ledger never
-    /// writes a NULL version. An INTEGER row returns exactly the 64-bit integer
-    /// stored, the same width `open` and `migrate` write it at.
-    private func strictLedgerVersion(kitID: String) throws -> Int? {
-        let stmt = try connection.prepare("SELECT \"version\" FROM \"_storagekit_migrations\" WHERE \"kit_id\" = ?")
+    package func storageLayoutVersion() throws -> Int {
+        do {
+            return try strictLedgerVersion(kitID: StorageLayoutLedger.kitID, sql: """
+                SELECT version FROM main._storagekit_migrations WHERE kit_id = ? AND EXISTS (
+                    SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = '_storagekit_migrations' COLLATE NOCASE)
+                """) ?? 0
+        } catch {
+            guard try hasMigrationsLedger() else { return 0 }
+            throw error
+        }
+    }
+
+    package func strictLedgerVersion(
+        kitID: String, sql: String = #"SELECT "version" FROM "_storagekit_migrations" WHERE "kit_id" = ?"#
+    ) throws -> Int? {
+        let stmt = try connection.prepare(sql)
         defer { stmt.finalize() }
         try stmt.bind(.text(kitID), at: 1)
         guard try stmt.step() else { return nil }
         let storageClass = stmt.columnType(0)
         guard storageClass == SQLITE_INTEGER else {
-            let name: String
-            switch storageClass {
-            case SQLITE_TEXT: name = "TEXT"
-            case SQLITE_FLOAT: name = "REAL"
-            case SQLITE_BLOB: name = "BLOB"
-            case SQLITE_NULL: name = "NULL"
-            default: name = "storage class \(storageClass)"
-            }
             throw StorageError.backendError(underlying:
-                "_storagekit_migrations.version for kit \(kitID) is not an integer: stored as \(name)")
+                "_storagekit_migrations.version for kit \(kitID) is not an integer: stored as \(Self.storageClassName(storageClass))")
         }
         return Int(stmt.columnInt64(0))
+    }
+
+    private static func storageClassName(_ storageClass: Int32) -> String {
+        switch storageClass {
+        case SQLITE_TEXT: return "TEXT"
+        case SQLITE_FLOAT: return "REAL"
+        case SQLITE_BLOB: return "BLOB"
+        case SQLITE_NULL: return "NULL"
+        default: return "storage class \(storageClass)"
+        }
     }
 }

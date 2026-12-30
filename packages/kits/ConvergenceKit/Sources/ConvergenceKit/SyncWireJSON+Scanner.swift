@@ -103,8 +103,7 @@ extension SyncWireJSON {
             let frame = frames.removeLast()
             guard frame.hasTimestampKind else { return }
             for payloadIndex in frame.payloadIndices {
-                let text = String(decoding: bytes[payloads[payloadIndex].range], as: UTF8.self)
-                let seconds = try SyncWireJSON.judgeTimestampLiteral(text[...])
+                let seconds = try SyncWireJSON.timestampSeconds(bytes[payloads[payloadIndex].range])
                 payloads[payloadIndex].canonical = Array(String(seconds).utf8)
             }
         }
@@ -122,7 +121,7 @@ extension SyncWireJSON {
                 return .string(try readString())
             case 45, 48...57:
                 let start = index
-                _ = try SyncWireJSON.readNumber(in: bytes, at: &index)
+                try SyncWireJSON.readNumber(in: bytes, at: &index)
                 return .number(start..<index)
             case 116:
                 try readLiteral("true")

@@ -1,3 +1,4 @@
+// codechi:test zit
 // changed_columns_tests.rs
 //
 // Verifies that InMemoryStorage stamps changed_columns on TableChange

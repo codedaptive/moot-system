@@ -1,3 +1,4 @@
+// codechi:test zut
 //! `LoadedInstallKey`'s Debug output never shows the key bytes.
 
 use crate::*;

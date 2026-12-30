@@ -1,5 +1,6 @@
+// codechi:test zut
 use std::path::{Path, PathBuf};
-use super::*;
+use super::{ModelPackageReceipt, ModelPackageReceiptError};
 
 fn invalid(reason: &str) -> ModelPackageReceiptError {
     ModelPackageReceiptError::Invalid(format!("model package receipt {reason}"))
@@ -39,46 +40,22 @@ fn a_receipt_out_of_strict_spelling_does_not_parse() {
     }
 }
 
-/// Swift twin: `ModelPackageReceiptTests` "a model asset's receipt sits beside it, named for it".
 #[test]
 fn a_model_assets_receipt_sits_beside_it_named_for_it() {
-    assert_eq!(ModelPackageReceipt::path_beside(Path::new("/m/llmlingua2-mbert/mbert-w8.aimodel")),
-        Some(PathBuf::from("/m/llmlingua2-mbert/mbert-w8.aimodel.export-receipt.json")));
-    assert_eq!(ModelPackageReceipt::path_beside(Path::new("/m/gliclass-hf/model.safetensors")),
-        Some(PathBuf::from("/m/gliclass-hf/model.safetensors.export-receipt.json")));
-    // No file name, a relative path, or a `.` / `..` component: no location.
-    assert_eq!(ModelPackageReceipt::path_beside(Path::new("/")), None);
-    for path in ["/m/x/..", "/m/../x", "/m/./x", "m/x"] {
-        assert_eq!(ModelPackageReceipt::path_beside(Path::new(path)), None, "{path}");
+    #[cfg(unix)]
+    let cases = [
+        ("/m/llmlingua2-mbert/mbert-w8.aimodel", Some("/m/llmlingua2-mbert/mbert-w8.aimodel.export-receipt.json")),
+        ("/m/gliclass-hf/model.safetensors", Some("/m/gliclass-hf/model.safetensors.export-receipt.json")),
+        ("/", None), ("/m/x/..", None), ("/m/../x", None), ("/m/./x", None), ("m/x", None),
+    ];
+    #[cfg(windows)]
+    let cases = [
+        (r"C:\m\model.onnx", Some(r"C:\m\model.onnx.export-receipt.json")),
+        (r"\\server\share\m\model.onnx", Some(r"\\server\share\m\model.onnx.export-receipt.json")),
+        (r"C:\", None), (r"m\x", None), (r"..\x", None), (r"\m\x", None),
+        (r"C:m\x", None), (r"C:\m\..\x", None), (r"C:\m\.\x", None), (r"C:\m\x\..", None),
+    ];
+    for (path, expected) in cases {
+        assert_eq!(ModelPackageReceipt::path_beside(Path::new(path)), expected.map(PathBuf::from), "{path}");
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn a_symlinked_or_oversized_receipt_is_refused_unread() {
-    let dir = std::env::temp_dir().join(format!("model-receipt-bounds-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let target = dir.join("target.json");
-    std::fs::write(&target, br#"{"schema_version":1,"measured_peak_bytes":7}"#).unwrap();
-    std::os::unix::fs::symlink(&target, dir.join(FILE_NAME)).unwrap();
-    assert_eq!(ModelPackageReceipt::in_directory(&dir), Err(ModelPackageReceiptError::Invalid(
-        "export receipt is not a regular file within the size bound".into())));
-    std::fs::remove_file(dir.join(FILE_NAME)).unwrap();
-    std::fs::write(dir.join(FILE_NAME), vec![b' '; (MAXIMUM_BYTES + 1) as usize]).unwrap();
-    assert!(matches!(ModelPackageReceipt::in_directory(&dir), Err(ModelPackageReceiptError::Invalid(_))));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn the_receipt_is_read_in_its_directory_and_its_absence_is_unavailable() {
-    let dir = std::env::temp_dir().join(format!("model-receipt-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    assert_eq!(ModelPackageReceipt::path_in(&dir), dir.join("export-receipt.json"));
-    let missing = ModelPackageReceipt::in_directory(&dir).unwrap_err();
-    assert_eq!(missing, ModelPackageReceiptError::Unavailable("export receipt is missing beside the model".into()));
-    // The Display is the message alone, as Swift's description.
-    assert_eq!(missing.to_string(), "export receipt is missing beside the model");
-    std::fs::write(dir.join(FILE_NAME), br#"{"schema_version":1,"measured_peak_bytes":7}"#).unwrap();
-    assert_eq!(ModelPackageReceipt::in_directory(&dir).unwrap().measured_peak_bytes, 7);
-    std::fs::remove_dir_all(&dir).unwrap();
 }

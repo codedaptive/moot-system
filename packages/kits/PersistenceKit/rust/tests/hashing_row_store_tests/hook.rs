@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The hash-on-write hook: emission on hashable writes, none otherwise, and read pass-through.
 
 use super::*;
@@ -241,4 +242,35 @@ fn read_operations_pass_through() {
 
     let count = hashing_store.count("items", None).unwrap();
     assert_eq!(count, 1);
+}
+
+#[test]
+fn hashing_count_grouped_forwards_to_backing() {
+    use persistence_kit::{GroupKey, RowGroupCount};
+
+    let storage = make_storage();
+    open_hashable_schema(&storage);
+    let backing = storage.row_store();
+    for content in ["A", "a"] {
+        backing.insert(
+            "plain_items",
+            BTreeMap::from([
+                ("id".to_string(), TypedValue::Uuid(uuid::Uuid::new_v4())),
+                ("content".to_string(), TypedValue::Text(content.to_string())),
+            ]),
+        ).unwrap();
+    }
+    let hashing_store = HashingRowStore::new(
+        backing.clone(),
+        HashOnWriteConfig {
+            hashable_tables: HashSet::from(["hashable_items".to_string()]),
+            hash_provider: Box::new(test_hash),
+            parent_chain_provider: Box::new(test_parent_chain),
+        },
+        None,
+    );
+    let group_by = GroupKey::AsciiLowercased("content".to_string());
+    let expected = vec![RowGroupCount { key: Some("a".to_string()), count: 2 }];
+    assert_eq!(backing.count_grouped("plain_items", &group_by, None).unwrap(), expected);
+    assert_eq!(hashing_store.count_grouped("plain_items", &group_by, None).unwrap(), expected);
 }

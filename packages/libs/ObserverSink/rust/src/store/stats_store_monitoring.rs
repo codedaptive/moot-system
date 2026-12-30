@@ -43,20 +43,8 @@ impl StatsStore {
     }
 
     /// Set the monitoring flag.
-    ///
-    /// Writes `monitoring_source` = "user", then the flag. `open()`'s migration
-    /// reads and writes the control rows in one `BEGIN IMMEDIATE` transaction, so
-    /// each of these writes lands before or after it, never inside it: an `open()`
-    /// on another handle never changes a "user" (or "unknown") source, and never
-    /// overwrites the flag written here.
-    ///
-    /// # Errors
-    ///
-    /// Returns the not-open refusal (`NOT_OPEN_REASON`) unless the store is
-    /// opened, or the storage error of either upsert.
     pub fn set_monitoring_enabled(&self, enabled: bool) -> Result<(), persistence_kit::StorageError> {
         let _admission = self.require_open()?;
-        // Source first: a migration that commits between the two writes reads "user" and makes no write.
         self.upsert_control_value(StatsStoreSchema::MONITORING_SOURCE_KEY, "user")?;
         self.upsert_control_value(
             StatsStoreSchema::MONITORING_KEY,

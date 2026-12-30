@@ -1,3 +1,4 @@
+// codechi:test rit
 //! An HLC-typed row column on PostgreSQL round-trips through `HLC::packed()`
 //! and `HLC::from_packed`, the layout both ports share (node << 56 | logical
 //! << 40 | low 40 bits of physical). The values chosen sit where a different

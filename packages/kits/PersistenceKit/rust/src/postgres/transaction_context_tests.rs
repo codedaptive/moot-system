@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `PgTransactionContext` routes every sub-store through its one bracket connection, without a server.
 
 use super::*;
@@ -48,6 +49,7 @@ fn transaction_context_sub_stores_share_bracket_connection() {
         conn: conn.clone(),
         schema: schema.clone(),
         encryption_config: EstateEncryptionConfig::plaintext(),
+        skip_summary_sink: Arc::new(Mutex::new(None)),
     };
     let blob_store = TxBlobStore { conn: conn.clone() };
     let audit_log = TxAuditLog { conn: conn.clone() };
@@ -76,7 +78,7 @@ fn transaction_context_sub_stores_share_bracket_connection() {
 /// across Arc::clone.
 #[test]
 fn transaction_context_accessors_route_through_bracket_connection() {
-    let (_pool, conn) = make_tx_conn();
+    let (pool, conn) = make_tx_conn();
     let schema = Arc::new(Mutex::new(SharedSchema { schema: None }));
     let observers = Arc::new(ObserverRegistry::default());
     let ctx = PgTransactionContext {
@@ -84,6 +86,8 @@ fn transaction_context_accessors_route_through_bracket_connection() {
         schema,
         observers,
         encryption_config: EstateEncryptionConfig::plaintext(),
+        skip_summary_sink: Arc::new(Mutex::new(None)),
+        forms: pool.secret_forms.clone(),
     };
 
     // Invoke the StorageTransaction trait accessors. Each returns an

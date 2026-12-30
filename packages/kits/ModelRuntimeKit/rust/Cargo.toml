@@ -1,6 +1,5 @@
 [package]
 name = "model-runtime-kit"
-# autotests is off so no file becomes its own program: tests/main.rs includes them all.
 autotests = false
 version = "0.1.0"
 edition = "2021"
@@ -15,16 +14,33 @@ path = "src/lib.rs"
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-substrate-kernel = { package = "substrate-kernel", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.9" }
+substrate-kernel = { package = "substrate-kernel", git = "https://github.com/codedaptive/moot-core", tag = "v1.2.0" }
+substrate-types = { package = "substrate-types", git = "https://github.com/codedaptive/moot-core", tag = "v1.2.0" }
 sha2 = "0.10"
-# O_NOFOLLOW and ELOOP for the receipt read (export_receipt::read_bytes).
+base64 = "0.22"
 libc = "0.2"
+half = "2"
 
 [dev-dependencies]
 # Scratch directories for the mootai child tests' scripted children.
 tempfile = "3"
+model-runtime-kit = { path = ".", features = ["test-seams"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
 
-# Both integration-test files are modules of this one program (tests/main.rs).
+[features]
+test-seams = []
+
 [[test]]
-name = "main"
-path = "tests/main.rs"
+name = "integration"
+path = "tests/integration/main.rs"
+test = false
+
+[[test]]
+name = "compile_by_model_refusal"
+path = "tests/integration/compile_by_model_refusal/main.rs"
+test = false
+
+[[test]]
+name = "refused_descriptor"
+path = "tests/integration/refused_descriptor.rs"
+test = false

@@ -1,10 +1,10 @@
 use std::sync::Arc;
-use super::{FallbackStop, MootAIChild, StopEnded};
+use super::{FallbackStop, MootAIModelChild, StopEnded};
 
 impl Drop for StopEnded {
     fn drop(&mut self) {
         let Some(shared) = self.shared.upgrade() else { return };
-        let child = MootAIChild { shared };
+        let child = MootAIModelChild { shared };
         let mut st = child.lock();
         if self.reaped {
             st.stops_pending = st.stops_pending.saturating_sub(1);

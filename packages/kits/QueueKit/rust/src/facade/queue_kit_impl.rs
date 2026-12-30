@@ -51,9 +51,10 @@ impl<B: QueueBackend> QueueKit<B> {
     /// Claim at most `limit` available jobs (all streams) and emit telemetry.
     /// Callers that want the whole backlog repeat until the result is empty.
     pub fn drain(&self, limit: usize, now_epoch_secs: f64) -> Result<Vec<(Job, SessionId)>, QueueError> {
-        // SPEC I-8: monotonic read, not a wall-clock read (drain latency).
         let start = Instant::now();
-        let result = self.backend.drain_available(limit)?;
+        let Some(result) = self.backend.claim_pass(None, limit)? else {
+            return Ok(Vec::new());
+        };
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
 
         self.report_drain_stats(&result, elapsed_ms, now_epoch_secs);
@@ -73,9 +74,10 @@ impl<B: QueueBackend> QueueKit<B> {
         limit: usize,
         now_epoch_secs: f64,
     ) -> Result<Vec<(Job, SessionId)>, QueueError> {
-        // SPEC I-8: monotonic read, not a wall-clock read (drain latency).
         let start = Instant::now();
-        let result = self.backend.drain_available_for_stream(stream, limit)?;
+        let Some(result) = self.backend.claim_pass(Some(stream), limit)? else {
+            return Ok(Vec::new());
+        };
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
 
         self.report_drain_stats(&result, elapsed_ms, now_epoch_secs);

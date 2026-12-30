@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: the AES-GCM envelope byte layout shared by both ports.
 
 use super::*;

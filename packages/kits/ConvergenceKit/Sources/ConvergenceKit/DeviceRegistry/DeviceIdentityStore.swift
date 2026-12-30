@@ -1,8 +1,5 @@
 // DeviceIdentityStore.swift
 //
-// Persists this device's (deviceUUID, slot, epoch) sync identity in the
-// `_ck_device_identity` side table, through PersistenceKit's migration path.
-//
 // The identity lives in the same PersistenceKit `Storage` as the sync data,
 // so one transaction can update the identity and the sync state together.
 // The side table is additive-only and does not touch the application schema.
@@ -73,17 +70,6 @@ public struct DeviceIdentityStore: Sendable {
     // MARK: - Schema
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// Ensure the `_ck_device_identity` side table exists on `storage`.
-    ///
-    /// Delegates to `CKSideSchema.ensure(storage:)`, which owns the
-    /// consolidated `SchemaDeclaration` for all ConvergenceKit side tables.
-    /// The table was added in CKSideSchema v9. This function stays so existing
-    /// callers compile unchanged. CloudKitStateActor calls CKSideSchema.ensure
-    /// earlier in enable(), so it does not need this call.
-    ///
-    /// Calling it multiple times is safe — `Storage.migrate(to:)` is
-    /// additive-only: it creates missing tables without touching existing ones
-    /// or the application's active schema.
     public static func ensureSchema(storage: any Storage) async throws {
         try await CKSideSchema.ensure(storage: storage)
     }

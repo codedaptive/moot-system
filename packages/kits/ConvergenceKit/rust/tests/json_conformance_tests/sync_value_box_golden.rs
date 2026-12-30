@@ -1,3 +1,4 @@
+// codechi:test zit
 use convergence_kit::{PackedHLC, SyncValueBox};
 
 // ── SyncValueBox ───────────────────────────────────────────────

@@ -21,7 +21,7 @@ extension InMemoryNullSemanticsTests {
         try await storage.open(schema: SchemaDeclaration(kitID: kit, version: 1, tables: [base]))
         _ = try await storage.rowStore.insert(table: nullsTableName, values: ["id": .text("r1")])
         _ = try await storage.rowStore.insert(table: nullsTableName, values: ["id": .text("r2")])
-        try await storage.migrate(to: SchemaDeclaration(
+        try await storage.runAdmittedLadder(SchemaDeclaration(
             kitID: kit,
             version: 2,
             tables: [base],

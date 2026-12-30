@@ -7,6 +7,7 @@
 import Testing
 import Foundation
 import SubstrateTypes
+import QueueKitSharedTestSupport
 @testable import QueueKit
 
 @Suite("Job payload decode refusal (QUEUEKIT_SPEC §6, I-6)")
@@ -59,17 +60,10 @@ final class PayloadDecodeRefusalTests {
     let root: URL
 
     init() throws {
-        root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queuekit-payload-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        root = try makeQueueRoot()
     }
 
     deinit { try? FileManager.default.removeItem(at: root) }
-
-    private func filesIn(_ sub: String) -> [String] {
-        (try? FileManager.default.contentsOfDirectory(
-            atPath: root.appendingPathComponent(sub).path)) ?? []
-    }
 
     /// `Job.base64urlDecode` gives each fixture row's bytes, or nil for a
     /// refused row.
@@ -99,7 +93,7 @@ final class PayloadDecodeRefusalTests {
 
     /// Replace the payload of the one job file in `new/` named for `id`.
     private func corruptPayload(of id: JobID, to payload: String) throws {
-        let name = try #require(filesIn("new").first { $0.contains(id.rawValue) })
+        let name = try #require(filesIn(root, "new").first { $0.contains(id.rawValue) })
         let path = root.appendingPathComponent("new").appendingPathComponent(name)
         try Self.wire(payload: payload, id: id.rawValue, stream: "s").write(to: path)
     }
@@ -117,8 +111,8 @@ final class PayloadDecodeRefusalTests {
         try corruptPayload(of: bad.id, to: "c$A")
         let first = try await fs.drainAvailable(limit: 100_000)
         #expect(first.map(\.job.id) == [good.id])
-        #expect(filesIn("done").contains { $0.contains("bad") })
-        #expect(!filesIn("cur").contains { $0.contains("bad") })
+        #expect(filesIn(root, "done").contains { $0.contains("bad") })
+        #expect(!filesIn(root, "cur").contains { $0.contains("bad") })
         let second = try await fs.drainAvailable(limit: 100_000)
         #expect(second.isEmpty)
     }
@@ -135,22 +129,22 @@ final class PayloadDecodeRefusalTests {
         try corruptPayload(of: bad.id, to: "cA=A")
         let first = try await fs.drainAvailable(stream: StreamID(rawValue: "s"), limit: 100_000)
         #expect(first.map(\.job.id) == [good.id])
-        #expect(filesIn("done").contains { $0.contains("bad") })
-        #expect(!filesIn("new").contains { $0.contains("bad") })
+        #expect(filesIn(root, "done").contains { $0.contains("bad") })
+        #expect(!filesIn(root, "new").contains { $0.contains("bad") })
         let second = try await fs.drainAvailable(stream: StreamID(rawValue: "s"), limit: 100_000)
         #expect(second.isEmpty)
     }
 
-    /// How an integer field written as a JSON number reads, per the shared
-    /// fixture Fixtures/integer_field_number_forms.tsv.
     @Test func integerFieldReadsTheSharedNumberForms() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("Fixtures/integer_field_number_forms.tsv")
         let rows = try String(contentsOf: url, encoding: .utf8)
             .split(separator: "\n").filter { !$0.hasPrefix("#") }
             .map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
-        #expect(rows.count == 34)
+        #expect(rows.count == 37)
         for row in rows {
+            #expect(row[2] == row[3], "case \(row[0])")
+            #expect(row[2] == row[4], "case \(row[0])")
             var text = String(decoding: try Self.wire(payload: "cA"), as: UTF8.self)
             let range = try #require(text.range(of: "\"priority\":50"))
             text.replaceSubrange(range, with: "\"priority\":\(row[1])")

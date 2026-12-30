@@ -1,3 +1,4 @@
+// codechi:test zut
 //! read_no_follow: the open itself refuses a link (K-2)
 
 use crate::*;

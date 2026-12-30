@@ -12,7 +12,8 @@ source tree.
 | `ConvergenceKit` | CloudKit, federation, and no-sync convergence engines | `ConvergenceKit plus a transport product` | `convergence-kit` | [overview](../packages/kits/ConvergenceKit/docs/OVERVIEW.md) · [details](../packages/kits/ConvergenceKit/docs/DETAILS.md) · [agent map](../packages/kits/ConvergenceKit/docs/AGENT_MAP.md) |
 | `ObserverSink` | Bounded telemetry sink and queryable stats store | `ObserverSink` | `observer-sink` | [overview](../packages/libs/ObserverSink/docs/OVERVIEW.md) · [details](../packages/libs/ObserverSink/docs/DETAILS.md) · [agent map](../packages/libs/ObserverSink/docs/AGENT_MAP.md) |
 | `EstateEncryption` | Plaintext-to-encrypted estate conversion over the storage layer | `EstateEncryption` | `estate-encryption` | [overview](../packages/libs/EstateEncryption/docs/OVERVIEW.md) · [details](../packages/libs/EstateEncryption/docs/DETAILS.md) · [agent map](../packages/libs/EstateEncryption/docs/AGENT_MAP.md) |
-| `LoopbackHTTP` | Minimal loopback-only HTTP transport | `LoopbackHTTP` | `Swift only` | [overview](../packages/libs/LoopbackHTTP/docs/OVERVIEW.md) · [details](../packages/libs/LoopbackHTTP/docs/DETAILS.md) · [agent map](../packages/libs/LoopbackHTTP/docs/AGENT_MAP.md) |
+| `LoopbackHTTP` | Minimal loopback-only HTTP transport | `LoopbackHTTP` | `loopback-http` | [overview](../packages/libs/LoopbackHTTP/docs/OVERVIEW.md) · [details](../packages/libs/LoopbackHTTP/docs/DETAILS.md) · [agent map](../packages/libs/LoopbackHTTP/docs/AGENT_MAP.md) |
+| `ServingLib` | JSON-RPC 2.0 and MCP serving over LoopbackHTTP, host-profiled | `ServingLib` | `serving-lib` | [overview](../packages/libs/ServingLib/docs/OVERVIEW.md) · [details](../packages/libs/ServingLib/docs/DETAILS.md) · [agent map](../packages/libs/ServingLib/docs/AGENT_MAP.md) |
 | `ModelRuntimeKit` | Process-owned model runtime that validates, admits and hosts model packages | `ModelRuntimeKit and ModelRuntimeKitProviders` | `model-runtime-kit and model-runtime-kit-providers` | [overview](../packages/kits/ModelRuntimeKit/docs/OVERVIEW.md) · [details](../packages/kits/ModelRuntimeKit/docs/DETAILS.md) · [agent map](../packages/kits/ModelRuntimeKit/docs/AGENT_MAP.md) |
 | `OnnxRuntimeLib` | ONNX Runtime bindings the model runtime and corpus providers load models through | `Rust only` | `onnx-runtime-lib` | [overview](../packages/libs/OnnxRuntimeLib/docs/OVERVIEW.md) · [details](../packages/libs/OnnxRuntimeLib/docs/DETAILS.md) · [agent map](../packages/libs/OnnxRuntimeLib/docs/AGENT_MAP.md) |
 
@@ -32,5 +33,6 @@ source tree.
 - `packages/libs/EstateEncryption`
 - `packages/libs/ObserverSink`
 - `packages/libs/LoopbackHTTP`
+- `packages/libs/ServingLib`
 - `packages/kits/ModelRuntimeKit`
 - `packages/libs/OnnxRuntimeLib`

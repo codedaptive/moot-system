@@ -54,14 +54,14 @@ public struct Job: Sendable, Codable, Identifiable, Hashable {
         self.streamID = StreamID(
             rawValue: try c.decode(String.self, forKey: .stream_id))
         let h = try c.nestedContainer(keyedBy: HLCKeys.self, forKey: .submitted_at)
-        let phys = try h.decode(Int64.self, forKey: .physical_time)
-        let logical = try h.decode(Int32.self, forKey: .logical_count)
-        let nodeUnsigned = try h.decode(UInt32.self, forKey: .node_id)
+        let phys = try WholeNumberField.decode(h, forKey: .physical_time, in: Int64.min...Int64.max, from: decoder)
+        let logical = Int32(try WholeNumberField.decode(h, forKey: .logical_count, in: Int64(Int32.min)...Int64(Int32.max), from: decoder))
+        let nodeUnsigned = UInt32(try WholeNumberField.decode(h, forKey: .node_id, in: 0...Int64(UInt32.max), from: decoder))
         self.submittedAt = HLC(
             physicalTime: phys,
             logicalCount: logical,
             nodeID: Int32(bitPattern: nodeUnsigned))
-        self.priority = try c.decode(Int.self, forKey: .priority)
+        self.priority = Int(try WholeNumberField.decode(c, forKey: .priority, in: Int64.min...Int64.max, from: decoder))
         let payloadB64 = try c.decode(String.self, forKey: .payload)
         // A payload that is not base64url is refused, never read as empty
         // (QUEUEKIT_SPEC I-6). The Filesystem drains catch the

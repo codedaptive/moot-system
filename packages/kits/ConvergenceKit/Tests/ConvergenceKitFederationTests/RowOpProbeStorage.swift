@@ -9,8 +9,8 @@ import PersistenceKit
 /// A storage that records the table and operation of every row operation, on
 /// the storage and inside its transactions, and refuses the chosen
 /// (table, operation) pairs with the `Refusal` it is given (`invalidQuery`
-/// unless a test picks `constraintViolation`). `migrate` fails when
-/// `refuseMigrate` is set. `currentSchemaVersion(for:)` throws for one kit
+/// unless a test picks `constraintViolation`). `open(schema:)` fails when
+/// `refuseOpen` is set. `currentSchemaVersion(for:)` throws for one kit
 /// once a test calls `failSchemaVersionRead`. A `Gate` holds one chosen
 /// operation until the test opens it. `currentSchemaVersion(for:)` and
 /// `openExisting(schema:)` are logged, gated and refused like a row
@@ -24,20 +24,21 @@ final class RowOpProbeStorage: Storage, @unchecked Sendable {
     let base: any Storage
     let refusals: Set<Call>
     let refusal: Refusal
-    let refuseMigrate: Bool
+    let refuseOpen: StorageError?
     let gate: Gate?
     let log = Log()
 
     init(base: any Storage, refusing refusals: Set<Call> = [], answering refusal: Refusal = .invalidQuery,
-         refuseMigrate: Bool = false, gate: Gate? = nil) {
+         refuseOpen: Bool = false, gate: Gate? = nil) {
         self.base = base; self.refusals = refusals; self.refusal = refusal
-        self.refuseMigrate = refuseMigrate; self.gate = gate
+        self.refuseOpen = refuseOpen ? .backendError(underlying: "open refused by the probe") : nil
+        self.gate = gate
     }
 
-    /// Whether `error` is the probe's own refusal, in either case.
     static func isProbeRefusal(_ error: any Error) -> Bool {
         switch error as? StorageError {
-        case .invalidQuery(let detail)?, .constraintViolation(let detail)?: return detail == refusalDetail
+        case .invalidQuery(let detail)?, .constraintViolation(let detail)?, .featureGated(let detail)?:
+            return detail == refusalDetail
         default: return false
         }
     }
@@ -51,7 +52,10 @@ final class RowOpProbeStorage: Storage, @unchecked Sendable {
     var auditLog: any AuditLog { base.auditLog }
     var observer: any StorageObserver { base.observer }
     var datasetStore: any DatasetStore { get throws { try base.datasetStore } }
-    func open(schema: SchemaDeclaration) async throws { try await base.open(schema: schema) }
+    func open(schema: SchemaDeclaration) async throws {
+        if let refuseOpen { throw refuseOpen }
+        try await base.open(schema: schema)
+    }
     func close() async { await base.close() }
     func captureInventorySnapshot(limits: InventorySnapshotLimits) async throws -> InventorySnapshot {
         try await base.captureInventorySnapshot(limits: limits)
@@ -90,12 +94,14 @@ final class RowOpProbeStorage: Storage, @unchecked Sendable {
         try await base.renameSchemaKit(from: oldKitID, to: newKitID)
     }
     func migrate(to schema: SchemaDeclaration) async throws {
-        if refuseMigrate { throw StorageError.backendError(underlying: "migrate refused by the probe") }
         try await base.migrate(to: schema)
     }
     func openExisting(schema: SchemaDeclaration) async throws {
         try await checkSchemaCall(schema.kitID, .openExisting)
         try await base.openExisting(schema: schema)
+    }
+    func openExistingForUpgrade(schema: SchemaDeclaration) async throws {
+        try await base.openExistingForUpgrade(schema: schema)
     }
     func tableExists(_ name: String) async throws -> Bool { try await base.tableExists(name) }
     func transaction<T: Sendable>(isolation: IsolationLevel,

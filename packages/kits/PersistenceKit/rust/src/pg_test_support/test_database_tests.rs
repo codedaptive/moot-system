@@ -1,3 +1,4 @@
+// codechi:test zit
 use super::{database_name, with_database};
 
 #[test]

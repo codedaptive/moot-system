@@ -29,7 +29,7 @@ extension SQLiteStatement {
         return sqlite3_column_type(stmt, index)
     }
 
-    func columnInt64(_ index: Int32) -> Int64 {
+    package func columnInt64(_ index: Int32) -> Int64 {
         guard let stmt else { return 0 }
         return Int64(sqlite3_column_int64(stmt, index))
     }
@@ -43,7 +43,7 @@ extension SQLiteStatement {
     /// what follows it reach the caller unchanged.
     /// `sqlite3_column_bytes` is read after `sqlite3_column_text`, the order
     /// SQLite documents for a text read.
-    func columnText(_ index: Int32) -> String? {
+    package func columnText(_ index: Int32) -> String? {
         guard let stmt, let p = sqlite3_column_text(stmt, index) else { return nil }
         let count = Int(sqlite3_column_bytes(stmt, index))
         return String(decoding: UnsafeBufferPointer(start: p, count: count), as: UTF8.self)

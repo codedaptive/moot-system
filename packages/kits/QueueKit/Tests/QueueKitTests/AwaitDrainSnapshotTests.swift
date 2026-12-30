@@ -18,9 +18,8 @@
 import Testing
 import Foundation
 import SubstrateTypes
-import PersistenceKit
-import PersistenceKitInMemory
 @testable import QueueKit
+import QueueKitSharedTestSupport
 
 private let encode = StreamID(rawValue: "encode")
 
@@ -89,13 +88,8 @@ private func job(_ seq: Int, stream: StreamID) -> Job {
 @Suite("awaitDrain reads the outstanding count as one snapshot")
 struct AwaitDrainSnapshotTests {
 
-    /// Four "encode" jobs claimed by a claimant that then died (all "cur"),
-    /// plus, when `otherStream` is set, one pending job on another stream.
     private func killedClaimantQueue(otherStream: Bool = true) async throws -> PersistenceKitBackend {
-        let storage = InMemoryStorage(
-            configuration: EstateConfiguration(estateID: UUID(), backend: .inMemory))
-        try await PersistenceKitBackend.openSchema(on: storage)
-        let backend = PersistenceKitBackend(storage: storage)
+        let backend = try await makeInMemoryPersistenceKitBackend()
         for i in 1...4 { try await backend.write(job(i, stream: encode)) }
         let claimed = try await backend.drainAvailable(stream: encode, limit: 100)
         #expect(claimed.count == 4)

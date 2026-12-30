@@ -1,3 +1,4 @@
+// codechi:test zut
 //! V9, V10: keying errors carry result codes. `K334_LOCK` and both of its users are here,
 //! so the one lock serialises every use of the process-wide auto extension.
 
@@ -48,11 +49,10 @@ unsafe extern "C" fn deny_key_pragma(
     }
 }
 
-/// The auto extension: installs `deny_key_pragma` on a connection whose main filename
-/// contains `K334_MARKER`, and does nothing for any other connection.
-unsafe extern "C" fn install_key_pragma_denial(
+#[inline(never)]
+unsafe extern "C" fn install_key_pragma_denial<P>(
     db: *mut ffi::sqlite3,
-    _: *mut *const c_char,
+    _: *mut P,
     _: *const ffi::sqlite3_api_routines,
 ) -> c_int {
     let filename = ffi::sqlite3_db_filename(db, b"main\0".as_ptr().cast());
@@ -138,11 +138,10 @@ unsafe extern "C" fn deny_cipher_status_pragma(
     }
 }
 
-/// The auto extension for V10: installs `deny_cipher_status_pragma` on a connection whose main
-/// filename contains `K334_MARKER`, and does nothing for any other connection.
-unsafe extern "C" fn install_cipher_status_denial(
+#[inline(never)]
+unsafe extern "C" fn install_cipher_status_denial<P>(
     db: *mut ffi::sqlite3,
-    _: *mut *const c_char,
+    _: *mut P,
     _: *const ffi::sqlite3_api_routines,
 ) -> c_int {
     let filename = ffi::sqlite3_db_filename(db, b"main\0".as_ptr().cast());

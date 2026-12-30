@@ -1,3 +1,4 @@
+// codechi:test zit
 //! R7: the declaration check refuses bad tables and checks in declaration order.
 
 use persistence_kit::schema::{ColumnDeclaration, IndexDeclaration, Migration, SchemaOperation};

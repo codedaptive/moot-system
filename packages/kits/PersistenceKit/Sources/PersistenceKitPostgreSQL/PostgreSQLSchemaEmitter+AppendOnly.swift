@@ -6,17 +6,17 @@ import Foundation
 import PersistenceKit
 
 extension PostgreSQLSchemaEmitter {
-    /// Shared trigger function that raises on any attempted
-    /// mutation. CREATE OR REPLACE makes this idempotent across
-    /// repeated schema opens. One function serves every append-only
-    /// table; TG_TABLE_NAME names the offending table at runtime.
-    static let appendOnlyFunctionSQL = """
-    CREATE OR REPLACE FUNCTION "_storagekit_reject_mutation"()
-    RETURNS trigger AS $$
+    static let appendOnlyFunctionBody = """
+
     BEGIN
       RAISE EXCEPTION 'table % is append-only', TG_TABLE_NAME;
     END;
-    $$ LANGUAGE plpgsql
+
+    """
+
+    static let appendOnlyFunctionSQL = """
+    CREATE OR REPLACE FUNCTION "_storagekit_reject_mutation"()
+    RETURNS trigger AS $$\(appendOnlyFunctionBody)$$ LANGUAGE plpgsql
     """
 
     /// Per-table BEFORE UPDATE OR DELETE trigger statements that

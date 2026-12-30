@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Key rewrites move the delete match, and a rolled-back key delete leaves the key findable.
 
 use super::scan_comparison::delete_counted;

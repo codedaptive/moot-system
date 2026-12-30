@@ -5,7 +5,6 @@ use crate::RuntimeFailure;
 /// `UnsupportedPackage` for a package not loaded through this child,
 /// `Cancelled`), the child's own error answer (`Answered`, with its wire code
 /// for each kit's client to map), or a failure of the child itself:
-/// `InferenceFailed` after a second death, `TimedOut` past the watchdog,
 /// `MalformedResponse` for a protocol fault or an answer missing its payload,
 /// `Unavailable` when the child cannot start, and `PreviousChildNotExited` when
 /// a start finds the child the parent ended still resident past its reap

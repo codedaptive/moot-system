@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Unit tests: HLC values round-trip through an `.hlc` column.
 
 use super::*;

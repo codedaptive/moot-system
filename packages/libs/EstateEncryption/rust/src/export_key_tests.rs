@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Gates in `export_encrypted_copy` that run before anything is opened or created.
 //!
 //! The source must be plaintext first. The key must be 32 bytes next, and a

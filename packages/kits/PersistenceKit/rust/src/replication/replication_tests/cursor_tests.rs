@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Replication tests: generated columns, hydrate, the schema gate and the returned cursor.
 
 use super::support::{make_audit_event, make_storage, synthetic_schema};

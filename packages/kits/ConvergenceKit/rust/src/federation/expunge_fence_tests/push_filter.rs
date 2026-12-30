@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A push drops fenced records from its batch and keeps the survivors.
 
 use super::fixtures::*;

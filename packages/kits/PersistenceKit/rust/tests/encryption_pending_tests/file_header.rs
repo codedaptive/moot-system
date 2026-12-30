@@ -1,3 +1,4 @@
+// codechi:test rit
 //! The file's header decides the open: plaintext files open pending, empty files are new estates, a linked empty file is refused.
 
 use super::*;

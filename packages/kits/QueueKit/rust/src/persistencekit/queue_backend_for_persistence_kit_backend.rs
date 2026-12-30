@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use persistence_kit::{IsolationLevel, StorageEvent, StoragePredicate, TypedValue};
 use persistence_kit::storage::StorageTransaction;
-use persistence_kit::predicate::OrderClause;
 use persistence_kit::types::Column;
 
 use crate::backend::{QueueBackend, WatchHandler};
@@ -17,6 +16,14 @@ use super::{newest_submitted_at, storage_err, PersistenceKitBackend, QUEUE_KIT_T
 impl QueueBackend for PersistenceKitBackend {
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+
+    fn claim_pass(
+        &self,
+        stream: Option<&StreamId>,
+        limit: usize,
+    ) -> Result<Option<Vec<(Job, SessionId)>>, QueueError> {
+        self.claim_if_open(stream, limit)
     }
 
     // Bare insert per SPEC B-1 — DO NOT wrap in transaction. The identifiers
@@ -88,9 +95,8 @@ impl QueueBackend for PersistenceKitBackend {
         Ok(jobs.len())
     }
 
-    // Bounded serializable claim per SPEC I-3; see `claim`.
     fn drain_available(&self, limit: usize) -> Result<Vec<(Job, SessionId)>, QueueError> {
-        self.claim(None, limit)
+        Ok(self.claim_if_open(None, limit)?.unwrap_or_default())
     }
 
     // Serializable update guarded by status="cur" per SPEC B-4.
@@ -135,8 +141,12 @@ impl QueueBackend for PersistenceKitBackend {
         Ok(())
     }
 
+    fn release(&self, job_id: &JobId, session: &SessionId) -> Result<(), QueueError> {
+        self.release_claimed(job_id, session)
+    }
+
     fn in_flight(&self) -> Result<Vec<Job>, QueueError> {
-        self.list_jobs("cur", None)
+        self.list_jobs(&["cur"], None)
     }
 
     /// Count in-flight jobs (status = "cur") across every stream: one SQL
@@ -206,15 +216,9 @@ impl QueueBackend for PersistenceKitBackend {
     }
 
     fn completed(&self, stream_id: Option<&StreamId>) -> Result<Vec<Job>, QueueError> {
-        self.list_jobs("done", stream_id)
+        self.list_jobs(&["done"], stream_id)
     }
 
-    /// Delete up to `limit` "done" rows of `stream` whose submit physical time
-    /// is before `submitted_before_ms`, oldest submit HLC first, in one
-    /// serializable transaction (SPEC B-10).
-    ///
-    /// Status equality with exactly "done" spares "new", "cur" and the
-    /// "checkpoint" rows; a row a drain refused is "done" and is purged. The
     fn purge_completed(
         &self,
         stream: &StreamId,
@@ -232,17 +236,12 @@ impl QueueBackend for PersistenceKitBackend {
             guard.clone(),
             StoragePredicate::Lt(Self::col("physical_time"), TypedValue::Int(submitted_before_ms)),
         ]);
-        let order = vec![
-            OrderClause::ascending(Self::col("physical_time")),
-            OrderClause::ascending(Self::col("logical_count")),
-            OrderClause::ascending(Self::col("node_id")),
-        ];
         let mut removed: usize = 0;
         self.storage.transaction(IsolationLevel::Serializable, &mut |txn: &dyn StorageTransaction| {
             removed = 0;
             let rows = txn
                 .row_store()
-                .query_projected(QUEUE_KIT_TABLE_NAME, &["id"], Some(&selection), &order, Some(limit), None)?;
+                .query_projected(QUEUE_KIT_TABLE_NAME, &["id"], Some(&selection), &Self::claim_key_order(), Some(limit), None)?;
             if rows.is_empty() {
                 return Ok(());
             }
@@ -274,19 +273,12 @@ impl QueueBackend for PersistenceKitBackend {
 
     // ── Stream-scoped drain ──────────────────────
 
-    /// Claim at most `limit` pending jobs that belong to `stream`, oldest HLC
-    /// first.
-    ///
-    /// Same bounded serializable claim as `drain_available(limit)`, with
-    /// `AND stream_id = ?` on the selection. The `idx_queuekit_stream
-    /// (stream_id, status)` index makes the predicate cheap. Only the selected
-    /// streams' rows are untouched.
     fn drain_available_for_stream(
         &self,
         stream: &StreamId,
         limit: usize,
     ) -> Result<Vec<(Job, SessionId)>, QueueError> {
-        self.claim(Some(stream), limit)
+        Ok(self.claim_if_open(Some(stream), limit)?.unwrap_or_default())
     }
 
     /// Count pending jobs (status = "new") belonging to `stream` only.

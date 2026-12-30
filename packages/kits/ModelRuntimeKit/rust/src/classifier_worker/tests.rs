@@ -1,3 +1,4 @@
+// codechi:test zit
 use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::sync::atomic::AtomicBool;
@@ -40,7 +41,7 @@ fn golden_frames_decode_in_both_ports() {
     let sent = load.classifier_load.clone().unwrap();
     assert_eq!(sent.judge_template_sha256.as_deref(), Some("abc"));
     assert_eq!(sent.descriptor, serde_json::from_str::<ModelPackageDescriptor>(DESCRIPTOR).unwrap());
-    assert_eq!(serde_json::from_value::<WorkerRequest>(serde_json::to_value(&load).unwrap()).unwrap(), load);
+    assert_eq!(serde_json::from_str::<WorkerRequest>(&serde_json::to_string(&load).unwrap()).unwrap(), load);
     let judgeless: WorkerRequest = serde_json::from_str(&load_frame_without_judge()).unwrap();
     assert_eq!(judgeless.classifier_load.as_ref().unwrap().judge_template_sha256, None);
     assert_eq!(serde_json::to_value(&judgeless).unwrap(), json(&load_frame_without_judge()));
@@ -119,7 +120,10 @@ impl ModelRuntimeBackend for Scripted {
 }
 
 fn descriptor(package_id: &str) -> ModelPackageDescriptor {
-    ModelPackageDescriptor { package_id: package_id.into(), ..serde_json::from_str(DESCRIPTOR).unwrap() }
+    let mut descriptor: ModelPackageDescriptor = serde_json::from_str(DESCRIPTOR).unwrap();
+    descriptor.checkpoint_revision = package_id.into();
+    descriptor.package_id = descriptor.derived_package_id().unwrap();
+    descriptor
 }
 
 fn classify(request_id: u64, package_id: &str) -> WorkerRequest {
@@ -139,10 +143,12 @@ fn load(request_id: u64, package_id: &str, template: Option<&str>) -> WorkerRequ
 fn the_classifier_loop_serves_its_operations() {
     let unloaded = Arc::new(Mutex::new(false));
     let loads = Arc::new(Mutex::new(Vec::<String>::new()));
-    let (seen, flag) = (loads.clone(), unloaded.clone());
+    let good = descriptor("good").package_id;
+    let refusing = descriptor("refusing").package_id;
+    let (seen, flag, good_id) = (loads.clone(), unloaded.clone(), good.clone());
     let mut loader = move |descriptor: &ModelPackageDescriptor, template: Option<&str>| -> Result<Box<dyn ModelRuntimeBackend>, RuntimeFailure> {
         seen.lock().unwrap().push(format!("{}:{}", descriptor.package_id, template.unwrap_or("-")));
-        Ok(Box::new(if descriptor.package_id == "good" {
+        Ok(Box::new(if descriptor.package_id == good_id {
             Scripted { value: 0.8125, failure: None, unloaded: flag.clone() }
         } else {
             Scripted { value: 0.0, failure: Some(RuntimeFailure::ReservedMarker), unloaded: Arc::new(Mutex::new(false)) }
@@ -150,22 +156,22 @@ fn the_classifier_loop_serves_its_operations() {
     };
     let mut backends = BTreeMap::new();
     let mut ask = |request: WorkerRequest| answer_classifier(&request, &mut backends, &mut loader);
-    assert_eq!(ask(classify(1, "good")).runtime_failure.as_deref(), Some("unsupportedPackage"));
-    assert_eq!(ask(load(2, "good", Some("lib"))), WorkerResponse::acknowledgement(2, "good"));
-    assert_eq!(ask(load(3, "good", Some("lib"))).acknowledged_package_id.as_deref(), Some("good"));
-    let answered = ask(classify(4, "good"));
+    assert_eq!(ask(classify(1, &good)).runtime_failure.as_deref(), Some("unsupportedPackage"));
+    assert_eq!(ask(load(2, "good", Some("lib"))), WorkerResponse::acknowledgement(2, &good));
+    assert_eq!(ask(load(3, "good", Some("lib"))).acknowledged_package_id.as_deref(), Some(good.as_str()));
+    let answered = ask(classify(4, &good));
     assert_eq!((answered.error.as_deref(), answered.request_id), (None, 4));
     assert_eq!(answered.classification, Some(ClassifierOutput { scores: vec![
         ClassifierScore { label_id: "a".into(), value: 0.8125 }, ClassifierScore { label_id: "b".into(), value: 0.8125 }],
         covered_labels: 2, truncated: false }));
     ask(load(5, "refusing", None));
-    let refused = ask(classify(6, "refusing"));
+    let refused = ask(classify(6, &refusing));
     assert_eq!(refused.runtime_failure.as_deref(), Some("reservedMarker"));
     assert!(refused.classification.is_none() && refused.error.is_some());
-    assert_eq!(ask(WorkerRequest { classifier_unload: Some(ClassifierUnload { package_id: "good".into() }), ..WorkerRequest::empty(7) }),
-        WorkerResponse::acknowledgement(7, "good"));
+    assert_eq!(ask(WorkerRequest { classifier_unload: Some(ClassifierUnload { package_id: good.clone() }), ..WorkerRequest::empty(7) }),
+        WorkerResponse::acknowledgement(7, &good));
     assert!(*unloaded.lock().unwrap());
-    assert_eq!(ask(classify(8, "good")).runtime_failure.as_deref(), Some("unsupportedPackage"));
+    assert_eq!(ask(classify(8, &good)).runtime_failure.as_deref(), Some("unsupportedPackage"));
     // A shaped prompt as the fact chain encodes it; the loop serves none.
     let shaped = MootAIPayload::encoding(&serde_json::json!({"prompt": "p", "maximumInputTokens": 1,
         "maximumChunks": 1, "maximumFacts": 1})).unwrap();
@@ -176,7 +182,37 @@ fn the_classifier_loop_serves_its_operations() {
         Some("classifier worker request must select exactly one operation"));
     assert_eq!(ask(WorkerRequest { protocol_version: 3, classifier_unload: Some(ClassifierUnload { package_id: "x".into() }),
         ..WorkerRequest::empty(11) }).error.as_deref(), Some("unsupported classifier worker protocol 3"));
-    assert_eq!(*loads.lock().unwrap(), ["good:lib", "refusing:-"]);
+    assert_eq!(*loads.lock().unwrap(), [format!("{good}:lib"), format!("{refusing}:-")]);
+}
+
+#[test]
+fn the_classifier_worker_refuses_an_invalid_identity_before_loaded_acknowledgement() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut underived = descriptor("underived");
+    underived.package_id = "p".into();
+    let mut zero_limit = descriptor("zero");
+    zero_limit.input_limit = 0;
+    zero_limit.package_id = zero_limit.derived_package_id().unwrap();
+    let mut already_loaded = descriptor("loaded");
+    already_loaded.input_limit = 0;
+    for (descriptor, loaded) in [(underived, false), (zero_limit, false), (already_loaded, true)] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let mut loader = move |_: &ModelPackageDescriptor, _: Option<&str>| -> Result<Box<dyn ModelRuntimeBackend>, RuntimeFailure> {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(crate::quiet_backend::Quiet))
+        };
+        let id = descriptor.package_id.clone();
+        let mut backends: BTreeMap<String, Box<dyn ModelRuntimeBackend>> = BTreeMap::new();
+        if loaded { backends.insert(id.clone(), Box::new(crate::quiet_backend::Quiet)); }
+        let request = WorkerRequest { classifier_load: Some(ClassifierLoad { descriptor, judge_template_sha256: None }),
+            ..WorkerRequest::empty(42) };
+        assert_eq!(answer_classifier(&request, &mut backends, &mut loader),
+            WorkerResponse::runtime_failure(42, &RuntimeFailure::UnsupportedPackage), "{id}");
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "{id}");
+        assert_eq!(backends.contains_key(&id), loaded, "{id}");
+    }
 }
 
 /// The loop over framed bytes: each request's answer, in order, and every
@@ -188,13 +224,14 @@ fn the_classifier_loop_serves_frames_and_unloads_at_eof() {
     let mut loader = move |_: &ModelPackageDescriptor, _: Option<&str>| -> Result<Box<dyn ModelRuntimeBackend>, RuntimeFailure> {
         Ok(Box::new(Scripted { value: 0.25, failure: None, unloaded: flag.clone() }))
     };
+    let id = descriptor("p").package_id;
     let mut input = Vec::new();
     write_frame(&mut input, &load(1, "p", None)).unwrap();
-    write_frame(&mut input, &classify(2, "p")).unwrap();
+    write_frame(&mut input, &classify(2, &id)).unwrap();
     let mut output = Vec::new();
     serve_classifier(&mut Cursor::new(input), &mut output, &mut loader, &ModelPlacements::default()).unwrap();
     let mut answers = Cursor::new(output);
-    assert_eq!(read_frame::<WorkerResponse>(&mut answers).unwrap(), WorkerResponse::acknowledgement(1, "p"));
+    assert_eq!(read_frame::<WorkerResponse>(&mut answers).unwrap(), WorkerResponse::acknowledgement(1, &id));
     let classified: WorkerResponse = read_frame(&mut answers).unwrap();
     assert_eq!(classified.classification.unwrap().scores.len(), 2);
     assert!(*unloaded.lock().unwrap());

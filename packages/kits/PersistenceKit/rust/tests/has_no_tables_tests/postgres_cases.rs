@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The PostgreSQL cases, in their `postgres` module. Over 300 lines: the one `mod postgres` is kept whole, so its test paths change only by this folder segment.
 
 use super::*;
@@ -78,14 +79,12 @@ mod postgres {
         storage.close().expect("close");
     }
 
-    /// A table in the public schema with no row counts, and no ledger is present beside it.
-    // slow: live PostgreSQL test: it creates a database of its own on the test server, and each new connection incurs a SCRAM login on a SCRAM-configured server.
     #[test]
     fn ordinary_table_presence_is_independent_of_rows() {
         let Some(db) = TestDatabase::from_env("ordinary_table_presence_is_independent_of_rows") else {
             return;
         };
-        pg_exec(&db, "CREATE TABLE public.pk_probe_empty (id integer)");
+        pg_exec(&db, "CREATE SCHEMA IF NOT EXISTS moot; CREATE TABLE moot.pk_probe_empty (id integer)");
         let storage = storage_at(&db);
         assert_eq!(
             storage.schema_ledger_version_for(KIT),
@@ -96,16 +95,13 @@ mod postgres {
         storage.close().expect("close");
     }
 
-    /// A foreign database holds a populated table in the public schema and no ledger. It is
-    /// not empty, so the fact is false.
-    // slow: live PostgreSQL test: it creates a database of its own on the test server, and each new connection incurs a SCRAM login on a SCRAM-configured server.
     #[test]
     fn foreign_table_without_ledger_has_tables() {
         let Some(db) = TestDatabase::from_env("foreign_table_without_ledger_has_tables") else {
             return;
         };
-        pg_exec(&db, "CREATE TABLE public.pk_probe_legacy (id integer)");
-        pg_exec(&db, "INSERT INTO public.pk_probe_legacy VALUES (1)");
+        pg_exec(&db, "CREATE SCHEMA IF NOT EXISTS moot; CREATE TABLE moot.pk_probe_legacy (id integer)");
+        pg_exec(&db, "INSERT INTO moot.pk_probe_legacy VALUES (1)");
         let storage = storage_at(&db);
         assert_eq!(storage.schema_ledger_version_for(KIT), Ok(SchemaLedgerVersion::Absent));
         assert_eq!(storage.has_no_tables(), Ok(false));
@@ -167,13 +163,9 @@ mod postgres {
         storage.close().expect("close");
     }
 
-    /// A table in each user schema counts, and a table of each counted relkind counts. Each
-    /// shape is created alone, checked, dropped, and the database is checked empty again, so
-    /// no shape can be answered by another.
-    // slow: live PostgreSQL test: it creates a database of its own on the test server, and each new connection incurs a SCRAM login on a SCRAM-configured server.
     #[test]
-    fn postgres_user_schemas_and_table_kinds_count() {
-        let Some(db) = TestDatabase::from_env("postgres_user_schemas_and_table_kinds_count") else {
+    fn postgres_only_estate_table_kinds_count() {
+        let Some(db) = TestDatabase::from_env("postgres_only_estate_table_kinds_count") else {
             return;
         };
         let mut client = pg_client(&db);
@@ -234,17 +226,17 @@ mod postgres {
             },
             RelationShape {
                 label: "partitioned table",
-                schema: "historical",
+                schema: "moot",
                 kind: "p",
-                create: "CREATE TABLE historical.pk_probe (id integer) PARTITION BY RANGE (id)",
-                drop: "DROP TABLE historical.pk_probe",
+                create: "CREATE TABLE moot.pk_probe (id integer) PARTITION BY RANGE (id)",
+                drop: "DROP TABLE moot.pk_probe",
             },
             RelationShape {
                 label: "foreign table",
-                schema: "historical",
+                schema: "moot",
                 kind: "f",
-                create: "CREATE FOREIGN TABLE historical.pk_probe (id integer) SERVER pk_probe_server",
-                drop: "DROP FOREIGN TABLE historical.pk_probe",
+                create: "CREATE FOREIGN TABLE moot.pk_probe (id integer) SERVER pk_probe_server",
+                drop: "DROP FOREIGN TABLE moot.pk_probe",
             },
         ];
         for shape in shapes {
@@ -255,7 +247,7 @@ mod postgres {
                 "{}: the relation must exist for the check to mean anything",
                 shape.label
             );
-            assert_eq!(storage.has_no_tables(), Ok(false), "{} must count", shape.label);
+            assert_eq!(storage.has_no_tables(), Ok(shape.schema != "moot"), "{}", shape.label);
             client.batch_execute(shape.drop).expect("raw PostgreSQL DDL");
             assert_eq!(
                 storage.has_no_tables(),

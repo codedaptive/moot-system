@@ -59,7 +59,7 @@ pub fn seeded_storage(count: usize) -> Scratched<SqliteStorage> {
                     "WITH RECURSIVE seq(i) AS (
                         SELECT ?1 UNION ALL SELECT i + 1 FROM seq WHERE i + 1 < ?2
                      ) INSERT INTO items (\"key\", \"state\") SELECT 'k' || i, 'new' FROM seq",
-                    rusqlite::params![previous, count],
+                    rusqlite::params![i64::try_from(previous).expect("row index fits i64"), i64::try_from(count).expect("row count fits i64")],
                 ).expect("seed template");
                 connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
                     .expect("checkpoint template before copying");

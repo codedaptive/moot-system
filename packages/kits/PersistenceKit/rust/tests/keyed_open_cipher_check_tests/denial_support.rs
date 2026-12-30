@@ -62,7 +62,7 @@ pub(super) unsafe extern "C" fn deny_cipher_status(
 
 pub(super) unsafe extern "C" fn install_cipher_status_denial(
     db: *mut ffi::sqlite3,
-    _: *mut *const c_char,
+    _: *mut *mut c_char,
     _: *const ffi::sqlite3_api_routines,
 ) -> c_int {
     let file = ffi::sqlite3_db_filename(db, b"main\0".as_ptr().cast());

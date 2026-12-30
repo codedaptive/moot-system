@@ -1,13 +1,3 @@
-// QueueKit.swift
-//
-// Public facade per QUEUEKIT_SPEC § 1 (signatures in QUEUEKIT_INTERFACE § 3).
-// Four permanent method names (send, drain, watch, reply) that delegate to a
-// mounted backend.
-//
-// QueueKit.init(root:hlcGenerator:) creates the maildir directories on
-// disk and prunes stale tmp files per SPEC B-7 when the
-// FilesystemBackend is in use.
-
 import Foundation
 // ─────────────────────────────────────────────────────────────────
 // DO NOT REIMPLEMENT SUBSTRATE MATH.
@@ -37,17 +27,14 @@ public final class QueueKit: Sendable {
     /// again during concurrent use.
     nonisolated(unsafe) public var estateTag: String = "unknown"
 
-    /// Mount the filesystem backend at `root`. Creates the maildir
-    /// subdirectories (`maildirSubdirs`) if absent (SPEC § 6, Directory
-    /// setup). Scans `tmp/` and removes any file older than the stale
-    /// threshold.
     public init(
         root: URL,
-        hlcGenerator: HLCGenerator
+        hlcGenerator: HLCGenerator,
+        claimGate: (any QueueClaimGate)? = nil
     ) throws {
         self.root = root
         let backend = try FilesystemBackend(
-            root: root, hlcGenerator: hlcGenerator)
+            root: root, hlcGenerator: hlcGenerator, claimGate: claimGate)
         self.backend = backend
         try Self.cleanStaleTmpFiles(root: root)
     }
@@ -73,13 +60,20 @@ public final class QueueKit: Sendable {
         try await backend.writeBatch(jobs)
     }
 
-    /// Claim at most `limit` pending jobs (all streams), oldest first, and
-    /// report telemetry. Callers that want the whole backlog repeat until the
-    /// result is empty.
     public func drain(limit: Int) async throws -> [(job: Job, sessionID: SessionID)] {
+        try await reportedDrain(stream: nil, limit: limit)
+    }
+
+    public func drain(stream: StreamID, limit: Int) async throws -> [(job: Job, sessionID: SessionID)] {
+        try await reportedDrain(stream: stream, limit: limit)
+    }
+
+    private func reportedDrain(
+        stream: StreamID?, limit: Int
+    ) async throws -> [(job: Job, sessionID: SessionID)] {
         // SPEC I-8: sanctioned infrastructure clock read (drain telemetry timing).
         let start = Date().timeIntervalSince1970
-        let result = try await backend.drainAvailable(limit: limit)
+        guard let result = try await claimPass(stream: stream, limit: limit) else { return [] }
         // SPEC I-8: sanctioned infrastructure clock read (drain telemetry timing).
         let now = Date().timeIntervalSince1970
         await reportQueueStats(
@@ -93,28 +87,14 @@ public final class QueueKit: Sendable {
         return result
     }
 
-    /// Drain at most `limit` of the jobs belonging to `stream`.
-    ///
-    /// Routes to the backend's `drainAvailable(stream:limit:)`, which on
-    /// PersistenceKitBackend uses the `(stream_id, status)` index (one
-    /// predicated bulk UPDATE) and on FilesystemBackend decodes-and-filters
-    /// `new/`. Telemetry mirrors `drain(limit:)`: same estate tag, same latency
-    /// window, drain count reflects only this stream's jobs.
-    public func drain(stream: StreamID, limit: Int) async throws -> [(job: Job, sessionID: SessionID)] {
-        // SPEC I-8: sanctioned infrastructure clock read (drain telemetry timing).
-        let start = Date().timeIntervalSince1970
-        let result = try await backend.drainAvailable(stream: stream, limit: limit)
-        // SPEC I-8: sanctioned infrastructure clock read (drain telemetry timing).
-        let now = Date().timeIntervalSince1970
-        await reportQueueStats(
-            backend: backend,
-            drained: result,
-            drainStart: start,
-            now: now,
-            estateTag: estateTag,
-            window: latencyWindow
-        )
-        return result
+    private func claimPass(
+        stream: StreamID?, limit: Int
+    ) async throws -> [(job: Job, sessionID: SessionID)]? {
+        if let gated = backend as? GatedClaimSource {
+            return try await gated.claimIfOpen(stream: stream, limit: limit)
+        }
+        guard let stream else { return try await backend.drainAvailable(limit: limit) }
+        return try await backend.drainAvailable(stream: stream, limit: limit)
     }
 
     public func watch(

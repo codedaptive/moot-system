@@ -123,4 +123,6 @@ public protocol QueueBackend: Sendable {
     /// QueueBackend+NewestSubmittedAt.swift); FilesystemBackend and
     /// PersistenceKitBackend answer it.
     func newestSubmittedAt(stream: StreamID) async throws -> HLC?
+
+    func release(_ jobID: JobID, session: SessionID) async throws
 }

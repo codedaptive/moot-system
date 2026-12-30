@@ -1,4 +1,5 @@
 import Foundation
+import ModelRuntimeKitTestSupport
 import Testing
 @testable import ModelRuntimeKit
 
@@ -87,6 +88,9 @@ func aClassifierFailureCarriesItsWireCode() throws {
     #expect(try object(P.Response.classifierFailure(requestID: 4,
         ModelEngineRefusal(model: "m", reason: "no ANE resources"))) == (try object(
         #"{"protocolVersion":6,"requestId":4,"error":"m: the Neural Engine refused it: no ANE resources","runtimeFailure":"resourceDenied"}"#)))
+    #expect(try object(P.Response.classifierFailure(requestID: 4, ModelComputeLadder.NoRung(
+        reason: "neural-engine: compiled entry missing; not compiled at use; gpu: no gpu provider"))) == (try object(
+        #"{"protocolVersion":6,"requestId":4,"error":"neural-engine: compiled entry missing; not compiled at use; gpu: no gpu provider","runtimeFailure":"unavailableBackend"}"#)))
 }
 
 @Test("every RuntimeFailure crosses the wire by its case name, and an unknown name is none")
@@ -132,13 +136,13 @@ private actor LoadLog {
     func add(_ packageID: String, _ template: String?) { all.append(packageID + ":" + (template ?? "-")) }
 }
 
-private func descriptor(_ packageID: String) throws -> ModelPackageDescriptor {
+private func descriptor(_ name: String) throws -> ModelPackageDescriptor {
     let golden = try decode(ModelPackageDescriptor.self, ClassifierWireGolden.descriptor)
-    return ModelPackageDescriptor(packageID: packageID, checkpointRevision: golden.checkpointRevision, assets: golden.assets,
+    return try ModelPackageDescriptor(packageID: "", checkpointRevision: name, assets: golden.assets,
         tokenizerHash: golden.tokenizerHash, architecture: golden.architecture, precision: golden.precision,
         backendABI: golden.backendABI, adapterVersion: golden.adapterVersion, supportedTaskKinds: golden.supportedTaskKinds,
         languages: golden.languages, inputLimit: golden.inputLimit, outputLimit: golden.outputLimit,
-        installedBytes: golden.installedBytes, estimatedPeakBytes: golden.estimatedPeakBytes)
+        installedBytes: golden.installedBytes, estimatedPeakBytes: golden.estimatedPeakBytes).identified()
 }
 
 @Test("the classifier loop serves a generation with the backend's own output as text, and refuses output that is not UTF-8")
@@ -165,9 +169,11 @@ func classifierLoopServesItsOperations() async throws {
     let good = ScriptedClassifier(value: 0.8125)
     let refusing = ScriptedClassifier(value: 0, failure: .reservedMarker)
     let loads = LoadLog()
+    let goodID = try descriptor("good").packageID
+    let refusingID = try descriptor("refusing").packageID
     let load: CoreAIClassifierWorkerLoop.Load = { descriptor, template in
         await loads.add(descriptor.packageID, template)
-        return descriptor.packageID == "good" ? good : refusing
+        return descriptor.packageID == goodID ? good : refusing
     }
     var backends: [String: any ModelRuntimeBackend] = [:]
     func ask(_ request: P.Request) async -> P.Response {
@@ -180,26 +186,25 @@ func classifierLoopServesItsOperations() async throws {
     }
     let shaped = MootAIPayload.object(["prompt": .string("p"), "maximumInputTokens": .integer(1),
                                        "maximumChunks": .integer(1), "maximumFacts": .integer(1)])
-    #expect(await ask(classify(1, "good")).runtimeFailure == "unsupportedPackage")
+    #expect(await ask(classify(1, goodID)).runtimeFailure == "unsupportedPackage")
     #expect(await ask(.init(protocolVersion: P.version, requestID: 2,
         classifierLoad: .init(descriptor: try descriptor("good"), judgeTemplateSHA256: "lib")))
-        == P.Response.acknowledgement(requestID: 2, packageID: "good"))
-    // A second load of a loaded package is acknowledged without loading again.
+        == P.Response.acknowledgement(requestID: 2, packageID: goodID))
     #expect(await ask(.init(protocolVersion: P.version, requestID: 3,
-        classifierLoad: .init(descriptor: try descriptor("good"), judgeTemplateSHA256: "lib"))).acknowledgedPackageID == "good")
-    #expect(await loads.all == ["good:lib"])
-    let answered = await ask(classify(4, "good"))
+        classifierLoad: .init(descriptor: try descriptor("good"), judgeTemplateSHA256: "lib"))).acknowledgedPackageID == goodID)
+    #expect(await loads.all == ["\(goodID):lib"])
+    let answered = await ask(classify(4, goodID))
     #expect(answered.error == nil && answered.requestID == 4)
     #expect(answered.classification == P.ClassifierOutput(scores: [.init(labelID: "a", value: 0.8125), .init(labelID: "b", value: 0.8125)],
                                                          coveredLabels: 2, truncated: false))
     _ = await ask(.init(protocolVersion: P.version, requestID: 5,
         classifierLoad: .init(descriptor: try descriptor("refusing"), judgeTemplateSHA256: nil)))
-    let refused = await ask(classify(6, "refusing"))
+    let refused = await ask(classify(6, refusingID))
     #expect(refused.runtimeFailure == "reservedMarker" && refused.classification == nil && refused.error != nil)
-    #expect(await ask(.init(protocolVersion: P.version, requestID: 7, classifierUnload: .init(packageID: "good")))
-            == P.Response.acknowledgement(requestID: 7, packageID: "good"))
+    #expect(await ask(.init(protocolVersion: P.version, requestID: 7, classifierUnload: .init(packageID: goodID)))
+            == P.Response.acknowledgement(requestID: 7, packageID: goodID))
     #expect(await good.unloaded)
-    #expect(await ask(classify(8, "good")).runtimeFailure == "unsupportedPackage")
+    #expect(await ask(classify(8, goodID)).runtimeFailure == "unsupportedPackage")
     // Another worker's operation, two operations, or another protocol version are refused.
     #expect(await ask(.init(protocolVersion: P.version, requestID: 9, shapedPrompt: shaped)).error
         == "the classifier worker serves no extraction or shaped prompt")
@@ -208,6 +213,34 @@ func classifierLoopServesItsOperations() async throws {
         == "classifier worker request must select exactly one operation")
     #expect(await ask(.init(protocolVersion: 3, requestID: 11, classifierUnload: .init(packageID: "x"))).error
         == "unsupported classifier worker protocol 3")
+}
+
+@Test("the classifier worker checks identity before loading or acknowledging", arguments: ["underived", "zeroLimit", "loaded"])
+func theClassifierWorkerRefusesAnInvalidIdentityBeforeAcknowledging(_ row: String) async throws {
+    let golden = try decode(ModelPackageDescriptor.self, ClassifierWireGolden.descriptor)
+    let invalidLimit = ModelPackageDescriptor(packageID: "", checkpointRevision: golden.checkpointRevision,
+        assets: golden.assets, tokenizerHash: golden.tokenizerHash, architecture: golden.architecture,
+        precision: golden.precision, backendABI: golden.backendABI, adapterVersion: golden.adapterVersion,
+        supportedTaskKinds: golden.supportedTaskKinds, languages: golden.languages, inputLimit: 0,
+        outputLimit: golden.outputLimit, installedBytes: golden.installedBytes, estimatedPeakBytes: golden.estimatedPeakBytes)
+    let package = row == "zeroLimit" ? try invalidLimit.identified() : golden
+    let backend = ScriptedClassifier(value: 0)
+    let loads = LoadLog()
+    var backends: [String: any ModelRuntimeBackend] = row == "loaded" ? [package.packageID: backend] : [:]
+    let request = P.Request(protocolVersion: P.version, requestID: 42,
+        classifierLoad: .init(descriptor: package, judgeTemplateSHA256: nil))
+    let response = await CoreAIClassifierWorkerLoop.answer(request, backends: &backends) { descriptor, template in
+        await loads.add(descriptor.packageID, template)
+        return backend
+    }
+    #expect(response.runtimeFailure == "unsupportedPackage")
+    #expect(response == P.Response.classifierFailure(requestID: 42, RuntimeFailure.unsupportedPackage))
+    if row == "loaded" {
+        #expect((backends[package.packageID] as? ScriptedClassifier) === backend)
+    } else {
+        #expect(backends[package.packageID] == nil)
+    }
+    #expect(await loads.all.isEmpty)
 }
 
 /// The shared fixture's model operations (`Conformance/worker_protocol_v6.json`,

@@ -75,16 +75,17 @@ impl SqliteShard {
             estate_encryption::require_cipher_active(&conn, "main")
                 .map_err(|e| StorageError::BackendError { underlying: e.to_string() })?;
         }
-        let _ = conn.busy_timeout(Duration::from_secs(5));
-        // Journal pragmas: the shard is WAL-mode, so its `-wal`/`-shm` sidecars
-        // must be removed with it (`remove_file`).
-        // The shard skips the estate connection's mmap window (a single-use
-        // bulk write gains nothing from it) but takes the same journal size
-        // limit, so its WAL file is truncated back when the log restarts.
+        conn.busy_timeout(Duration::from_secs(5)).map_err(busy_timeout_failure)?;
+        let shard_pragma_error = |e: rusqlite::Error| StorageError::BackendError { underlying: format!("shard pragmas: {e}") };
+        let reported: String = conn
+            .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
+            .map_err(shard_pragma_error)?;
+        require_wal_journal_mode(&reported, conn.path().is_some_and(|p| !p.is_empty()))?;
+        apply_synchronous(&conn, configuration.sqlite_synchronous)?;
         conn.execute_batch(&format!(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit={JOURNAL_SIZE_LIMIT_BYTES}; PRAGMA foreign_keys=ON;"
+            "PRAGMA journal_size_limit={JOURNAL_SIZE_LIMIT_BYTES}; PRAGMA foreign_keys=ON;"
         ))
-        .map_err(|e| StorageError::BackendError { underlying: format!("shard pragmas: {e}") })?;
+        .map_err(shard_pragma_error)?;
         apply_cache_and_temp_store(&conn, configuration)?;
         Ok(SqliteShard { conn, path: path.to_string() })
     }

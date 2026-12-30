@@ -1,3 +1,4 @@
+// codechi:test rit
 //! CachingRowStore tests: temporal cache key isolation.
 
 use super::support::{make_storage, make_caching, id_predicate, row};

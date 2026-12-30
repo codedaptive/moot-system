@@ -147,4 +147,6 @@ pub(crate) struct Inner {
     /// `Admitted`, every write entry point, including no-op writes and
     /// transaction brackets, refuses through `require_activated` before SQL.
     pub(super) phase: OpenPhase,
+    pub(super) read_snapshot_owner: Option<std::thread::ThreadId>,
+    pub(super) skip_summary_sink: Option<crate::skip_summary_sink::SkipSummarySink>,
 }

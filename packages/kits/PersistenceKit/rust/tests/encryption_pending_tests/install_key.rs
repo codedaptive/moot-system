@@ -1,3 +1,4 @@
+// codechi:test rit
 //! The install key's custody at open: restore from the backup, the fix-it on loss, a configured key, and the re-exported remove and repair calls.
 
 use super::*;

@@ -90,6 +90,15 @@ struct BusyTimeoutBoundsTests {
         #expect(SQLiteConnection.busyTimeoutMilliseconds(-0.0) == 0, "negative zero is no wait")
     }
 
+    @Test(arguments: [
+        ("database is locked", "sqlite open: busy timeout: database is locked"),
+        ("bad parameter or other API misuse", "sqlite open: busy timeout: bad parameter or other API misuse"),
+        ("", "sqlite open: busy timeout: "),
+    ])
+    func busyTimeoutFailure(sqliteError: String, expected: String) {
+        #expect(SQLiteConnection.busyTimeoutFailure(sqliteError) == StorageError.backendError(underlying: expected))
+    }
+
     /// Each open path (the ordinary open, and `admit` before and after `activate()`)
     /// takes `bound` and returns normally, and each connection reports the same
     /// effective busy timeout.

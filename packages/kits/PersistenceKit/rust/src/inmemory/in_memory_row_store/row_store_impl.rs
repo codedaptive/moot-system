@@ -1,7 +1,7 @@
 //! `impl RowStore for InMemoryRowStore`, kept whole: one trait impl, which Rust requires in one block.
 
 use super::InMemoryRowStore;
-use crate::error::{validate_projected_columns, StorageError, StorageResult};
+use crate::error::{validate_projected_columns, validate_text_predicate_columns, StorageError, StorageResult};
 use crate::inmemory::keep_columns::keep_columns;
 use crate::inmemory::materialize_generated::materialize_generated;
 use crate::inmemory::stored_row_key::StoredRowKey;
@@ -66,6 +66,7 @@ impl RowStore for InMemoryRowStore {
         let mut notifications: Vec<(RowKey, BTreeMap<String, TypedValue>, std::collections::HashSet<String>)> = Vec::new();
         let (count, in_txn) = {
             let mut state = self.state.lock().unwrap();
+            validate_text_predicate_columns(table, Some(predicate), |c| state.tables.get(table)?.declaration.declared_column_type(c))?;
             let t = state
                 .tables
                 .get_mut(table)
@@ -222,6 +223,7 @@ impl RowStore for InMemoryRowStore {
 
     fn count(&self, table: &str, predicate: Option<&StoragePredicate>) -> StorageResult<usize> {
         let state = self.state.lock().unwrap();
+        validate_text_predicate_columns(table, predicate, |c| state.tables.get(table)?.declaration.declared_column_type(c))?;
         let t = state
             .tables
             .get(table)
@@ -232,5 +234,14 @@ impl RowStore for InMemoryRowStore {
             Some(_) => self.select(t, predicate).len(),
             None => t.rows.len(),
         })
+    }
+
+    fn count_grouped(
+        &self,
+        table: &str,
+        group_by: &crate::GroupKey,
+        predicate: Option<&StoragePredicate>,
+    ) -> StorageResult<Vec<crate::RowGroupCount>> {
+        self.count_grouped_impl(table, group_by, predicate)
     }
 }

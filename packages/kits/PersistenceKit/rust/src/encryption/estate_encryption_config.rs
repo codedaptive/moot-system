@@ -9,32 +9,11 @@ use super::raw_key_hex_literal::raw_key_refused;
 use super::{EncryptionMode, RAW_KEY_BYTE_COUNT};
 use crate::StorageResult;
 
-/// Per-estate encryption configuration. Carries the mode, the public key
-/// identifier recorded on each encrypted row, and the raw data key bytes.
-///
-/// The key is `pub(crate)`: it must reach the SQLite backend but is never
-/// part of the public API surface. `.plaintext()` mints neither key nor
-/// identifier; the two encrypting modes mint a fresh 256-bit key and a
-/// UUID identifier.
-///
-/// Debug is implemented manually to redact the `key` field — the raw key
-/// bytes must never appear in logs or debug output.
 #[derive(Clone)]
 pub struct EstateEncryptionConfig {
     /// The at-rest encryption mode.
     pub mode: EncryptionMode,
-    /// Stable identifier recorded in the row's keyID column and the key
-    /// registry. `None` for `.Plaintext`.
     pub key_identifier: Option<String>,
-    /// The AES-GCM-256 data key (32 raw bytes). `pub(crate)` and never part
-    /// of the public API surface. `None` for `.Plaintext`.
-    ///
-    /// The SQLite and PostgreSQL backends read this key in `encrypted_for_write` and
-    /// `decrypted_for_read` to encrypt the `content` column at rest. The envelope
-    /// layout `[nonce][tag][ciphertext]` is the same in both ports, so a cell
-    /// encrypted by one port decrypts on the other.
-    ///
-    /// Never log or expose this field outside the crate.
     pub(crate) key: Option<Vec<u8>>,
 }
 

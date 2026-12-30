@@ -11,14 +11,6 @@ extension MootAIChild {
     public static let maximumDeathsInARow = 3
     /// Seconds the breaker stays open after the last death.
     public static let cooldownSeconds: TimeInterval = 300
-    /// The tries a request gets across child deaths: the first and one resend.
-    static let attempts = 2
-    /// Slots per chip before the child's first answer reports them (`ChipLanes`).
-    static let slotsPerChip = 2
-    /// The signals a crash ends a child with: SIGABRT (Core AI's abort on a
-    /// refused program) and the faults. Exits and the signals someone sends
-    /// (SIGINT, SIGTERM, SIGHUP, SIGKILL) are not crashes.
-    static let crashSignals: Set<Int32> = [SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGTRAP]
 
     /// The product's one OSLog subsystem (`MootProductIdentity.Logging.subsystem`, spelled here because this
     /// kit depends on no library); the child's queue labels start with it too.

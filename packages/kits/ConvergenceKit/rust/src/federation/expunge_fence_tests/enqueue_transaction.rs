@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The fence check shares the append transaction; no append path bypasses it.
 
 use super::fixtures::*;

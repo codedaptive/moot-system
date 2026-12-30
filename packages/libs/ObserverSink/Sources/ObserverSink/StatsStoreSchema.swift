@@ -64,13 +64,7 @@ public enum StatsStoreSchema {
     /// Key for the global monitoring on/off flag. Value "1" = on, "0" = off.
     public static let monitoringKey = "monitoring"
 
-    /// Key for the monitoring source. Value "default" = system-seeded, "user" =
-    /// explicitly set, "unknown" = monitoring off with no source row. The row is
-    /// absent on estates seeded before the marker existed; `open()` writes it on
-    /// the first open.
-    ///
-    /// `setMonitoringEnabled(_:)` writes "user" to this row, so re-opens do not
-    /// silently reset the flag.
+    /// Monitoring source: `open()` seeds "default" with a new flag, explicit choices record "user", and upgrades can mark "unknown".
     public static let monitoringSourceKey = "monitoring_source"
 
     /// Key for the timestamp of the last retention pass (ISO-8601 TEXT).

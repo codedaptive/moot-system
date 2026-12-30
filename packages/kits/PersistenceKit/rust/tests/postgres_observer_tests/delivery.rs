@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Commits are delivered once and in order; rolled-back writes are not; multi-row writes emit per-row keys.
 
 use crate::common::TestDatabase;

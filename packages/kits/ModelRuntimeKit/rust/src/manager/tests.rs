@@ -1,75 +1,10 @@
+// codechi:test zut
 use super::*;
+use super::test_setup::{
+    assert_counted_unobserved, seed_busy_handoff, seed_gated, seed_loaded, seed_registered,
+    while_unloading, NoFactory,
+};
 use std::sync::atomic::AtomicUsize;
-
-struct CountingBackend {
-    resident: Option<i64>,
-    worker: Option<i64>,
-    samples: Arc<AtomicUsize>,
-}
-
-impl ModelRuntimeBackend for CountingBackend {
-    fn classify(&mut self, _: &ClassificationRequest, _: &AtomicBool)
-        -> Result<RuntimeClassification, RuntimeFailure> {
-        Err(RuntimeFailure::InferenceFailed)
-    }
-
-    fn generate(&mut self, _: &StructuredGenerationRequest, _: &AtomicBool)
-        -> Result<RuntimeGeneration, RuntimeFailure> {
-        Err(RuntimeFailure::InferenceFailed)
-    }
-
-    fn observed_memory(&self, now_millis: i64) -> RuntimeMemorySample {
-        self.samples.fetch_add(1, Ordering::SeqCst);
-        RuntimeMemorySample {
-            resident_bytes: self.resident,
-            worker_bytes: self.worker,
-            sampled_at_millis: now_millis,
-        }
-    }
-
-    fn unload(&mut self) {}
-}
-
-struct NoFactory;
-
-impl ModelRuntimeBackendFactory for NoFactory {
-    fn load(&self, _: &ModelPackageDescriptor)
-        -> Result<Box<dyn ModelRuntimeBackend>, RuntimeFailure> {
-        Err(RuntimeFailure::UnavailableBackend)
-    }
-}
-
-fn seed_loaded(manager: &ModelRuntimeManager, id: &str, resident: i64, worker: i64,
-    samples: &Arc<AtomicUsize>) -> Arc<Mutex<Box<dyn ModelRuntimeBackend>>> {
-    let backend = Arc::new(Mutex::new(Box::new(CountingBackend {
-        resident: Some(resident), worker: Some(worker), samples: Arc::clone(samples),
-    }) as Box<dyn ModelRuntimeBackend>));
-    {
-        let mut inner = manager.inner.lock().unwrap();
-        inner.loaded.insert(id.into(), Loaded {
-            backend: Arc::clone(&backend), last_use: now_millis(),
-        });
-    }
-    backend
-}
-
-fn seed_busy_handoff(manager: &ModelRuntimeManager, samples: &Arc<AtomicUsize>)
-    -> Arc<Mutex<Box<dyn ModelRuntimeBackend>>> {
-    let backend = seed_loaded(manager, "busy-pkg", 5, 7, samples);
-    {
-        let mut inner = manager.inner.lock().unwrap();
-        let request_id = Uuid::new_v4();
-        inner.busy.insert("busy-pkg".into());
-        inner.waiters.push(Waiter {
-            package_id: "busy-pkg".into(), request_id,
-            priority: RuntimePriority::Foreground, granted: true,
-        });
-        inner.active.insert(request_id, (
-            "busy-pkg".into(), Uuid::new_v4(), Arc::new(AtomicBool::new(false)),
-        ));
-    }
-    backend
-}
 
 // Direct seeding makes the granted-waiter hand-off gap deterministic without a production hook.
 // Busy remains set while the backend mutex is free, so try_lock alone cannot exclude sampling.
@@ -123,4 +58,73 @@ fn status_samples_an_idle_sibling_but_not_a_busy_backend_with_a_free_mutex() {
     assert_eq!(busy_samples.load(Ordering::SeqCst), 0);
     assert_eq!(idle_samples.load(Ordering::SeqCst), 1);
     assert_eq!(status.physical_copies, 2);
+}
+
+#[test]
+fn status_counts_a_package_loaded_while_its_idle_unload_runs() {
+    let manager = ModelRuntimeManager::new(1_000, RuntimeHostPolicy::Worker,
+        Arc::new(NoFactory), 3_600_000);
+    let samples = Arc::new(AtomicUsize::new(0));
+    let gate = seed_gated(&manager, 60, &samples);
+
+    let ((during, unloaded_again), ()) = while_unloading(gate,
+        || manager.release_idle(now_millis() + 3_600_000),
+        || (manager.status(now_millis()), manager.unload_if_idle("a")));
+    assert_counted_unobserved(&during, &samples);
+    assert_eq!(during.reserved_bytes, 60);
+    assert!(!unloaded_again);
+
+    let after = manager.status(now_millis());
+    assert!(after.loaded_packages.is_empty());
+    assert_eq!(after.physical_copies, 0);
+    assert_eq!(after.reserved_bytes, 0);
+}
+
+#[test]
+fn status_counts_a_package_loaded_while_its_admission_eviction_runs() {
+    let manager = ModelRuntimeManager::new(100, RuntimeHostPolicy::Worker,
+        Arc::new(NoFactory), 3_600_000);
+    let samples = Arc::new(AtomicUsize::new(0));
+    let gate = seed_gated(&manager, 60, &samples);
+    seed_registered(&manager, "b", 60);
+
+    let (during, reserved) = while_unloading(gate, || manager.reserve(RuntimeReserveRequest {
+        owner_id: "owner".into(), package_id: "b".into(), priority: RuntimePriority::Foreground,
+        request_bytes: 0, deadline_millis: now_millis() + 60_000,
+    }), || manager.status(now_millis()));
+    assert_counted_unobserved(&during, &samples);
+    assert_eq!(during.reserved_bytes, 60);
+
+    assert!(reserved.is_ok());
+    let after = manager.status(now_millis());
+    assert!(after.loaded_packages.is_empty());
+    assert_eq!(after.physical_copies, 0);
+    assert_eq!(after.reserved_bytes, 60);
+}
+
+#[test]
+fn status_counts_a_package_loaded_while_unload_if_idle_runs() {
+    let manager = ModelRuntimeManager::new(1_000, RuntimeHostPolicy::Worker,
+        Arc::new(NoFactory), 3_600_000);
+    let samples = Arc::new(AtomicUsize::new(0));
+    let gate = seed_gated(&manager, 60, &samples);
+
+    let (during, unloaded) = while_unloading(gate,
+        || manager.unload_if_idle("a"), || manager.status(now_millis()));
+    assert_counted_unobserved(&during, &samples);
+    assert_eq!(during.reserved_bytes, 60);
+
+    assert!(unloaded);
+    assert_eq!(manager.status(now_millis()).physical_copies, 0);
+}
+
+#[test]
+fn status_counts_an_unloading_backend_with_a_free_mutex_as_unobserved_without_sampling() {
+    let manager = ModelRuntimeManager::new(1_000, RuntimeHostPolicy::Worker,
+        Arc::new(NoFactory), 3_600_000);
+    let samples = Arc::new(AtomicUsize::new(0));
+    seed_loaded(&manager, "a", 5, 7, &samples);
+    manager.inner.lock().unwrap().unloading.insert("a".into());
+
+    assert_counted_unobserved(&manager.status(now_millis()), &samples);
 }

@@ -82,6 +82,15 @@ impl RowStore for CachingRowStore {
         self.backing.count(table, predicate)
     }
 
+    fn count_grouped(
+        &self,
+        table: &str,
+        group_by: &crate::GroupKey,
+        predicate: Option<&StoragePredicate>,
+    ) -> StorageResult<Vec<crate::RowGroupCount>> {
+        self.backing.count_grouped(table, group_by, predicate)
+    }
+
     /// Projected read: forwarded to the backing store with the columns
     /// unchanged so its projection runs (a projected read decodes only the
     /// named columns, so an undecodable unselected cell never aborts it). The

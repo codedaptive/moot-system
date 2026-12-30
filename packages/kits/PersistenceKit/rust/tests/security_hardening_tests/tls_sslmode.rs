@@ -1,3 +1,4 @@
+// codechi:test zit
 //! effective_sslmode: the DSN sslmode is the floor, the env var may only raise it.
 
 use super::support_dsn::*;

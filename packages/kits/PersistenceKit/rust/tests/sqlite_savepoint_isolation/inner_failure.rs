@@ -1,3 +1,4 @@
+// codechi:test zit
 //! An inner failure preserves the outer scope and the unrelated thread.
 
 use persistence_kit::{IsolationLevel, Storage, StorageError};

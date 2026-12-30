@@ -1,3 +1,4 @@
+// codechi:test zut
 //! `detect_estate_file_state`: plaintext, ciphertext, empty and absent, links, FIFOs,
 //! live siblings and hard links.
 

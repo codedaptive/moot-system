@@ -1,3 +1,4 @@
+// codechi:test rit
 use super::mint_batch_hlc::mint_batch_hlc;
 use crate::record::PackedHLC;
 use crate::types::SyncError;

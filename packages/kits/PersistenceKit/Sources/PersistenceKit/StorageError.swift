@@ -1,15 +1,13 @@
-// StorageError.swift
-
+import EstateEncryption
 import Foundation
 
-// CustomStringConvertible preserves existing cases' descriptions for
-// String(describing:), interpolation and print. Without CustomDebugStringConvertible,
-// String(reflecting:), debugPrint and dump use the description without the
-// PersistenceKit.StorageError type qualifier.
 public enum StorageError: Error, Sendable, Equatable, CustomStringConvertible {
+    case notAPersistenceKitStore(location: String)
     case backendUnavailable(reason: String)
     case schemaMismatch(expected: Int, actual: Int)
     case migrationFailed(version: Int, reason: String)
+    case storageLayoutRequiresMigration(storedVersion: Int, currentVersion: Int)
+    case frozenSchemaRequiresMigration(kitID: String, storedVersion: Int, declaredVersion: Int)
     case constraintViolation(detail: String)
     case poolExhausted(timeout: TimeInterval)
     case transactionConflict(detail: String)
@@ -55,13 +53,6 @@ public enum StorageError: Error, Sendable, Equatable, CustomStringConvertible {
     /// SQL-injection vector even when the name is double-quoted, because a
     /// name containing `"` can break out of the quoting and alter the query.
     case invalidIdentifier(name: String)
-    /// A projected read (a non-empty column list) names a column that the
-    /// table's schema declaration does not declare. The whole read is refused
-    /// before the row SELECT is issued: no rows are returned, and a lenient
-    /// read counts nothing as skipped. Malformed names are `invalidIdentifier`,
-    /// and they are checked first. On a dataset route, identifiers are checked
-    /// before schema discovery and the declaration is checked after it
-    /// (PERSISTENCEKIT_SPEC I-3b, S-190).
     case undeclaredColumn(table: String, column: String)
     /// SQLite's recorded process initialisation failed. An open routed through
     /// `SQLiteOpen.sqliteOpenV2`, or the encrypted-estate mint scan, throws this
@@ -69,48 +60,48 @@ public enum StorageError: Error, Sendable, Equatable, CustomStringConvertible {
     /// refused until the process restarts (R-272).
     case sqliteInitializeFailed(rc: Int32)
 
-    /// Preserves the synthesized descriptions of existing cases. The SQLite
-    /// initialisation refusal uses EstateEncryption's byte-pinned text (R-272),
-    /// and the undeclared-column refusal uses its own hand-written text, which
-    /// both ports render identically (S-190).
     public var description: String {
-        // Reflection on each payload preserves the stdlib's quoting, escaping,
-        // numeric formatting and module-qualified ColumnType representation.
         switch self {
+        case let .notAPersistenceKitStore(location):
+            return "not a PersistenceKit store: \(location) holds tables but no PersistenceKit schema ledger and no _storagekit_audit table; nothing was written"
         case let .backendUnavailable(reason):
-            return "backendUnavailable(reason: \(String(reflecting: reason)))"
+            return "backend unavailable: \(reason)"
         case let .schemaMismatch(expected, actual):
-            return "schemaMismatch(expected: \(String(reflecting: expected)), actual: \(String(reflecting: actual)))"
+            return "schema mismatch: expected v\(expected), got v\(actual)"
         case let .migrationFailed(version, reason):
-            return "migrationFailed(version: \(String(reflecting: version)), reason: \(String(reflecting: reason)))"
+            return "migration to v\(version) failed: \(reason)"
+        case let .storageLayoutRequiresMigration(storedVersion, currentVersion):
+            return "storage layout requires migration: \(StorageLayoutLedger.kitID) at \(storedVersion), current \(currentVersion); run mootx01 upgrade"
+        case let .frozenSchemaRequiresMigration(kitID, _, _):
+            return "frozen schema requires migration: \(kitID); run mootx01 upgrade"
         case let .constraintViolation(detail):
-            return "constraintViolation(detail: \(String(reflecting: detail)))"
+            return "constraint violation: \(detail)"
         case let .poolExhausted(timeout):
-            return "poolExhausted(timeout: \(String(reflecting: timeout)))"
+            return "connection pool exhausted after \(float64DisplayText(timeout))s"
         case let .transactionConflict(detail):
-            return "transactionConflict(detail: \(String(reflecting: detail)))"
+            return "transaction conflict: \(detail)"
         case let .transactionEnded(detail):
-            return "transactionEnded(detail: \(String(reflecting: detail)))"
+            return "transaction ended: \(detail)"
         case let .typeMismatch(column, expected, actual):
-            return "typeMismatch(column: \(String(reflecting: column)), expected: \(String(reflecting: expected)), actual: \(String(reflecting: actual)))"
+            return "type mismatch on column \(column): expected \(expected.rawValue), got \(actual)"
         case let .rowNotFound(table, key):
-            return "rowNotFound(table: \(String(reflecting: table)), key: \(String(reflecting: key)))"
+            return "row not found: \(table).\(key)"
         case let .duplicateKey(table, key):
-            return "duplicateKey(table: \(String(reflecting: table)), key: \(String(reflecting: key)))"
+            return "duplicate key in \(table): \(key)"
         case let .invalidQuery(detail):
-            return "invalidQuery(detail: \(String(reflecting: detail)))"
+            return "invalid query: \(detail)"
         case let .appendOnlyViolation(table):
-            return "appendOnlyViolation(table: \(String(reflecting: table)))"
+            return "table \(table) is append-only"
         case let .backendError(underlying):
-            return "backendError(underlying: \(String(reflecting: underlying)))"
+            return "backend error: \(underlying)"
         case let .corruptStoredValue(table, column, storedText):
-            return "corruptStoredValue(table: \(String(reflecting: table)), column: \(String(reflecting: column)), storedText: \(String(reflecting: storedText)))"
+            return "corrupt stored value in \(table).\(column): cannot parse \(EstateEncryptionMigrator.quotedForDisplay(storedText))"
         case let .invalidConfiguration(reason):
-            return "invalidConfiguration(reason: \(String(reflecting: reason)))"
+            return "invalid estate configuration: \(reason)"
         case let .featureGated(feature):
-            return "featureGated(feature: \(String(reflecting: feature)))"
+            return "feature gated: \(feature) is not yet enabled"
         case let .invalidIdentifier(name):
-            return "invalidIdentifier(name: \(String(reflecting: name)))"
+            return "invalid SQL identifier: \(EstateEncryptionMigrator.quotedForDisplay(name)) — only [A-Za-z_][A-Za-z0-9_]* is allowed"
         case let .undeclaredColumn(table, column):
             return "projected read refused: table \(table) does not declare column \(column)"
         case let .sqliteInitializeFailed(rc):

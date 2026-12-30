@@ -6,7 +6,7 @@ import Testing
 
 /// A graceful stop's grace: a child that ignores the end of its stdin lives
 /// through it, then is killed.
-@Suite("MootAIChild grace")
+@Suite("MootAIChild grace", .processQuiet(.shared))
 struct MootAIChildGraceTests: MootAIChildFixtures {
 
 /// A child that ignores stdin's EOF stays alive for the configured grace (1 s),
@@ -34,7 +34,8 @@ func aChildThatIgnoresItsStdinEndIsKilledAfterTheGrace() async throws {
     let mootai = try child(#"echo $$ > "$0/pid"; next; /bin/cat "$0/ack.bin"; while read -r line; do :; done; : > "$0/eof"; "#
         + #"while [ ! -e "$0/release" ]; do /bin/sleep 0.02; done"#, in: root, limits: MootAIChildLimits(idleSeconds: 30))
     let graceSeconds: TimeInterval = 1
-    await mootai.setGracefulExitSeconds(graceSeconds)
+    let model = mootai.modelChild(creating: "p")
+    await model.setGracefulExitSeconds(graceSeconds)
     try await releasingHeldChild(mootai, release: release) {
         timing.mark("backend-call")
         _ = try await mootai.backend(descriptor: try descriptor("p"), judgeTemplateSHA256: nil)
@@ -80,7 +81,7 @@ func aChildThatIgnoresItsStdinEndIsKilledAfterTheGrace() async throws {
                     try? await Task.sleep(for: .milliseconds(5))
                 }
             }
-            stops.addTask { await mootai.unload(packageID: "p") }
+            stops.addTask { await model.unload(packageID: "p") }
             // Poll for at most 10 s, the Rust twin's `eventually` bound; stop
             // polling when the marker appears or the child can no longer write it.
             let eof = root.appendingPathComponent("eof")

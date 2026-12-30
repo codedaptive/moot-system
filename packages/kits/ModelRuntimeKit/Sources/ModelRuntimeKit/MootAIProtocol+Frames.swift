@@ -30,6 +30,15 @@ extension MootAIProtocol {
         from handle: FileHandle,
         allowCleanEOF: Bool = false
     ) throws -> T? {
+        guard let payload = try readFrame(from: handle, allowCleanEOF: allowCleanEOF) else { return nil }
+        do {
+            return try JSONDecoder().decode(type, from: payload)
+        } catch {
+            throw ProtocolError.decode(String(describing: error))
+        }
+    }
+
+    static func readFrame(from handle: FileHandle, allowCleanEOF: Bool) throws -> Data? {
         guard let header = try readExactly(
             4, from: handle, allowCleanEOF: allowCleanEOF) else { return nil }
         let bytes = [UInt8](header)
@@ -44,7 +53,8 @@ extension MootAIProtocol {
             throw ProtocolError.unexpectedEOF
         }
         do {
-            return try JSONDecoder().decode(type, from: payload)
+            return try DescriptorWholeNumberPrepass.canonicalize(
+                payload, descriptorAt: ["classifierLoad", "descriptor"])
         } catch {
             throw ProtocolError.decode(String(describing: error))
         }

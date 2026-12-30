@@ -8,7 +8,9 @@ use crate::dataset_store::evaluate_predicate::inmemory_evaluate_predicate;
 use crate::dataset_store::{
     dataset_sort_cmp, dataset_table_name, ColumnStats, DatasetIndexDeclaration, DatasetSchema, DatasetStore,
 };
-use crate::error::{validate_projected_columns, validate_sql_identifier, StorageError, StorageResult};
+use crate::error::{
+    validate_projected_columns, validate_sql_identifier, validate_text_predicate_columns, StorageError, StorageResult,
+};
 use crate::predicate::{OrderClause, OrderDirection, StoragePredicate};
 use crate::types::{StorageRow, TypedValue};
 
@@ -35,6 +37,7 @@ impl DatasetStore for InMemoryDatasetStore {
         guard.tables.entry(table_name).or_insert_with(|| InMemoryDatasetTable {
             pk_column: schema.primary_key_column.clone(),
             declared_columns: schema.columns.iter().map(|c| c.name.clone()).collect(),
+            column_types: schema.columns.iter().map(|c| (c.name.clone(), c.column_type)).collect(),
             rows: BTreeMap::new(),
             next_key: 0,
         });
@@ -98,25 +101,15 @@ impl DatasetStore for InMemoryDatasetStore {
     ) -> StorageResult<Vec<StorageRow>> {
         let table_name = dataset_table_name(id);
 
-        // A non-empty column list is checked (S-190, contract C2) before any row
-        // is read: identifier syntax first, so a malformed name is
-        // `InvalidIdentifier` even for a dataset that does not exist, then the
-        // declared-column check against the columns given at `create_dataset`.
-        // An empty or absent list is a full read and is not checked.
-        if let Some(cols) = columns {
-            validate_projected_columns(&table_name, cols, None)?;
-        }
-
         let guard = self.state.lock().unwrap();
-        let table = guard.tables.get(&table_name).ok_or_else(|| {
-            StorageError::InvalidQuery {
-                detail: format!("query_rows: dataset {table_name} not found"),
-            }
-        })?;
-
+        let table = guard.tables.get(&table_name);
         if let Some(cols) = columns {
-            validate_projected_columns(&table_name, cols, Some(&table.declared_columns))?;
+            validate_projected_columns(&table_name, cols, table.map(|t| &t.declared_columns))?;
         }
+        validate_text_predicate_columns(&table_name, predicate, |c| table?.column_types.get(c).copied())?;
+        let table = table.ok_or_else(|| StorageError::InvalidQuery {
+            detail: format!("query_rows: dataset {table_name} not found"),
+        })?;
         let projected: Option<HashSet<&str>> = columns.map(|cols| {
             cols.iter().map(|s| s.as_str()).collect()
         });

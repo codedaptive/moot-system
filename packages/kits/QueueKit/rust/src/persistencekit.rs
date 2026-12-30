@@ -72,12 +72,15 @@ mod persistence_kit_backend_impl;
 
 mod queue_backend_for_persistence_kit_backend;
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 mod storage_err;
 mod newest_submitted_at;
+mod with_claim_gate;
+mod claim_if_open;
+mod return_claimed_to_new;
+mod release_claimed;
+mod live_jobs;
+mod list_jobs;
+mod claim_key_order;
 
 pub use persistence_kit_backend::PersistenceKitBackend;
 pub use queue_kit_schema::QueueKitSchema;

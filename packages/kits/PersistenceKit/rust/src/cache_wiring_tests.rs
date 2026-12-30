@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Wiring tests: each Rust backend conditionally wraps `row_store()` with
 //! `CachingRowStore` when `EstateConfiguration.cache_config.enabled` is true
 //! and returns the plain backing store when false (the default).
@@ -74,6 +75,7 @@ fn make_inmemory(cache_enabled: bool) -> InMemoryStorage {
         install_key_backup: None,
         sqlite_cache_size: None,
         sqlite_temp_store: crate::storage::SqliteTempStore::SqliteDefault,
+        sqlite_synchronous: crate::storage::SqliteSynchronous::Normal,
     };
     let storage = InMemoryStorage::new(config);
     storage.open(&wiring_schema()).expect("inmemory schema open");
@@ -198,6 +200,7 @@ fn make_sqlite(cache_enabled: bool) -> Scratched<SqliteStorage> {
         install_key_backup: None,
         sqlite_cache_size: None,
         sqlite_temp_store: crate::storage::SqliteTempStore::SqliteDefault,
+        sqlite_synchronous: crate::storage::SqliteSynchronous::Normal,
     };
     let storage = SqliteStorage::new(config).expect("sqlite open");
     storage.open(&wiring_schema()).expect("sqlite schema open");

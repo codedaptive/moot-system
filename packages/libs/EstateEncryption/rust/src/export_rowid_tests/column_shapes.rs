@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Vectors 7 to 9: a column named `rowid`, a VIRTUAL generated column, and every rowid
 //! alias taken as a column name.
 

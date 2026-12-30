@@ -23,5 +23,6 @@ use std::sync::Mutex;
 
 mod apply;
 mod enable;
+mod upgrade_required;
 mod pair_push;
 mod support;

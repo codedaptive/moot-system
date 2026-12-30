@@ -29,8 +29,9 @@ public struct LLMLinguaCoreAIBackendFactory: ModelRuntimeBackendFactory {
     public static func prefersNeuralEngine(precision: String) -> Bool? {
         LLMLinguaAssetForm(precision: precision).map { $0 == .neuralEngineSplit }
     }
-    /// Validates `descriptor` and loads the LLMLingua-2 Core AI export it names. Throws
-    /// `RuntimeFailure.unsupportedPackage` unless the architecture is `llmlingua2-mbert-coreai` or
+    /// Validates `descriptor`, its identity first (`validateIdentity()`), and loads the LLMLingua-2
+    /// Core AI export it names. Throws `RuntimeFailure.unsupportedPackage` unless the identity is
+    /// valid, the architecture is `llmlingua2-mbert-coreai` or
     /// `llmlingua2-xlmr-coreai`, the precision is `w8a16`, `fp32` or `fp16`, the backend ABI is
     /// `coreai-llmlingua2-token-scores-v2`, and the package lists both the `token-scoring` and
     /// `structured-generation` task kinds. A package without a `cl100k_base.tiktoken` asset throws
@@ -42,6 +43,7 @@ public struct LLMLinguaCoreAIBackendFactory: ModelRuntimeBackendFactory {
     /// Core AI load errors are thrown as they are. A missing `main` function (`w8a16`, `fp32`), or a
     /// missing `embed_l512` or `encode_l512` function (`fp16`), throws `RuntimeFailure.unavailableBackend`.
     public func load(descriptor: ModelPackageDescriptor) async throws -> any ModelRuntimeBackend {
+        try descriptor.validateIdentity()
         guard ["llmlingua2-mbert-coreai", "llmlingua2-xlmr-coreai"].contains(descriptor.architecture),
               let form = LLMLinguaAssetForm(precision: descriptor.precision),
               descriptor.backendABI == "coreai-llmlingua2-token-scores-v2",

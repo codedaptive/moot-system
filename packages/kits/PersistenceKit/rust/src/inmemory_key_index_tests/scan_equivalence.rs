@@ -1,3 +1,4 @@
+// codechi:test zit
 //! An indexed delete agrees with the scan on count, remaining rows and notifications.
 
 use super::scan_comparison::{Notices, assert_agrees_with_scan};

@@ -17,14 +17,7 @@ use super::*;
 ///        `HLC.wire_bytes()`, the lossless wire encoding, so no carrier
 ///        truncates the HLC.
 ///   v8 — `_fed_outbound_fence` permanent outbound erasure fences, initially empty.
-///
-/// Fresh installs use the tables array directly (all tables created at schema
-/// version 8); the migration chain (v1→…→v8) only runs for estates upgrading
-/// from an earlier schema version.
-///
-/// `ensure_fed_sync_meta_table` migrates to this declaration; the crate's
-/// ladder test asserts it ends at its version (PERSISTENCEKIT_SPEC I-7).
-pub(crate) fn fed_sync_schema_declaration() -> persistence_kit::SchemaDeclaration {
+pub fn fed_sync_schema_declaration() -> persistence_kit::SchemaDeclaration {
     use persistence_kit::{ColumnDeclaration, Migration, SchemaDeclaration, SchemaOperation, TableDeclaration};
     // sync_hlc_wire: full-width HLC.wire_bytes(). A NULL/absent value on an
     // existing row is treated as "not yet observed under full-width

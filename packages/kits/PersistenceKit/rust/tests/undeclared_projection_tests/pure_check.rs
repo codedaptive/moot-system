@@ -1,3 +1,4 @@
+// codechi:test zit
 //! V1 to V9: the pure check, `validate_projected_columns`, on the shared vectors.
 
 use persistence_kit::error::{validate_projected_columns, StorageError};

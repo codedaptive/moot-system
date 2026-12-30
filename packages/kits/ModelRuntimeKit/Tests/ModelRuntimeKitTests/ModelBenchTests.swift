@@ -44,8 +44,6 @@ private struct Labeller: ModelRuntimeBackend {
 /// bench).
 @Suite("Model bench")
 struct ModelBenchTests {
-    static let descriptor = #"{"packageID":"p","checkpointRevision":"r","assets":[],"tokenizerHash":"","architecture":"a","precision":"fp16","backendABI":"b","adapterVersion":"v","supportedTaskKinds":["classification"],"languages":["en"],"inputLimit":1,"outputLimit":0,"installedBytes":0,"estimatedPeakBytes":1}"#
-
     @Test("nearest-rank percentiles")
     func percentiles() {
         #expect(ModelBench.percentile([], 0.5) == nil)
@@ -64,7 +62,6 @@ struct ModelBenchTests {
                                               now: { clock.now() }, afterLoad: { loaded += 1 })
         #expect(loaded == 1)
         #expect(report.kind == "encoder" && report.inputs == 3 && report.repeats == 2 && report.items == 6)
-        // Every reading moves 10 ms, so the load and each item take 10 ms.
         #expect(report.loadSeconds == 0.01 && report.msPerItemMedian == 10 && report.msPerItemP95 == 10)
         #expect(report.failures == 2 && report.firstFailure == "bad input: not hosted by this process")
         let expectedReportLoadState: [ModelLoadStatus] = [ModelLoadStatus(model: "m", state: .running, unit: .neuralEngine)]
@@ -78,17 +75,14 @@ struct ModelBenchTests {
         let actualLoadState: NSArray? = json["loadState"] as? NSArray
         let expectedLoadState: NSArray? = try JSONSerialization.jsonObject(with: Data(#"[{"model":"m","state":"running","unit":"neural-engine"}]"#.utf8)) as? NSArray
         #expect(actualLoadState == expectedLoadState)
-        // A first call that fails times nothing.
         let absent: ModelBenchReport = await ModelBench.encoder(host: host, model: "absent", texts: ["a"], repeats: 3, now: { clock.now() },
                                               afterLoad: { loaded += 1 })
         #expect(loaded == 1, "no load, no sample")
-        // A minimum duration keeps the items running past the planned count; no inputs is one failure.
         let longer: ModelBenchReport = await ModelBench.encoder(host: host, model: "m", texts: ["a"], repeats: 1, now: { clock.now() },
                                               minimumSeconds: 0.1)
         #expect(longer.items > 1 && longer.failures == 0)
         let none: ModelBenchReport = await ModelBench.encoder(host: host, model: "m", texts: [], repeats: 3, now: { clock.now() })
         #expect(none.firstFailure == "no inputs" && none.items == 0)
-        // The pair and classifier workloads run through the host the same way.
         let pairScorers: [String: ModelHostLoaders.PairScorerLoader] = ["s": { _, unit in Scorer(unit: unit) }]
         let scored = ModelHost(loaders: ModelHostLoaders(pairScorers: pairScorers))
         let pairs: ModelBenchReport = await ModelBench.pair(host: scored, model: "s", pairs: [(query: "q", passage: "p")], repeats: 3,
@@ -96,13 +90,13 @@ struct ModelBenchTests {
         #expect(pairs.kind == "pair" && pairs.items == 3 && pairs.failures == 0 && pairs.loadState.first?.unit == .neuralEngine)
         let backends: ModelHostLoaders.BackendLoader = { _, _ in (Labeller(), HostedPlacement(unit: .gpu)) }
         let backed = ModelHost(loaders: ModelHostLoaders(backends: backends))
-        let descriptor = try JSONDecoder().decode(ModelPackageDescriptor.self, from: Data(Self.descriptor.utf8))
+        let descriptor = try validDescriptor()
         let request = ClassificationRequest(requestID: UUID(), text: "t", labels: [RuntimeLabel(id: "a", text: "a")],
                                             multiLabel: false, taskRecipe: "r", limit: 1, deadline: Date(timeIntervalSince1970: 0))
         let classified: ModelBenchReport = await ModelBench.classifier(host: backed, descriptor: descriptor, judgeTemplateSHA256: nil,
                                                      requests: [request], repeats: 2, now: { clock.now() })
-        #expect(classified.kind == "classifier" && classified.model == "p" && classified.items == 2 && classified.failures == 0)
-        let expectedClassifiedLoadState: [ModelLoadStatus] = [ModelLoadStatus(model: "p", state: .running, unit: .gpu)]
+        #expect(classified.kind == "classifier" && classified.model == descriptor.packageID && classified.items == 2 && classified.failures == 0)
+        let expectedClassifiedLoadState: [ModelLoadStatus] = [ModelLoadStatus(model: descriptor.packageID, state: .running, unit: .gpu)]
         #expect(classified.loadState == expectedClassifiedLoadState)
         #expect(absent.loadSeconds == nil && absent.items == 0 && absent.failures == 1 && absent.msPerItemMedian == nil)
     }
@@ -115,7 +109,7 @@ struct ModelBenchTests {
             return (Labeller(), HostedPlacement(unit: .gpu))
         }))
         let clock = SteppingClock()
-        let descriptor = try JSONDecoder().decode(ModelPackageDescriptor.self, from: Data(Self.descriptor.utf8))
+        let descriptor = try validDescriptor()
         let request = ClassificationRequest(requestID: UUID(), text: "t", labels: [RuntimeLabel(id: "a", text: "a")],
                                             multiLabel: false, taskRecipe: "r", limit: 1, deadline: Date(timeIntervalSince1970: 0))
         let report = await ModelBench.classifier(host: host, descriptor: descriptor,

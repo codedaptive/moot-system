@@ -1,3 +1,4 @@
+import PersistenceKitSQLiteTestSupport
 // HasNoTablesTests.swift
 //
 // `Storage.hasNoTables()` on SQLite. The fact is true only when `main.sqlite_master`

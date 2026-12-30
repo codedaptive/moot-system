@@ -16,7 +16,7 @@ pub(super) enum Op { Insert, Upsert, Update, Delete, InsertSync, UpsertSync, Del
 #[derive(Default)]
 pub(super) struct Probe {
     pub(super) refuse: Vec<(&'static str, Op)>,
-    pub(super) refuse_migrate: bool,
+    pub(super) refuse_open: bool,
     pub(super) constraint: bool,
     pub(super) seen: Mutex<Vec<(String, Op)>>,
 }
@@ -93,19 +93,20 @@ impl Storage for ProbeStorage {
     fn blob_store(&self) -> Arc<dyn persistence_kit::BlobStore> { self.inner.blob_store() }
     fn audit_log(&self) -> Arc<dyn persistence_kit::AuditLog> { self.inner.audit_log() }
     fn observer(&self) -> Arc<dyn persistence_kit::StorageObserver> { self.inner.observer() }
-    fn open(&self, schema: &SchemaDeclaration) -> StorageResult<()> { self.inner.open(schema) }
+    fn open(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
+        if self.probe.refuse_open { return Err(self.probe.refusal(&schema.kit_id)); }
+        self.inner.open(schema)
+    }
     fn close(&self) -> StorageResult<()> { self.inner.close() }
     fn current_schema_version(&self) -> StorageResult<i32> { self.inner.current_schema_version() }
     fn rename_schema_kit(&self, old: &str, new: &str) -> StorageResult<persistence_kit::SchemaKitRenameOutcome> {
         self.inner.rename_schema_kit(old, new)
     }
-    fn migrate(&self, schema: &SchemaDeclaration) -> StorageResult<()> {
-        if self.probe.refuse_migrate { return Err(self.probe.refusal(&schema.kit_id)); }
-        self.inner.migrate(schema)
-    }
+    fn migrate(&self, schema: &SchemaDeclaration) -> StorageResult<()> { self.inner.migrate(schema) }
     // A wrapper forwards both: their defaults answer `FeatureGated`.
     fn table_exists(&self, name: &str) -> StorageResult<bool> { self.inner.table_exists(name) }
     fn open_existing(&self, schema: &SchemaDeclaration) -> StorageResult<()> { self.inner.open_existing(schema) }
+    fn open_existing_for_upgrade(&self, schema: &SchemaDeclaration) -> StorageResult<()> { self.inner.open_existing_for_upgrade(schema) }
     fn transaction(&self, isolation: IsolationLevel,
         block: &mut dyn FnMut(&dyn StorageTransaction) -> StorageResult<()>) -> StorageResult<()> {
         let probe = self.probe.clone();
@@ -114,7 +115,7 @@ impl Storage for ProbeStorage {
 }
 
 /// An in-memory storage with `items` (id, note) open and, when `ensured`,
-/// the federation side tables migrated.
+/// the federation side tables opened.
 pub(super) fn raw_storage(ensured: bool) -> Arc<dyn Storage> {
     let s = Arc::new(InMemoryStorage::with_estate(Uuid::new_v4()));
     s.open(&SchemaDeclaration::new(KIT, 1, vec![TableDeclaration::new("items",

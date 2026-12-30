@@ -1,3 +1,4 @@
+// codechi:test zit
 //! ResidentMemoryLedger: the one process-wide ledger with one shared cap for
 //! resident index memory (PERSISTENCEKIT_SPEC I-22a). The literals asserted here
 //! must match the Swift port's for the same inputs.

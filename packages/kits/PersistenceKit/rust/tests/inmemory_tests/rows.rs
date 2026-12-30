@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Row CRUD: insert, query by predicate, ordering, pagination, upsert, update, delete and the empty projection.
 
 use super::*;

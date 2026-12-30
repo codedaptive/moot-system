@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Incremental replication tests: dirty-row selection, deletes, restart, empty cycles, multiple tables, audit delta.
 
 use super::support::{event_row, item_row, make_storage, synthetic_schema};

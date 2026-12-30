@@ -55,7 +55,8 @@ pub(super) fn pg_warm_with_foreign_rewrite(db: &TestDatabase) -> PgFixture {
     let setup = pg_storage(db.url(), EstateCacheConfig::disabled());
     let ddl = r#"CREATE TABLE "legacy" ("id" UUID PRIMARY KEY, "n" BIGINT)"#;
     let seed = format!(r#"INSERT INTO "legacy" ("id", "n") VALUES ('{id}', {SEEDED_N})"#);
-    setup.open(&setup_creating(ddl, &seed)).expect("setup creates legacy with raw SQL");
+    use crate::common::fixture_sql::FixtureSql;
+    setup.seed_sql(&format!("{ddl}; {seed}"));
     setup.open(&stamp_legacy()).expect("kit legacy is stamped at 3");
     setup.close().expect("close the setup instance");
     drop(setup);

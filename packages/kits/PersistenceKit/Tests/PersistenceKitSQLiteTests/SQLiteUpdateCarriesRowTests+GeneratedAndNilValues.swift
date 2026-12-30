@@ -112,11 +112,11 @@ extension SQLiteUpdateCarriesRowTests {
     @Test func sqliteRowidAliasWriteCarriesNilValues() async throws {
         let rowID = "11111111-1111-4111-8111-111111111111"
         let storage = try await makeStorage(SchemaDeclaration(
-            kitID: "SQLiteUpdateCarriesRowAlias", version: 1, tables: [],
-            migrations: [Migration(fromVersion: 0, toVersion: 1, operations: [
-                .custom(sqlite: "CREATE TABLE t (id INTEGER PRIMARY KEY, row_id TEXT, v TEXT)", postgresql: nil),
-                .custom(sqlite: "INSERT INTO t (id, row_id, v) VALUES (1, '\(rowID)', 'v1')", postgresql: nil),
-            ])]))
+            kitID: "SQLiteUpdateCarriesRowAlias", version: 1, tables: []))
+        try await storage.executeFixtureSQL([
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, row_id TEXT, v TEXT)",
+            "INSERT INTO t (id, row_id, v) VALUES (1, '\(rowID)', 'v1')"
+        ])
         let byV = StoragePredicate.eq(Column(table: "t", name: "v"), .text("v1"))
         let seen = try await changes(on: storage, table: "t") {
             let updated = try await storage.rowStore.update(table: "t", values: ["rowid": .int(9)], where: byV)
@@ -136,12 +136,9 @@ extension SQLiteUpdateCarriesRowTests {
     /// RETURNING, when a trigger suppresses the write.
     @Test func sqliteUpdateSuppressedByTriggerStillEmitsWithNilValues() async throws {
         let storage = try await makeStorage()
-        try await storage.migrate(to: SchemaDeclaration(
-            kitID: Self.schema.kitID, version: 2, tables: Self.schema.tables,
-            migrations: [Migration(fromVersion: 1, toVersion: 2, operations: [
-                .custom(sqlite: "CREATE TRIGGER items_suppress_update BEFORE UPDATE ON items BEGIN SELECT RAISE(IGNORE); END",
-                        postgresql: nil),
-            ])]))
+        try await storage.executeFixtureSQL([
+            "CREATE TRIGGER items_suppress_update BEFORE UPDATE ON items BEGIN SELECT RAISE(IGNORE); END"
+        ])
         let keys = [UUID(), UUID()]
         for (i, key) in keys.enumerated() {
             try await insertItem(storage, key, body: "body-\(i)", n: Int64(i), tag: "a")

@@ -41,7 +41,7 @@ pub(super) fn assert_ledger_mismatch_refused(storage: &dyn Storage) {
     storage.open(&stamp_legacy(2)).expect("kit legacy is stamped at 2");
     assert_eq!(
         storage.open_existing(&legacy_at(3)),
-        Err(requires_migration()),
+        Err(requires_migration(2, 3)),
         "a ledger at 2 refuses a declaration at 3"
     );
     assert_eq!(storage.current_schema_version_for(KIT), Ok(2), "a refused open leaves the version at 2");

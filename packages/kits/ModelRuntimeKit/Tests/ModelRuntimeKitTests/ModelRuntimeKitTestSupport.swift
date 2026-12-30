@@ -1,77 +1,139 @@
-// The shared setup of this folder's tests (one setup file for the folder, by the small-files rule for test setup;
-// past 150 lines because it holds the fakes and fixtures of four test files, most of them used by two or more).
-import CryptoKit
 import Foundation
+import ModelRuntimeKitTestSupport
 import Testing
 @testable import ModelRuntimeKit
 
-func reserve(_ owner: String, package: String, bytes: Int64,
-                     priority: RuntimePriority = .foreground) -> RuntimeReserveRequest {
-    RuntimeReserveRequest(ownerID: owner, packageID: package, priority: priority,
-        requestBytes: bytes, deadline: Date(timeIntervalSinceNow: 60))
+#if os(macOS) && canImport(CoreAI)
+import CoreAI
+import Synchronization
+@testable import ModelRuntimeKitProviders
+
+final class PurgeDeletions: Sendable {
+    let names = Mutex<[String]>([])
 }
 
-struct PackageFiles {
-    let directory: URL
-    let tokenizer: Data = Data("p08 tokenizer fixture".utf8)
-    let weights: Data = Data("p08 immutable weights fixture".utf8)
-    let tokenizerURL: URL
-    let weightsURL: URL
-    var tokenizerAsset: ModelAsset { ModelAsset(name: "tokenizer.bin", path: tokenizerURL.path,
-        sha256: Self.hash(tokenizer), bytes: Int64(tokenizer.count)) }
+enum PurgeScript: Sendable {
+    case errors([CoreAILoadErrorKind])
+    case staleEntry
+}
 
-    init() throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("p08-runtime-\(UUID())", isDirectory: true)
-        tokenizerURL = directory.appendingPathComponent("tokenizer.bin")
-        weightsURL = directory.appendingPathComponent("weights.bin")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try tokenizer.write(to: tokenizerURL)
-        try weights.write(to: weightsURL)
+struct PurgeRow: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let script: PurgeScript
+    let flags: Int64
+    let outcome: ModelUnitCompile.Outcome?
+    let options: [SpecializationOptions]
+    let deleted: [String]
+}
+
+struct CompileRefused: Error, CustomStringConvertible {
+    var description: String { "the Neural Engine refused the compile of model.aimodel (transient)" }
+}
+
+struct MarkedRefusal: CoreAIMarkedRefusal, CustomStringConvertible {
+    let markers: [String]
+    var description: String { "the Neural Engine refused the compile of model.aimodel (transient; retry later)" }
+}
+
+final class ScriptedGuard: CoreAIEngineCompileGuard {
+    let refuses: Bool
+    let refusingCalls: Int
+    private let calls = Mutex<[URL]>([])
+    private let running = Mutex<[URL]>([])
+    let refusingAsset: URL?
+
+    init(refuses: Bool, refusingAsset: URL? = nil, refusingCalls: Int = 0) {
+        self.refuses = refuses
+        self.refusingAsset = refusingAsset
+        self.refusingCalls = refusingCalls
     }
 
-    func descriptor() throws -> ModelPackageDescriptor {
-        try descriptor(pathsUnder: directory.path)
-    }
+    var count: Int { calls.withLock { $0.count } }
+    var assets: [URL] { calls.withLock { $0 } }
+    var activeAssets: [URL] { running.withLock { $0 } }
+    var inside: Bool { !activeAssets.isEmpty }
 
-    /// The fixture's descriptor under its own revision: a distinct package
-    /// over the same files.
-    func descriptor(revision: String) throws -> ModelPackageDescriptor {
-        try descriptor(pathsUnder: directory.path, revision: revision)
-    }
-
-    /// The fixture's descriptor under its own revision and task kinds: a distinct package over the
-    /// same files, for a test that needs a package serving a task kind the default does not.
-    func descriptor(revision: String, taskKinds: Set<String>) throws -> ModelPackageDescriptor {
-        try descriptor(pathsUnder: directory.path, revision: revision, taskKinds: taskKinds)
-    }
-
-    func descriptor(pathsUnder root: String, revision: String = "fixture-r1",
-                    taskKinds: Set<String> = ["classification"]) throws -> ModelPackageDescriptor {
-        let assets = [tokenizerAsset, ModelAsset(name: "weights.bin", path: weightsURL.path,
-            sha256: Self.hash(weights), bytes: Int64(weights.count))]
-        let locatedAssets = assets.map { asset in
-            ModelAsset(name: asset.name, path: URL(fileURLWithPath: root).appendingPathComponent(asset.name).path,
-                sha256: asset.sha256, bytes: asset.bytes)
+    func compile<T>(_ asset: URL, _ load: () async throws -> T) async throws -> T {
+        let callIndex = calls.withLock { calls in
+            let index = calls.count
+            calls.append(asset)
+            return index
         }
-        let provisional = ModelPackageDescriptor(packageID: "", checkpointRevision: revision, assets: locatedAssets,
-            tokenizerHash: tokenizerAsset.sha256, architecture: "fixture-classifier", precision: "fp32",
-            backendABI: "p08-test-v1", adapterVersion: "1", supportedTaskKinds: taskKinds,
-            languages: ["en"], inputLimit: 4096, outputLimit: 64,
-            installedBytes: Int64(tokenizer.count + weights.count), estimatedPeakBytes: 100)
-        return ModelPackageDescriptor(packageID: try provisional.derivedPackageID(),
-            checkpointRevision: provisional.checkpointRevision, assets: provisional.assets,
-            tokenizerHash: provisional.tokenizerHash, architecture: provisional.architecture,
-            precision: provisional.precision, backendABI: provisional.backendABI,
-            adapterVersion: provisional.adapterVersion, supportedTaskKinds: provisional.supportedTaskKinds,
-            languages: provisional.languages, inputLimit: provisional.inputLimit,
-            outputLimit: provisional.outputLimit, installedBytes: provisional.installedBytes,
-            estimatedPeakBytes: provisional.estimatedPeakBytes)
+        running.withLock { $0.append(asset) }
+        defer { running.withLock { $0.removeLast() } }
+        let value = try await load()
+        if asset == refusingAsset {
+            throw NSError(domain: "com.apple.CoreAI", code: 54,
+                          userInfo: [NSLocalizedDescriptionKey: "no ANE resources (transient; retry)"])
+        }
+        if refuses || callIndex < refusingCalls { throw CompileRefused() }
+        return value
     }
+}
 
-    func remove() { try? FileManager.default.removeItem(at: directory) }
-    private static func hash(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+final class UnitLog: Sendable {
+    private let value = Mutex(0)
+    var count: Int { value.withLock { $0 } }
+    @discardableResult func append(_ options: SpecializationOptions) -> Int { value.withLock { $0 += 1; return $0 } }
+}
+
+func coreAILoadAsset() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("ladder-\(UUID().uuidString)/model.aimodel")
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+func withEngineGuard<T>(_ scripted: ScriptedGuard?, _ body: () async throws -> T) async rethrows -> T {
+    let saved = CoreAIModelLoad.engineGuard
+    CoreAIModelLoad.engineGuard = scripted
+    defer { CoreAIModelLoad.engineGuard = saved }
+    return try await body()
+}
+
+enum CoreAILoadErrorKind: Sendable {
+    case purge, refusal, other, notAModel
+
+    var error: NSError {
+        switch self {
+        case .purge: NSError(domain: "Foundation._GenericObjCError", code: 0)
+        case .refusal: NSError(domain: "com.apple.CoreAI", code: 54, userInfo: [NSLocalizedDescriptionKey:
+            "no ANE resources (transient; retry)"])
+        case .other: NSError(domain: "com.apple.CoreAI", code: 1, userInfo: [NSLocalizedDescriptionKey: "load failed"])
+        case .notAModel: NSError(domain: "CoreAIDelegates.AIModelCacheError", code: 3, userInfo: [NSLocalizedDescriptionKey:
+            "failedToSpecialize(\"Asset at /tmp/model.aimodel is malformed: Missing hash file\")"])
+        }
     }
+}
+
+let hashedAssetHex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+
+func hashedAsset(entryInPlace: Bool) throws -> (asset: URL, cache: URL) {
+    let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent("ladder-\(UUID().uuidString)")
+    let asset = root.appendingPathComponent("model.aimodel"), cache = root.appendingPathComponent("cache")
+    try fm.createDirectory(at: asset, withIntermediateDirectories: true)
+    try Data((0..<32).map { UInt8($0) }).write(to: asset.appendingPathComponent("main.hash"))
+    try fm.createDirectory(at: cache.appendingPathComponent("25A1/mootai/\(hashedAssetHex)"), withIntermediateDirectories: true)
+    if entryInPlace {
+        let own = "\(CoreAICompiledCache.currentOSVersion)/\(CoreAICompiledCache.cacheFolderName())/\(hashedAssetHex)"
+        try fm.createDirectory(at: cache.appendingPathComponent(own), withIntermediateDirectories: true)
+    }
+    return (asset, cache)
+}
+#endif
+
+struct EngineSaidNo: Error, CustomStringConvertible {
+    var description: String { "engine said no" }
+}
+
+final class ByModelLoadLog: @unchecked Sendable {
+    var units: [ModelComputeUnit] = []
+}
+
+func validDescriptor(_ revision: String = "r") throws -> ModelPackageDescriptor {
+    try ModelPackageDescriptor(packageID: "", checkpointRevision: revision, assets: [], tokenizerHash: "",
+        architecture: "a", precision: "p", backendABI: "b", adapterVersion: "v",
+        supportedTaskKinds: ["classification"], languages: [], inputLimit: 1, outputLimit: 0,
+        installedBytes: 0, estimatedPeakBytes: 1).identified()
 }
 
 func expectLoadFailure(_ failure: any Error, expected: RuntimeFailure) async throws {
@@ -101,6 +163,20 @@ actor RefusingRunFactory: ModelRuntimeBackendFactory {
     func loadCount() -> Int { loads }
 }
 
+struct DeadWireEncoder: HostedSpanEncoder {
+    let dead: Bool
+    func encode(_ texts: [String], as kind: HostedTextKind) async throws -> [[Float]] { throw EngineSaidNo() }
+    func hostedPlacement() async -> HostedPlacement? { HostedPlacement(unit: .neuralEngine) }
+    func isDead() async -> Bool { dead }
+}
+
+struct DeadWireScorer: HostedPairScorer {
+    let dead: Bool
+    func score(query: String, passages: [String]) async throws -> [Float] { throw EngineSaidNo() }
+    func hostedPlacement() async -> HostedPlacement? { HostedPlacement(unit: .neuralEngine) }
+    func isDead() async -> Bool { dead }
+}
+
 struct RefusingSpanEncoder: HostedSpanEncoder {
     func encode(_ texts: [String], as kind: HostedTextKind) async throws -> [[Float]] {
         throw ModelEngineRefusal(model: "k", reason: "refused on run")
@@ -108,37 +184,16 @@ struct RefusingSpanEncoder: HostedSpanEncoder {
     func hostedPlacement() async -> HostedPlacement? { HostedPlacement(unit: .neuralEngine) }
 }
 
+struct RecheckLowerEncoder: HostedSpanEncoder {
+    func encode(_ texts: [String], as kind: HostedTextKind) async throws -> [[Float]] { [[1]] }
+    func hostedPlacement() async -> HostedPlacement? { HostedPlacement(unit: .gpu, fallbackReason: "lower") }
+}
+
 struct RefusingPairScorer: HostedPairScorer {
     func score(query: String, passages: [String]) async throws -> [Float] {
         throw ModelEngineRefusal(model: "k", reason: "refused on run")
     }
     func hostedPlacement() async -> HostedPlacement? { HostedPlacement(unit: .neuralEngine) }
-}
-
-actor RefusalGate {
-    private var opened = false
-    private var entered = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    func wait() async {
-        entered = true
-        if opened { return }
-        await withCheckedContinuation { waiters.append($0) }
-    }
-    func didEnter() -> Bool { entered }
-    func open() {
-        opened = true
-        for waiter in waiters { waiter.resume() }
-        waiters.removeAll()
-    }
-}
-
-func waitForRefusalState(_ predicate: () async -> Bool) async -> Bool {
-    for _ in 0..<20_000 {
-        if await predicate() { return true }
-        await Task.yield()
-    }
-    return false
 }
 
 func refusalClassification() -> ClassificationRequest {
@@ -181,3 +236,24 @@ actor RefusalBackendSequence {
     }
 }
 
+actor WireLoadCounter {
+    private(set) var count = 0
+    func increment() { count += 1 }
+}
+
+actor StepLog {
+    private(set) var events: [String] = []
+    private(set) var peak = 0
+    private var inside = 0
+
+    func enter(_ id: Int) {
+        inside += 1
+        peak = max(peak, inside)
+        events.append("in:\(id)")
+    }
+
+    func leave(_ id: Int) {
+        inside -= 1
+        events.append("out:\(id)")
+    }
+}

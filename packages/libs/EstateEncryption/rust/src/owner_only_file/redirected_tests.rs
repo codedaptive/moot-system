@@ -1,3 +1,4 @@
+// codechi:test zut
 use super::redirected::redirected;
 
 fn wide(path: &str) -> Vec<u16> {

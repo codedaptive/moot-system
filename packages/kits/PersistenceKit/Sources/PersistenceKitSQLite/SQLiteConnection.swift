@@ -25,8 +25,11 @@ import PersistenceKitSQLiteConfig
 // CI catches drift four ways. See packages/libs/Substrate{Types,
 // ─────────────────────────────────────────────────────────────────
 
-final class SQLiteConnection: @unchecked Sendable {
+package final class SQLiteConnection: @unchecked Sendable {
     var handle: OpaquePointer?
+    #if DEBUG
+    var statementRecorder: SQLStatementRecorder?
+    #endif
     let url: URL
     let busyTimeout: TimeInterval
     /// `PRAGMA cache_size` for every setup-pragma run, or nil for none
@@ -35,11 +38,7 @@ final class SQLiteConnection: @unchecked Sendable {
     /// `PRAGMA temp_store` choice for every setup-pragma run
     /// (`applyCacheAndTempStore()`).
     let tempStore: SQLiteTempStore
-    // The checked key literal (`"x'<hex>'"`, see `SQLCipherRawKey`), or nil
-    // for no key. Stored for reopen() after VACUUM INTO + atomic file swap so
-    // encrypted estates can re-apply PRAGMA key on the freshly-swapped
-    // connection. Set once: by `init(url:busyTimeout:keyHex:cacheSize:tempStore:openedHandle:)`, or by
-    // `applyExistingFileKey(keyHex:)` after an existing-file open.
+    let synchronous: SQLiteSynchronous
     var keyLiteral: String?
 
     /// Open (creating when absent) the SQLite file at `url`. `keyHex` is the
@@ -55,7 +54,6 @@ final class SQLiteConnection: @unchecked Sendable {
     /// for a lock another connection holds.
     /// A keyed open is refused with `backendError` if the cipher is inactive or its status query fails,
     /// immediately after keying and before any other statement runs.
-    /// `cacheSize` and `tempStore` are kept and applied by `applySetupPragmas()`.
     ///
     /// `openedHandle` is a handle `classifyForOrdinaryOpen(at:)` already opened on
     /// `url`, with no SQL run on it. It takes the place of this init's own open;
@@ -64,7 +62,7 @@ final class SQLiteConnection: @unchecked Sendable {
     init(
         url: URL, busyTimeout: TimeInterval, keyHex: String? = nil,
         cacheSize: Int? = nil, tempStore: SQLiteTempStore = .sqliteDefault,
-        openedHandle: OpaquePointer? = nil
+        openedHandle: OpaquePointer? = nil, synchronous: SQLiteSynchronous = .normal
     ) throws {
         let literal: String?
         do {
@@ -90,6 +88,7 @@ final class SQLiteConnection: @unchecked Sendable {
         self.busyTimeout = busyTimeout
         self.cacheSize = cacheSize
         self.tempStore = tempStore
+        self.synchronous = synchronous
         self.keyLiteral = literal
 
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
@@ -100,10 +99,7 @@ final class SQLiteConnection: @unchecked Sendable {
             throw StorageError.backendError(underlying: "sqlite open: open failed")
         }
         handle = opened
-        // Through the C API, before any SQL: the setup pragmas wait for a lock
-        // another connection holds. A failure leaves the handle set, and
-        // `deinit` closes it.
-        try Self.setBusyTimeout(busyTimeout, on: opened, failurePrefix: "sqlite open")
+        try Self.setBusyTimeout(busyTimeout, on: opened)
 
         // Whole-database at-rest encryption (Mode 3 / FullDatabase): supply the
         // estate key before any other access so SQLCipher can decrypt page 1
@@ -135,11 +131,10 @@ final class SQLiteConnection: @unchecked Sendable {
     /// setup that writes or changes the file: no Data Protection, no chmod, no
     /// journal mode, no other pragma. `runDeferredSetup()` runs those. The caller
     /// has already run the key literal, symlink, R-55 and R-93 guards on `url`.
-    /// `cacheSize` and `tempStore` are only kept here; `runDeferredSetup()`
-    /// applies them.
     init?(
         existingFileAt url: URL, busyTimeout: TimeInterval,
-        cacheSize: Int? = nil, tempStore: SQLiteTempStore = .sqliteDefault
+        cacheSize: Int? = nil, tempStore: SQLiteTempStore = .sqliteDefault,
+        synchronous: SQLiteSynchronous = .normal
     ) throws {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
         guard let opened = try Self.openHandle(
@@ -152,7 +147,7 @@ final class SQLiteConnection: @unchecked Sendable {
                 throw StorageError.backendError(
                     underlying: "sqlite open: setting no-checkpoint-on-close failed: \(String(cString: sqlite3_errstr(ckptRC))); rc=\(ckptRC)")
             }
-            try Self.setBusyTimeout(busyTimeout, on: opened, failurePrefix: "sqlite open")
+            try Self.setBusyTimeout(busyTimeout, on: opened)
         } catch {
             sqlite3_close(opened)
             throw error
@@ -161,6 +156,7 @@ final class SQLiteConnection: @unchecked Sendable {
         self.busyTimeout = busyTimeout
         self.cacheSize = cacheSize
         self.tempStore = tempStore
+        self.synchronous = synchronous
         self.keyLiteral = nil
         self.handle = opened
     }

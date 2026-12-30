@@ -22,6 +22,15 @@ extension UndeclaredProjectionInMemoryTests {
         }
     }
 
+    @Test func inMemoryDatasetReadsCheckTheProjectionBeforeIsText() async throws {
+        let (ds, id) = try await datasetWithRows()
+        await #expect(throws: StorageError.undeclaredColumn(table: datasetTableName(id), column: "ghost")) {
+            _ = try await ds.queryRows(
+                id: id, predicate: .isText(Column(table: "", name: "nope")), orderBy: [], limit: nil, offset: nil,
+                columns: ["id", "ghost"])
+        }
+    }
+
     @Test func inmemoryDatasetProjectionOfDeclaredColumnsIsUnchanged() async throws {
         let (ds, id) = try await datasetWithRows()
         let rows = try await ds.queryRows(

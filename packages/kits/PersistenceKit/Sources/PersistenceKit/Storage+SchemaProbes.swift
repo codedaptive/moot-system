@@ -24,6 +24,10 @@ public extension Storage {
         throw StorageError.featureGated(feature: "hasNoTables")
     }
 
+    func databaseHasUserTables() async throws -> Bool {
+        throw StorageError.featureGated(feature: "databaseHasUserTables")
+    }
+
     /// Default: a backend that does not override `schemaLedgerVersion(for:)`
     /// has no ledger probe to offer.
     func schemaLedgerVersion(for kitID: String) async throws -> SchemaLedgerVersion {

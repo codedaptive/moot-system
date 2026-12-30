@@ -83,6 +83,9 @@ extension PostgreSQLBackend {
             } else {
                 projectedCols = schema.columns
             }
+            try validateTextPredicateColumns(table: tableName, predicate: predicate) { name in
+                schema.columns.first { $0.name == name }?.type
+            }
 
             let colSelect = projectedCols.map { "\"\($0.name)\"" }.joined(separator: ", ")
             var sql = "SELECT \(colSelect) FROM \(SQLQuoting.identifier(tableName))"

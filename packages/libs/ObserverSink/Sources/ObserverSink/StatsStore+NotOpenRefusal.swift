@@ -13,19 +13,13 @@ extension StatsStore {
     public static let notOpenReason =
         "StatsStore is not open: call open() before any read or write; a closed store cannot be reopened"
 
-    /// Whether `error` is the not-open refusal a `StatsStore` throws.
-    ///
-    /// True only for `StorageError.backendUnavailable` whose reason is exactly
-    /// `notOpenReason`; any other reason, any other `StorageError` case and any
-    /// other error type give `false`. `PersistenceStatsSink` uses this to tell a
-    /// store that is not open apart from a transient I/O failure.
-    ///
-    /// - Parameter error: The error to classify.
-    /// - Returns: `true` when `error` is the not-open refusal.
     public static func isNotOpenRefusal(_ error: any Error) -> Bool {
-        guard let storageError = error as? StorageError,
-              case let .backendUnavailable(reason) = storageError
-        else { return false }
-        return reason == notOpenReason
+        switch error {
+        case StorageError.backendUnavailable(let reason),
+             ObserverSinkError.storage(.backendUnavailable(let reason)):
+            reason == notOpenReason
+        default:
+            false
+        }
     }
 }

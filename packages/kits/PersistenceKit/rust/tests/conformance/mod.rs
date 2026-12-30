@@ -14,8 +14,11 @@
 
 #![allow(dead_code)] // backend modules select the conformance helpers they exercise
 
+mod bitmap_cast;
 mod blob_audit;
+mod count_grouped;
 mod generated_append_only;
+mod is_text;
 mod ladder;
 mod like;
 mod like_support;
@@ -25,9 +28,14 @@ mod rows_predicates;
 mod run_all;
 mod schema_open;
 mod support;
+use support as conformance_support;
 mod transaction;
 mod vector;
 
+pub use bitmap_cast::bitmap_cast;
+pub use count_grouped::count_grouped_fixtures;
+pub use is_text::is_text;
+pub(crate) use ladder::{nine_operation_ladder_fixtures, populated_drop_fixtures, short_ladder_stamp_fixtures};
 pub use run_all::run_all;
 pub use support::Factory;
 pub use vector::vector_fixtures;

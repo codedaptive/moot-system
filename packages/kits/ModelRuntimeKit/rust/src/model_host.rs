@@ -12,7 +12,16 @@ mod model_placements;
 mod model_placements_impl;
 mod model_placements_capture;
 mod rung_reason;
-mod load_on_ladder;
+mod model_compiled_entry;
+mod rung_failure;
+mod walk_failure;
+mod walk_rule;
+mod walk_on_ladder;
+mod walk_pinned;
+mod note_missing_below;
+mod walk_under_rule;
+mod runtime_failure_for_walk;
+mod host_error_for_walk;
 mod hosted_placement;
 mod hosted_text_kind;
 mod hosted_span_encoder;
@@ -21,6 +30,7 @@ mod model_load_state;
 mod model_load_status;
 mod gpu_first_hint;
 mod model_load_status_impl;
+mod model_load_status_move_up;
 mod chip_slot_count;
 mod model_host_error;
 mod display_for_model_host_error;
@@ -44,7 +54,12 @@ mod chip_lanes_impl;
 mod flight;
 mod host_state;
 mod host_state_impl;
+mod host_state_landed;
 mod model_host_impl;
+mod refused_backend_load;
+mod model_host_is_dead;
+mod recheck_after_compile;
+mod drop_for_model_host;
 mod failure_status;
 mod settled;
 mod kept;
@@ -59,12 +74,37 @@ mod publish_flight;
 mod tests;
 #[cfg(test)]
 mod placement_tests;
+#[cfg(test)]
+mod recheck_after_compile_tests;
+#[cfg(test)]
+mod walk_test_support;
+#[cfg(test)]
+mod walk_on_ladder_tests;
+#[cfg(test)]
+mod walk_pinned_tests;
+#[cfg(test)]
+mod runtime_failure_for_walk_tests;
+#[cfg(test)]
+mod host_error_for_walk_tests;
+#[cfg(test)]
+mod load_backend_identity_tests;
+#[cfg(test)]
+mod load_registered_backend_tests;
 
 pub use model_compute_unit::*;
 pub use model_placement::*;
 pub use model_placements::*;
 pub use rung_reason::*;
-pub use load_on_ladder::*;
+pub use model_compiled_entry::*;
+pub use rung_failure::*;
+pub use walk_failure::*;
+pub use walk_under_rule::*;
+pub use runtime_failure_for_walk::*;
+pub use host_error_for_walk::*;
+use walk_rule::WalkRule;
+use walk_on_ladder::walk_on_ladder;
+use walk_pinned::walk_pinned;
+use note_missing_below::note_missing_below;
 pub use hosted_placement::*;
 pub use hosted_text_kind::*;
 pub use hosted_span_encoder::*;
@@ -83,7 +123,8 @@ pub use mootai_operation::*;
 pub use model_host_loaders::*;
 pub use slots_per_chip::*;
 pub use chip_lanes::*;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use crate::compile_ahead::CompileAheadQueue;
 use flight::{Flight, Flights};
 use gpu_first_hint::GPU_FIRST_HINT;
 use job::Job;
@@ -100,8 +141,6 @@ use publish_flight::publish_flight;
 #[cfg(test)]
 use std::collections::BTreeMap;
 #[cfg(test)]
-use std::sync::Arc;
-#[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(test)]
 use crate::{ModelPackageDescriptor, ModelRuntimeBackend};
@@ -117,5 +156,6 @@ pub struct ModelHost {
     /// The per-chip lanes requests run on.
     pub lanes: ChipLanes,
     loaders: ModelHostLoaders,
-    state: Mutex<HostState>,
+    state: Arc<Mutex<HostState>>,
+    registrations: Mutex<Vec<(Arc<CompileAheadQueue>, u64)>>,
 }

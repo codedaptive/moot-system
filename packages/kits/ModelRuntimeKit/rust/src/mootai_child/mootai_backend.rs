@@ -1,4 +1,4 @@
-use super::MootAIChild;
+use super::MootAIModelChild;
 
 /// One package's runtime backend in the mootai child (`MootAIChild::backend`):
 /// `classify` for the classifiers, selectors, GLiClass and judges, `generate`
@@ -7,5 +7,5 @@ use super::MootAIChild;
 /// the shared child. Swift twin: `MootAIBackend`.
 pub struct MootAIBackend {
     pub(super) package_id: String,
-    pub(super) child: MootAIChild,
+    pub(super) child: MootAIModelChild,
 }

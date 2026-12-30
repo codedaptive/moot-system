@@ -1,7 +1,5 @@
-//! Shared setup for the audit layout suite: the schema, stores, catalog probes and legacy event.
-
 use persistence_kit::schema::{ColumnDeclaration, SchemaDeclaration, TableDeclaration};
-use persistence_kit::{AuditEvent, BackendConfiguration, EstateConfiguration, PostgresStorage, StorageError};
+use persistence_kit::{AuditEvent, BackendConfiguration, EstateConfiguration, PostgresStorage};
 use substrate_types::hlc::HLC;
 use uuid::Uuid;
 
@@ -47,35 +45,6 @@ pub(super) fn audit_columns(client: &mut postgres::Client) -> Vec<(String, Strin
         .collect()
 }
 
-/// Every column's name, type, nullability and default, in name order: the
-/// layout a fresh table and a converted one must share exactly.
-pub(super) fn audit_column_definitions(client: &mut postgres::Client) -> Vec<String> {
-    client
-        .query(
-            "SELECT column_name || ' ' || data_type || ' ' || is_nullable || ' ' || coalesce(column_default, '-') \
-             FROM information_schema.columns \
-             WHERE table_schema = 'moot' AND table_name = '_storagekit_audit' ORDER BY column_name",
-            &[],
-        )
-        .unwrap()
-        .iter()
-        .map(|r| r.get(0))
-        .collect()
-}
-
-/// Every index definition on the audit table, in name order.
-pub(super) fn audit_index_definitions(client: &mut postgres::Client) -> Vec<String> {
-    client
-        .query(
-            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'moot' AND tablename = '_storagekit_audit' ORDER BY indexname",
-            &[],
-        )
-        .unwrap()
-        .iter()
-        .map(|r| r.get(0))
-        .collect()
-}
-
 pub(super) fn audit_indexes(client: &mut postgres::Client) -> Vec<String> {
     client
         .query(
@@ -88,10 +57,7 @@ pub(super) fn audit_indexes(client: &mut postgres::Client) -> Vec<String> {
         .collect()
 }
 
-/// An event with every field set, a physical time inside `packed`'s 40 bits
-/// (so the conversion recovers it exactly) and a negative node id (so the
-/// signed-byte derivation is exercised).
-pub(super) fn legacy_event() -> AuditEvent {
+pub(crate) fn legacy_event() -> AuditEvent {
     AuditEvent {
         event_id: Uuid::new_v4(),
         estate_uuid: Uuid::new_v4(),
@@ -113,18 +79,6 @@ pub(super) fn legacy_event() -> AuditEvent {
     }
 }
 
-/// Every field of each event, for comparison (`AuditEvent` has no
-/// `PartialEq`; its `Debug` form prints every field).
 pub(super) fn fields(events: &[AuditEvent]) -> Vec<String> {
     events.iter().map(|e| format!("{e:?}")).collect()
-}
-
-pub(super) fn refuses_with_fix_it(result: Result<(), StorageError>) {
-    match result {
-        Err(StorageError::BackendUnavailable { reason }) => {
-            assert!(reason.contains("mootx01 upgrade"), "the refusal names the fix: {reason}");
-            assert!(reason.contains("hlc_packed"), "the refusal names the layout: {reason}");
-        }
-        other => panic!("expected the packed-layout refusal, got {other:?}"),
-    }
 }

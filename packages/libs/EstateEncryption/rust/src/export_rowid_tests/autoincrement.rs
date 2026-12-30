@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Vector D: an AUTOINCREMENT table keeps its ids and its `sqlite_sequence` row.
 
 use super::support::{export, open_copy, open_source, plaintext_source, select};

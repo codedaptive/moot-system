@@ -19,3 +19,14 @@ openssl-sys = { version = "0.9", features = ["vendored"] }
 [build-dependencies]
 # Compiles sqlite3.c.
 cc = "1"
+
+[features]
+test-support = []
+
+[package.metadata.moot-test]
+test-features = ["test-support"]
+
+[[test]]
+name = "vendored_engine_version_tests"
+path = "tests/vendored_engine_version_tests.rs"
+required-features = ["test-support"]

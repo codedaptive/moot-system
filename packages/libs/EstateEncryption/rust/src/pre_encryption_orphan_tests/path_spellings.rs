@@ -1,3 +1,4 @@
+// codechi:test zut
 //! T12 and T16 to T19: canonical paths spelled with a trailing `/.` or `/`, a `.`
 //! component, a `..` through a symbolic link, the empty path and a trailing `..`.
 

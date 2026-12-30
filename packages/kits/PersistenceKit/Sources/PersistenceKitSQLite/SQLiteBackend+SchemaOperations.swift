@@ -9,7 +9,7 @@ import EstateEncryption
 import SubstrateTypes
 
 extension SQLiteBackend {
-    func applyOperation(_ op: SchemaOperation, schema: SchemaDeclaration) throws {
+    package func applyOperation(_ op: SchemaOperation, schema: SchemaDeclaration) throws {
         switch op {
         case .createTable(let decl):
             try connection.exec(SQLiteSchema.createTable(decl))

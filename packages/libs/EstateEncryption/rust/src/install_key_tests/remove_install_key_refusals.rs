@@ -1,3 +1,4 @@
+// codechi:test zut
 //! R-33 / R-45: what stops remove_install_key, and the order of its checks.
 
 use crate::*;

@@ -1,3 +1,4 @@
+// codechi:test zut
 //! The key contract's refusals: every malformed key exits 2 with the one fixed stderr
 //! line, before the export runs and before the destination is created.
 

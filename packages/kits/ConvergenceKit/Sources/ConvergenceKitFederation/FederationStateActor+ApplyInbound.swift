@@ -53,10 +53,6 @@ extension FederationStateActor {
                 try await storage.transaction(isolation: .serializable) { txn in
                     _ = try await txn.rowStore.deleteSync(table: record.table, where: predicate)
                 }
-                // Purge older skew entries (best-effort), then CloudKit's parked
-                // outbox entries for the row: the version read, the attach (a
-                // permanent refusal skips the purge) and the query errors
-                // surface; a failed per-entry delete is skipped.
                 _ = try? await PendingSkewQueue.deleteMatchingOlderThan(
                     tableName: record.table, rowKey: record.rowKey,
                     tombstoneHLC: record.hlc,
@@ -95,16 +91,6 @@ extension FederationStateActor {
                         primaryKey: record.rowKey, hlc: max(deleteHLC, storedTombstoneHLC ?? deleteHLC),
                         schemaVersion: record.schemaVersion, kitID: record.kitID)
                 }
-                // Purges outside the transaction. Skew entries older than the
-                // delete are superseded (a held upsert would lose the upsert
-                // gate on replay; a held delete would replay as a no-op on the
-                // deleted row); that purge is best-effort. CloudKit's parked
-                // outbox entries would otherwise outlive the row; for that
-                // purge the version read, the attach (a permanent refusal skips
-                // the purge) and the query errors surface, and a failed
-                // per-entry delete is skipped. A delete below the stored
-                // tombstone stamp purges only parked entries strictly older
-                // than the delete, so a parked local write newer than it is kept.
                 _ = try? await PendingSkewQueue.deleteMatchingOlderThan(
                     tableName: record.table, rowKey: record.rowKey,
                     tombstoneHLC: record.hlc,

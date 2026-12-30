@@ -1,3 +1,4 @@
+// codechi:test rit
 //! A zero-length main file beside a committed or non-regular `-wal` is refused by `admit`.
 
 use super::*;

@@ -28,7 +28,7 @@ pub fn require_cipher_active(conn: &Connection, schema: &str) -> MigrationResult
                 rusqlite::Error::SqliteFailure(code, _)
                 | rusqlite::Error::SqlInputError { error: code, .. } => format!(
                     "{}; rc={} extended={}",
-                    sqlite_message(&e), code.extended_code & 0xff, code.extended_code
+                    sqlite_message(&e), i32::from(code.extended_code) & 0xff, i32::from(code.extended_code)
                 ),
                 _ => format!("{}; rc=unavailable extended=unavailable", sqlite_message(&e)),
             };

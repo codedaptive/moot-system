@@ -6,7 +6,7 @@
 import Foundation
 import PersistenceKit
 
-enum SQLiteSchema {
+package enum SQLiteSchema {
 
     /// Map PersistenceKit ColumnType to SQLite native type.
     static func nativeType(_ type: ColumnType) -> String {

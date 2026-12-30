@@ -43,7 +43,7 @@ fn audit_table_exists_is_false_on_an_admitted_sqlite_file_without_the_table() {
     let scratch = ScratchDir::new("audit_exists_absent");
     let path = scratch.file("estate.sqlite");
     {
-        let conn = rusqlite::Connection::open(&path).expect("create plain SQLite file");
+        let conn = persistence_kit::sqlite_open_v2(&path, rusqlite::OpenFlags::default()).unwrap().expect("create plain SQLite file");
         conn.execute_batch("CREATE TABLE items (id TEXT PRIMARY KEY)").expect("create user table");
     }
     let storage = SqliteStorage::admit(config(&scratch)).expect("admit file").expect("file exists");
@@ -61,7 +61,7 @@ fn audit_table_exists_writes_nothing_to_the_sqlite_file() {
         storage.open(&schema()).expect("open schema");
     }
     {
-        let conn = rusqlite::Connection::open(&path).expect("open checkpointed file");
+        let conn = persistence_kit::sqlite_open_v2(&path, rusqlite::OpenFlags::default()).unwrap().expect("open checkpointed file");
         let mode: String = conn.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))
             .expect("switch to rollback journal");
         assert_eq!(mode, "delete");
@@ -76,7 +76,7 @@ fn audit_table_exists_writes_nothing_to_the_sqlite_file() {
 fn audit_table_exists_is_false_for_a_view_named_storagekit_audit() {
     let scratch = ScratchDir::new("audit_exists_view");
     {
-        let conn = rusqlite::Connection::open(scratch.file("estate.sqlite"))
+        let conn = persistence_kit::sqlite_open_v2(scratch.file("estate.sqlite"), rusqlite::OpenFlags::default()).unwrap()
             .expect("create plain SQLite file");
         conn.execute_batch(
             "CREATE TABLE items (id TEXT PRIMARY KEY); CREATE VIEW \"_storagekit_audit\" AS SELECT 1 AS x",

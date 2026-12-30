@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Replication tests: round-trip identity, idempotence and atomicity of a flush.
 
 use super::support::{make_audit_event, make_storage, synthetic_schema};

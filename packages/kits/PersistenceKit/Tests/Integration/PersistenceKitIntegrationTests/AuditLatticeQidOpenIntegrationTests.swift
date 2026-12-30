@@ -1,3 +1,4 @@
+import PersistenceKitSchemaMigrations
 import Foundation
 import PersistenceKit
 import PersistenceKitPostgreSQL
@@ -8,7 +9,7 @@ import Testing
 struct AuditLatticeQidOpenIntegrationTests: WithIndicesDroppedFixture {
     @Test(.enabled(if: PostgreSQLTestDatabase.liveTestsNotSkipped, PostgreSQLTestDatabase.skippedMessage),
           .freshPostgreSQLDatabase)
-    func openAddsTheLatticeQidColumnsToAPreQidPostgresAuditTable() async throws {
+    func upgradeAddsTheLatticeQidColumnsToAPreQidPostgresAuditTable() async throws {
         let url = try #require(PostgreSQLTestDatabase.url)
         _ = try await PostgreSQLTestDatabase.strings("CREATE SCHEMA IF NOT EXISTS \"moot\"", in: url)
         // Historical Rust AUDIT_TABLE and AUDIT_INDEX from commit a4af2b0a94.
@@ -45,6 +46,7 @@ struct AuditLatticeQidOpenIntegrationTests: WithIndicesDroppedFixture {
             estateID: estateID, backend: .postgresql(connectionString: url, poolSize: 1),
             encryptionConfig: .plaintext, cacheConfig: .disabled))
         do {
+            _ = try await upgradeStorageLayout(of: storage, admission: mintSchemaUpgradeAdmission())
             try await storage.open(schema: Self.schema)
             try await storage.auditLog.append(AuditEvent(
                 estateUuid: estateID, rowId: rowID,

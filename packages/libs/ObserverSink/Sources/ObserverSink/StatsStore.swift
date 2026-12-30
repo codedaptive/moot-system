@@ -1,8 +1,5 @@
 // StatsStore.swift
 //
-// The SQLite stats store: open/migrate, reads, writes and retention. The
-// schema declaration is in StatsStore+Schema.swift.
-//
 // Over 150 lines: every member here uses the class's private state
 // (storage, logger, gate, admitIO) or is a private helper only
 // this file calls, or is the internal test seam `seedInsertHook`, and Swift `private` does not cross files.
@@ -14,23 +11,7 @@
 //   control            — global on/off flag row + retention metadata
 //   topology_snapshots — latest governor-computed topology payload per estate
 //
-// The `control` table holds key/value rows: "monitoring" (the on/off flag),
-// "monitoring_source" (who last set it), and "retention_cutoff" (ISO-8601
-// cutoff of the last retention pass). open() seeds the defaults only when
-// absent, so once the store is open every value is readable without a null
-// check.
-//
 // Lifecycle (per instance): created -> opened -> closed, closed is terminal.
-//   open() is the point where this instance declares its schema to
-//   PersistenceKit, so every public read and write first checks that the
-//   instance is opened and otherwise throws
-//   `StorageError.backendUnavailable(reason: StatsStore.notOpenReason)`.
-//   An instance that was never opened is refused even when another instance
-//   (or process) has already created the tables in the same file. close()
-//   makes the state closed from any state, waits for calls already admitted
-//   to finish, then closes the storage; open() on a closed store throws the
-//   same refusal. `StatsStore.isNotOpenRefusal(_:)` identifies it.
-//
 // Timestamp invariant (schema rule: TEXT dates, never REAL):
 //   All ts columns are stored as TEXT (ISO-8601 UTC).
 //   The `ts: Double` (epoch seconds) from StatSample is converted at the
@@ -65,28 +46,6 @@ import PersistenceKitSQLite
 // MARK: - StatsStore
 
 /// Manages the SQLite stats store for the MOOTx01 manager pipeline.
-///
-/// `StatsStore` owns the schema declaration, migrations, and the high-level
-/// write/query/retention methods that `PersistenceStatsSink` and the manager
-/// process use. It wraps a `SQLiteStorage` instance.
-///
-/// ## Usage
-///
-/// ```swift
-/// let store = try StatsStore(url: statsDBURL)
-/// try await store.open()
-///
-/// // Write a metric row (done automatically by PersistenceStatsSink)
-/// try await store.insertMetric(name: "locus.op", value: 1.0, tags: [:],
-///                               ts: now, dropboxID: "my-app")
-///
-/// // Roll off old data (caller-supplied cutoff — no Date() here)
-/// try await store.deleteMetricsBefore(cutoff: cutoffDate, now: now)
-/// ```
-///
-/// - Note: All timestamps are stored as TEXT (ISO-8601 UTC). The `ts: Double`
-///   (epoch seconds) from `StatSample` is converted at the boundary.
-///   No REAL timestamp columns exist in this schema.
 public final class StatsStore: Sendable {
 
     // MARK: - Private state
@@ -155,145 +114,40 @@ public final class StatsStore: Sendable {
 
     // MARK: - Lifecycle
 
-    /// Open the store and apply the schema / migrations.
-    ///
-    /// After `open()` returns, all four tables and four indices exist.
-    /// The control table is seeded with "monitoring"="1", "monitoring_source"="default"
-    /// (fresh estates only), and "retention_cutoff"="1970-01-01T00:00:00.000Z" rows
-    /// ONLY if absent — an existing operator-set value is preserved.
-    ///
-    /// Idempotent: calling `open()` on an already-opened store is safe — the
-    /// schema migration is forward-only and no-ops if the version is current.
-    /// Re-opening across process restarts preserves the monitoring flag (the
-    /// manager's persistent on/off switch must survive a restart).
-    ///
-    /// On success the instance becomes opened and its public I/O methods are
-    /// allowed; if `close()` ran concurrently the instance stays closed. On
-    /// failure the state is unchanged, so a store that was never opened may
-    /// retry. A closed store cannot be reopened. A `close()` that starts while
-    /// `open()` runs waits for it to return before closing the storage.
-    ///
-    /// - Throws: The not-open refusal
-    ///   (`StorageError.backendUnavailable(reason: notOpenReason)`) when the
-    ///   store is closed, without touching storage; otherwise `StorageError`
-    ///   on schema apply failure.
+    /// Opens a new or current store and seeds missing defaults; older stores require `mootx01 upgrade`.
     public func open() async throws {
         guard gate.admitOpen() else {
-            throw StorageError.backendUnavailable(reason: Self.notOpenReason)
+            throw ObserverSinkError.storage(.backendUnavailable(reason: Self.notOpenReason))
         }
         defer { gate.release() }
 
-        try await storage.open(schema: StatsStore.schema)
-
-        // Seed default control rows only if absent (seed-if-absent, NOT upsert).
-        // Upsert would overwrite an operator-set value on every open, resetting
-        // the monitoring flag on each manager restart — wrong for a persistent
-        // switch. Seeding only when the row is missing makes the first open
-        // install the defaults and every subsequent open a no-op.
-        //   - "monitoring" defaults to "1" (ON), the product default.
-        //   - "monitoring_source" defaults to "default" so later code can
-        //     distinguish "user explicitly set this" from "system seeded it".
-        //   - "retention_cutoff" defaults to epoch zero so the manager can
-        //     display "never" before the first retention pass.
-        let isNewMonitoringSeed = try await seedControlIfAbsent(
-            key: StatsStoreSchema.monitoringKey, value: "1"
-        )
-        if isNewMonitoringSeed {
-            // Seed the source marker with the flag, only on a fresh estate. On an
-            // existing estate the marker is handled by the migration below or by
-            // setMonitoringEnabled.
-            try await seedControlIfAbsent(
-                key: StatsStoreSchema.monitoringSourceKey, value: "default"
-            )
-        }
-        try await seedControlIfAbsent(
-            key: StatsStoreSchema.retentionCutoffKey,
-            // Epoch zero in ISO-8601: indicates no retention pass has run yet.
-            value: "1970-01-01T00:00:00.000Z"
-        )
-
-        // One-time migration for estates seeded before monitoring defaulted to ON.
-        // A fresh estate was seeded above and needs none.
-        if !isNewMonitoringSeed {
-            switch try await migrateMonitoringDefault() {
-            case .flipOn:
-                logger.info("StatsStore: one-time migration — monitoring default ON (was 0, source=default)")
-            case .markUnknown:
-                logger.info("StatsStore: monitoring=0 with nil source — preserved as unknown (may be user opt-out)")
-            case .markDefault, nil:
-                break
+        do {
+            if case let .version(stored) = try await storage.schemaLedgerVersion(for: Self.schema.kitID),
+               stored > 0, stored < Self.schemaVersion {
+                throw ObserverSinkError.migrationRequired(stored: stored, required: Self.schemaVersion)
             }
+            try await storage.open(schema: Self.schema)
+
+            let isNewMonitoringSeed = try await seedControlIfAbsent(
+                key: StatsStoreSchema.monitoringKey, value: "1"
+            )
+            if isNewMonitoringSeed {
+                try await seedControlIfAbsent(
+                    key: StatsStoreSchema.monitoringSourceKey, value: "default"
+                )
+            }
+            try await seedControlIfAbsent(
+                key: StatsStoreSchema.retentionCutoffKey,
+                value: "1970-01-01T00:00:00.000Z"
+            )
+        } catch let error as StorageError {
+            throw ObserverSinkError.storage(error)
         }
 
-        // Closed wins: a close() that ran while this open() was in flight keeps
-        // the instance closed rather than being undone here.
         gate.markOpened()
         logger.info("StatsStore opened at version \(StatsStore.schemaVersion)")
     }
 
-    /// Apply the one-time monitoring migration and return the arm it applied,
-    /// `nil` when none was due (see `MonitoringMigrationArm.select`).
-    ///
-    /// The read of both control rows and the write run in one `BEGIN IMMEDIATE`
-    /// transaction, so a `setMonitoringEnabled` from another handle lands
-    /// either before the read (its "user" source selects no arm) or after the
-    /// write. A "user" or "unknown" source is never changed here. Inside the
-    /// block only `tx.rowStore` is used: it is the transaction's own view, which
-    /// `storage.rowStore` is not when the storage's row cache is on.
-    private func migrateMonitoringDefault() async throws -> MonitoringMigrationArm? {
-        try await storage.transaction(isolation: .serializable) {
-            (tx: any StorageTransaction) async throws -> MonitoringMigrationArm? in
-            let rows = try await tx.rowStore.query(
-                table: StatsStoreSchema.controlTable,
-                where: .in(
-                    Column(table: StatsStoreSchema.controlTable, name: StatsStoreSchema.keyColumn),
-                    [.text(StatsStoreSchema.monitoringKey), .text(StatsStoreSchema.monitoringSourceKey)]
-                )
-            )
-            var values: [String: String] = [:]
-            for row in rows {
-                if case .text(let key)? = row[StatsStoreSchema.keyColumn],
-                   case .text(let value)? = row[StatsStoreSchema.controlValueColumn] {
-                    values[key] = value
-                }
-            }
-            let arm = MonitoringMigrationArm.select(
-                monitoring: values[StatsStoreSchema.monitoringKey],
-                source: values[StatsStoreSchema.monitoringSourceKey]
-            )
-            let write: (key: String, value: String)
-            switch arm {
-            // The source is already "default": the transaction holds the write lock.
-            case .flipOn: write = (StatsStoreSchema.monitoringKey, "1")
-            case .markUnknown: write = (StatsStoreSchema.monitoringSourceKey, "unknown")
-            case .markDefault: write = (StatsStoreSchema.monitoringSourceKey, "default")
-            case nil: return nil
-            }
-            _ = try await tx.rowStore.upsert(
-                table: StatsStoreSchema.controlTable,
-                values: [
-                    StatsStoreSchema.keyColumn: .text(write.key),
-                    StatsStoreSchema.controlValueColumn: .text(write.value),
-                ],
-                conflictColumns: [StatsStoreSchema.keyColumn]
-            )
-            return arm
-        }
-    }
-
-    /// Insert a control row only if no row with that key already exists.
-    ///
-    /// Preserves an existing value (e.g. an operator-set monitoring flag)
-    /// across re-opens. `moot-mgr`, `ResidentDaemon` and `moot-bridge` all open
-    /// the same store file, so another writer can insert the same key at any
-    /// time. The query before the transaction is a fast path for the common
-    /// re-open. The check and the insert then run again inside one
-    /// `BEGIN IMMEDIATE` transaction, so a lost race keeps the existing row and
-    /// returns `false`. It does not throw a duplicate-key error.
-    ///
-    /// Returns `true` when this call inserted the row (first open), `false` when
-    /// the row already existed (re-open or a lost race). Callers use this to
-    /// differentiate fresh-estate seeding from existing-estate migration paths.
     @discardableResult
     private func seedControlIfAbsent(key: String, value: String) async throws -> Bool {
         let existing = try await storage.rowStore.query(
@@ -393,22 +247,9 @@ public final class StatsStore: Sendable {
     }
 
     /// Set the monitoring flag and record that the user chose it
-    /// (`monitoring_source = "user"`). `open()`'s monitoring migration runs in
-    /// one `BEGIN IMMEDIATE` transaction, so a "user" or "unknown" source is
-    /// never changed by `open()`.
-    ///
-    /// Production writers are `MootManager`, `ResidentDaemon` and `moot-bridge`.
-    /// Consumers' sinks read the row on each `receive(_:)` call. The Rust port
-    /// has its own writers.
-    ///
-    /// - Parameter enabled: `true` to enable monitoring; `false` to disable.
-    /// - Throws: The not-open refusal
-    ///   (`StorageError.backendUnavailable(reason: notOpenReason)`) when the
-    ///   store is not open; otherwise `StorageError` on I/O failure.
     public func setMonitoringEnabled(_ enabled: Bool) async throws {
         try admitIO()
         defer { gate.release() }
-        // Source first: an open() migration that runs between the two writes reads "user" and selects no arm.
         try await upsertControlValue(key: StatsStoreSchema.monitoringSourceKey, value: "user")
         try await storage.rowStore.upsert(
             table: StatsStoreSchema.controlTable,

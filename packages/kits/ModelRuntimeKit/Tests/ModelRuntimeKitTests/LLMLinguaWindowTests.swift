@@ -25,11 +25,12 @@ extension LLMLinguaCoreAIBackendTests {
         #expect(maskSum == 4)
     }
 
-    @Test func xlmWindowUsesThreeForBoundariesAndPadding() throws {
-        let window = try LLMLinguaWindow(input: ["input_ids": [3, 250_000, 3, 3, 3],
+    @Test func xlmWindowUsesOwnBoundaryAndPadIDs() throws {
+        let window = try LLMLinguaWindow(input: ["input_ids": [0, 250_000, 2, 1, 1],
                                                  "attention_mask": [1, 1, 1, 0, 0]], isXLM: true)
-        #expect(window.active == [3, 250_000, 3])
-        #expect(window.paddedIDs.dropFirst(3).allSatisfy { $0 == 3 })
+        #expect(window.active == [0, 250_000, 2])
+        #expect(window.paddedIDs.count == 512)
+        #expect(window.paddedIDs.dropFirst(3).allSatisfy { $0 == 1 })
     }
 
     @Test func windowRejectsABIViolations() {
@@ -42,7 +43,9 @@ extension LLMLinguaCoreAIBackendTests {
             (["ids": [101, 7, 102, 9], "attention_mask": [1, 1, 1, 0]], false), // non-pad id after the mask
             (["ids": [101, 7, 102, 0], "attention_mask": [1, 0, 1, 0]], false), // hole in the mask
             (["ids": [101, 7, 102], "truncated_eos": true], false),          // truncated but not full length
-            (["ids": [3, 250_102, 3]], true),                                // first id past the XLM-R bound (base plus 100 aliases)
+            (["ids": [0, 250_102, 2]], true),
+            (["ids": [3, 7, 3]], true),
+            (["ids": [0, 7, 2, 3], "attention_mask": [1, 1, 1, 0]], true),
         ]
         for (input, isXLM) in bad {
             #expect(throws: RuntimeFailure.self) { try LLMLinguaWindow(input: input, isXLM: isXLM) }

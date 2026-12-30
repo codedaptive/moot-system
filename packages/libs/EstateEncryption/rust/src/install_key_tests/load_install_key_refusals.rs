@@ -1,3 +1,4 @@
+// codechi:test zut
 //! load_install_key refusals: an occupied key path, a backup folder others can reach
 //! or that is not a directory, and key paths or records that cannot be inspected.
 

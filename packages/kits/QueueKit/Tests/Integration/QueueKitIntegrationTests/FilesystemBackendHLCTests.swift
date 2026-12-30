@@ -1,5 +1,6 @@
 import Foundation
 import QueueKit
+import QueueKitSharedTestSupport
 import SubstrateTypes
 import Testing
 
@@ -7,9 +8,7 @@ import Testing
     let root: URL
 
     init() throws {
-        root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queuekit-hlc-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        root = try makeQueueRoot()
     }
 
     private func backend(physical: Int64, logical: Int32) throws -> FilesystemBackend {

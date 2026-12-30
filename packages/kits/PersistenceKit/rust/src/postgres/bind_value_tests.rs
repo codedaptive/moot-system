@@ -1,3 +1,4 @@
+// codechi:test rit
 //! The fingerprint, array and JSON binds (PERSISTENCEKIT_SPEC B-21) against the shared fixture, without a server.
 
 use super::*;

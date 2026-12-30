@@ -1,3 +1,4 @@
+// codechi:test zit
 //! CachingRowStore tests: LRU eviction and the invalidation generation.
 
 use super::support::{make_storage, id_predicate, row};

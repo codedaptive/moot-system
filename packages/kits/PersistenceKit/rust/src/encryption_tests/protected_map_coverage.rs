@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Coverage of every table in the row-crypto protected-column map.
 
 // ─────────────────────────────────────────────────────────────────────────────

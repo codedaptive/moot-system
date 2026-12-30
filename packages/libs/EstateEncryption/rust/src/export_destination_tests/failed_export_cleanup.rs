@@ -1,3 +1,4 @@
+// codechi:test zut
 //! V9: a destination the call created is removed when a later step fails.
 
 use super::support::{

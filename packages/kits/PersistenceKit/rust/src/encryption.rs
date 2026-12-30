@@ -51,31 +51,32 @@ pub use estate_encryption::{
 // `estate_migration::MigrationError` re-export.
 pub use estate_encryption::check_pre_encryption_orphan;
 
-/// The whole-file key file name, beside the estate `.sqlite` files
-/// (`<estates-dir>/db.key`); both resident services resolve the identical path
-/// so they share one key. Its presence does not decide how an estate opens:
-/// the file does (ruling R-32, `decide_file_key`). A key there makes a new
-/// estate keyed and marks a plaintext one as pending.
 pub const INSTALL_KEY_FILE: &str = "db.key";
 
 mod aead_provider;
 mod aes_gcm_aead_provider;
 mod apply_install_encryption_to_conn_with_backup;
 mod attach_with_install_key;
-mod create_key_file_atomic;
 mod decide_admission_key;
 mod decide_file_key;
+mod decide_off_file_key;
 mod encryption_mode;
 mod ensure_install_key;
 mod estate_encryption_config;
+mod estate_encryption_config_off;
 mod estate_encryption_error;
 mod file_key_decision;
 mod install_key_path_occupied;
+mod install_key_restore;
+mod key_directory;
 mod key_pragma_failure;
+mod load_key;
 mod raw_key_hex_literal;
 mod refusal;
 mod refuse_empty_file_with_other_links;
+mod refuse_linked_empty_or_orphan;
 mod refuse_pre_encryption_orphan;
+mod restore_estate_install_key;
 mod row_crypto;
 mod sqlite_open_v2;
 
@@ -87,20 +88,24 @@ pub use encryption_mode::EncryptionMode;
 pub use ensure_install_key::ensure_install_key;
 pub use estate_encryption_config::EstateEncryptionConfig;
 pub use install_key_path_occupied::install_key_path_occupied;
+pub use install_key_restore::InstallKeyRestore;
+pub use restore_estate_install_key::restore_estate_install_key;
 pub use row_crypto::RowCrypto;
 pub use sqlite_open_v2::sqlite_open_v2;
 
-// Crate-internal items, at the `crate::encryption::<name>` paths the backends,
-// the admission open and this module's own files use.
 pub(crate) use decide_admission_key::decide_admission_key;
 pub(crate) use decide_file_key::decide_file_key;
+pub(crate) use decide_off_file_key::decide_off_file_key;
 pub(crate) use estate_encryption_error::{estate_encryption_error, install_key_scan_error};
 pub(crate) use file_key_decision::FileKeyDecision;
+pub(crate) use key_directory::key_directory;
 pub(crate) use key_pragma_failure::key_pragma_failure;
+pub(crate) use load_key::load_key;
 pub(crate) use raw_key_hex_literal::{raw_key_hex_literal, RAW_KEY_BYTE_COUNT};
 #[cfg(test)]
 pub(crate) use raw_key_hex_literal::RAW_KEY_REFUSAL;
 pub(crate) use refuse_empty_file_with_other_links::refuse_empty_file_with_other_links;
+pub(crate) use refuse_linked_empty_or_orphan::refuse_linked_empty_or_orphan;
 pub(crate) use refuse_pre_encryption_orphan::refuse_pre_encryption_orphan;
 
 #[cfg(test)]

@@ -72,7 +72,7 @@ struct OpenExistingInMemoryTests {
         let storage = makeInMemoryStorage()
         try await storage.open(schema: legacySchema(version: 2))
         let error = await thrownStorageError { try await storage.openExisting(schema: legacySchema(version: 3)) }
-        #expect(error == StorageError.constraintViolation(detail: "frozen schema requires migration: legacy"))
+        #expect(error == StorageError.frozenSchemaRequiresMigration(kitID: "legacy", storedVersion: 2, declaredVersion: 3))
     }
 
     /// `missing` is declared but not held by the store.
@@ -106,7 +106,7 @@ struct OpenExistingInMemoryTests {
         let present = try await storage.tableExists("legacy")
         #expect(present)
 
-        try await storage.migrate(to: SchemaDeclaration(kitID: "legacy", version: 4, tables: [], migrations: [
+        try await storage.runAdmittedLadder(SchemaDeclaration(kitID: "legacy", version: 4, tables: [], migrations: [
             Migration(fromVersion: 3, toVersion: 4, operations: [.dropTable(name: "legacy")]),
         ]))
         let dropped = try await storage.tableExists("legacy")

@@ -9,7 +9,7 @@ use super::{SchemaOperation, TableDeclaration};
 /// its operations. Newly created tables therefore keep their full layouts, while
 /// older on-disk tables gain no future-hop columns. Registered tables keep their
 /// layouts until a committed operation changes them, as InMemory does.
-pub(crate) fn fold_migration_declarations(
+pub fn fold_migration_declarations(
     tables: &mut Vec<TableDeclaration>,
     operations: &[SchemaOperation],
 ) {

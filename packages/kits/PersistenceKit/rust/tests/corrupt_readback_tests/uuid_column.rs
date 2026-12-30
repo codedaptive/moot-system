@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A corrupt UUID column reads back as `CorruptStoredValue`; a valid one still round-trips.
 
 use crate::common;

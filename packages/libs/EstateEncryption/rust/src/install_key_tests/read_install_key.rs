@@ -1,3 +1,4 @@
+// codechi:test zut
 //! read_install_key: a read that never mints, never restores, never follows
 //!
 //! `read_install_key` reads the key file at `install_key_path(directory)` and

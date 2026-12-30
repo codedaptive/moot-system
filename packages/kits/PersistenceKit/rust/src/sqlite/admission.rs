@@ -31,6 +31,7 @@ mod sqlite_estate_file_state;
 mod sqlite_journal_format;
 #[cfg(any(test, feature = "test-support"))]
 mod sqlite_open_step;
+mod sqlite_storage_activate_frozen;
 mod sqlite_storage_activation;
 mod sqlite_storage_admission;
 mod wal_holds_nothing;

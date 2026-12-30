@@ -1,3 +1,4 @@
+// codechi:test zit
 //! An indexable delete predicate evaluates only its candidate rows.
 
 use super::scan_comparison::delete_counted;

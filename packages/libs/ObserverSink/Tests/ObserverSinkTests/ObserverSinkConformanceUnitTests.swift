@@ -9,10 +9,9 @@ import ObserverSink
 
 struct ObserverSinkConformanceTests {
 
-    // MARK: Schema version
-
-    @Test("StatsStore schema is version 6")
-    func schemaVersionIsSix() async throws {
-        #expect(StatsStore.schemaVersion == 6)
+    @Test("StatsStore schema is version 7")
+    func schemaVersionIsSeven() {
+        #expect(StatsStore.schemaVersion == 7)
+        #expect(StatsStore.schema.version == 7)
     }
 }

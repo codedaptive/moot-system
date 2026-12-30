@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use queuekit::{
     filename_for_job, FilesystemBackend, Job, JobId, ObservationStatus, QueueBackend, QueueError,
@@ -7,23 +7,7 @@ use queuekit::{
 use serde::Deserialize;
 use substrate_types::hlc::{HLCGenerator, HLC};
 
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("queuekit-completion-hlc-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).expect("create temp dir");
-        Self { path }
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
+use crate::filesystem_support::{write_and_claim, TempDir};
 
 fn job(id: &str) -> Job {
     Job {
@@ -34,13 +18,6 @@ fn job(id: &str) -> Job {
         payload: Vec::new(),
         extensions: serde_json::Map::new(),
     }
-}
-
-fn write_and_claim(backend: &FilesystemBackend, jobs: &[Job]) {
-    for job in jobs {
-        backend.write(job).expect("write job");
-    }
-    assert_eq!(backend.drain_available(100).expect("claim jobs").len(), jobs.len());
 }
 
 #[derive(Deserialize)]

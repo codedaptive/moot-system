@@ -1,24 +1,8 @@
 // CKSideSchema.swift
 //
-// Single SchemaDeclaration authority for ALL ConvergenceKit side tables.
-//
-// WHY ONE DECLARATION:
-// Side tables owned by ConvergenceKit use the _ck_* prefix and must share one
-// SchemaDeclaration (kitID "ConvergenceKit", single version counter, additive
-// migrations). Fragmenting across multiple SchemaDeclarations would require
-// callers to know which version counter governs each table, creating an
-// ordering hazard: two independent schemas could declare _ck_* tables whose
-// version counters advance separately and whose cross-table invariants are
-// invisible to the migration engine. One SchemaDeclaration, one counter, one
-// ensure(storage:) call — the migration path is always unambiguous.
-//
-// Governance: each additional _ck_* table increments the version. Migrations
-// are additive — a new table is added via Migration(fromVersion:toVersion:)
-// with a .createTable operation; new columns use .addColumn; new indices use
-// .addIndex.
-// The `tables` array reflects the FULL schema at the current version;
-// the `indices` array declares ALL indices that must exist after ensure();
-// migrations fill in the delta for devices already at a prior version.
+// ensure(storage:) opens one declaration for all _ck_* tables. Only
+// ConvergenceKitSchemaMigrations.upgradeConvergenceKitSchema(storage:admission:)
+// runs the hops for older stores.
 //
 // Side tables by version:
 //   v1  — _ck_sync_meta: LWW row-HLC per-record metadata (CloudKit pull).
@@ -42,23 +26,15 @@
 // HLC.wireBytes, the 16-byte lossless format in HLC.swift, reused verbatim
 // rather than reinvented per carrier:
 //   - _ck_sync_meta_cols gains col_hlc_wire (BLOB).
-//   - _ck_sync_meta gains sync_hlc_wire (BLOB); explicit upgrade repair can
-//     reconstruct shipped packed-only rows from sync_hlc.
+//   - _ck_sync_meta gains sync_hlc_wire (BLOB).
 //   - _ck_outbox gains hlc_wire (BLOB).
 // The legacy Int64 columns stay in the schema under the additive-only policy.
-// Runtime readers use wire columns; only the explicit upgrade repair reads
-// sync_hlc. Schema ensure and engine enable never run that repair. See the
+// Runtime readers use wire columns; nothing reads sync_hlc. See the
 // ColumnHLCStore.swift, SyncMetaStore.swift and OutboxEntry.swift file headers
 // for the per-carrier detail.
 //
 // Versions 4 and 5 have no migration of their own. The v3 → v6 step skips
 // them, and the version counter need not be contiguous.
-//
-// Call ensure(storage:) once per enable(); it is idempotent — all backends
-// use IF NOT EXISTS semantics via migrate(to:).
-//
-// The declaration is in CKSideSchema+Declaration.swift; ensure(storage:) and
-// the sync_hlc_wire backfill are in CKSideSchema+Ensure.swift.
 
 import Foundation
 import PersistenceKit
@@ -67,8 +43,7 @@ import PersistenceKit
 
 /// Namespace for ConvergenceKit's consolidated side-table schema.
 ///
-/// Public entry points provide schema-only `ensure(storage:)` and the explicit
-/// upgrade repair `backfillSyncHLCWireIfNeeded(storage:)`, alongside table name
+/// The public entry point is schema-only `ensure(storage:)`, alongside table name
 /// constants. The full `SchemaDeclaration` is not public: callers ensure the
 /// schema through the public function. It is `package` so that the Swift
 /// Federation engine can attach it read-only with `openExisting(schema:)` before

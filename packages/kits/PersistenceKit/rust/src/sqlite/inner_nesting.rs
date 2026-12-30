@@ -4,14 +4,12 @@ use super::*;
 
 impl Inner {
     /// Open a transaction or a nested savepoint, depending on current depth.
-    ///
-    /// Depth 0 → `BEGIN IMMEDIATE` (acquires the SQLite write lock up front).
-    /// Depth ≥ 1 → `SAVEPOINT tx_{depth}`, which is re-entrant-safe on the
-    /// same connection: a SAVEPOINT nested inside an open `BEGIN` is legal
-    /// and uses the outer transaction's write lock.
     pub(super) fn nest_begin(&mut self) -> rusqlite::Result<()> {
         if self.tx_depth == 0 {
-            self.conn.execute_batch("BEGIN IMMEDIATE")?;
+            self.conn.execute_batch(match self.phase {
+                OpenPhase::Frozen(_) => "BEGIN DEFERRED",
+                _ => "BEGIN IMMEDIATE",
+            })?;
         } else {
             let sp = format!("SAVEPOINT tx_{}", self.tx_depth);
             self.conn.execute_batch(&sp)?;
@@ -24,7 +22,6 @@ impl Inner {
 
     /// Commit the innermost transaction bracket.
     ///
-    /// Depth 1 → `COMMIT` (closes the outer `BEGIN IMMEDIATE`).
     /// Depth ≥ 2 → `RELEASE SAVEPOINT tx_{depth-1}` (merges the innermost
     /// savepoint into its parent bracket without closing the outer transaction).
     ///

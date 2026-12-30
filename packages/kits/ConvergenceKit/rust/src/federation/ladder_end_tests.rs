@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Every schema declaration this crate ships has a migration ladder that ends
 //! exactly at its declared version (PERSISTENCEKIT_SPEC I-7,
 //! `SchemaDeclaration::ladder_ends_at_declared_version`). A ladder that stopped

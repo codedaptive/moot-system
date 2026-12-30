@@ -12,4 +12,5 @@ pub(in crate::sqlite) enum OpenPhase {
     /// `SqliteStorage::admit`, after `activate`: an ordinary connection that
     /// still reports the state the admission found.
     Activated(SqliteEstateFileState),
+    Frozen(SqliteEstateFileState),
 }

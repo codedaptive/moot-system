@@ -1,3 +1,4 @@
+// codechi:test zit
 // Runs the backend-agnostic conformance suite against the PostgreSQL
 // backend, but ONLY when PERSISTENCEKIT_PG_URL names a reachable server.
 // Without it the test records a skip and passes (so the default crate run
@@ -17,18 +18,11 @@
 use crate::common;
 use crate::conformance;
 
+use crate::postgres_reset_estate::RESET_ESTATE;
 use common::TestDatabase;
 use conformance::{run_all, vector_fixtures, Factory};
 use persistence_kit::{BackendConfiguration, EstateConfiguration, PostgresStorage, Storage};
 use uuid::Uuid;
-
-/// Drops every schema but `public`, `information_schema` and the `pg_` system
-/// ones: the estate schema, the archive schema and any other an open or a
-/// custom migration made. The Swift twin runs the same statement.
-const RESET_ESTATE: &str = "DO $$ DECLARE s text; BEGIN \
-    FOR s IN SELECT nspname FROM pg_namespace \
-    WHERE nspname !~ '^pg_' AND nspname NOT IN ('public', 'information_schema') \
-    LOOP EXECUTE format('DROP SCHEMA %I CASCADE', s); END LOOP; END $$";
 
 // slow: 19 factory calls, each a schema reset and the open of an empty estate, then the group's own round
 // trips, the vector group's 1,001 single-row inserts among them.

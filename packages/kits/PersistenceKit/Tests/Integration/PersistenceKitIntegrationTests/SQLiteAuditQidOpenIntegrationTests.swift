@@ -1,3 +1,4 @@
+import PersistenceKitSchemaMigrations
 import Foundation
 import PersistenceKit
 import PersistenceKitSQLite
@@ -8,7 +9,7 @@ import Testing
 
 @Suite(.persistenceScratchDirectory)
 struct SQLiteAuditQidOpenIntegrationTests: WithIndicesDroppedFixture {
-    @Test func openAppendsAndReadsQidsOnAPreSplitHLCSQLiteAuditTable() async throws {
+    @Test func upgradedStoreAppendsAndReadsQidsOnAPreSplitHLCSQLiteAuditTable() async throws {
         let directory = try PersistenceScratchDirectory.directory("audit-qid-open")
         let url = directory.appendingPathComponent("estate.sqlite")
         do {
@@ -50,6 +51,7 @@ struct SQLiteAuditQidOpenIntegrationTests: WithIndicesDroppedFixture {
             estateID: estateID, backend: .sqlite(url: url, busyTimeout: 5),
             encryptionConfig: .plaintext, cacheConfig: .disabled))
         do {
+            _ = try await upgradeStorageLayout(of: storage, admission: mintSchemaUpgradeAdmission())
             try await storage.open(schema: Self.schema)
             try await storage.auditLog.append(AuditEvent(
                 estateUuid: estateID, rowId: rowID,

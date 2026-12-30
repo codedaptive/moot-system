@@ -3,14 +3,19 @@
 resolver = "2"
 members = [
     "packages/kits/ConvergenceKit/rust",
+    "packages/kits/ConvergenceKit/rust/schema-migrations",
     "packages/kits/ModelRuntimeKit/rust",
-    "packages/kits/ModelRuntimeKit/rust-providers",
+    "packages/kits/ModelRuntimeKit/rust/providers",
     "packages/kits/PersistenceKit/rust",
+    "packages/kits/PersistenceKit/rust/schema-migrations",
     "packages/kits/QueueKit/rust",
     "packages/libs/EstateEncryption/rust",
+    "packages/libs/LoopbackHTTP/rust",
     "packages/libs/ObserverSink/rust",
+    "packages/libs/ObserverSink/rust/schema-migrations",
     "packages/libs/OnnxRuntimeLib/rust",
     "packages/libs/SQLCipher/rust",
+    "packages/libs/ServingLib/rust",
 ]
 
 [workspace.package]
@@ -20,3 +25,4 @@ repository = "https://github.com/codedaptive/moot-system"
 
 [workspace.dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
+rusqlite = { version = "0.44", default-features = false, features = ["cache", "sqlcipher", "limits", "modern_sqlite"] }

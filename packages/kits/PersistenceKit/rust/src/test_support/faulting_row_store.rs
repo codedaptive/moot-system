@@ -79,4 +79,13 @@ impl RowStore for FaultingRowStore {
         }
         self.inner.count(table, predicate)
     }
+
+    fn count_grouped(
+        &self,
+        table: &str,
+        group_by: &crate::GroupKey,
+        predicate: Option<&StoragePredicate>,
+    ) -> StorageResult<Vec<crate::RowGroupCount>> {
+        self.inner.count_grouped(table, group_by, predicate)
+    }
 }

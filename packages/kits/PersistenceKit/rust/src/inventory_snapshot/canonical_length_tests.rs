@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests of the canonical serialized length and the builder's byte boundary.
 
 use super::*;

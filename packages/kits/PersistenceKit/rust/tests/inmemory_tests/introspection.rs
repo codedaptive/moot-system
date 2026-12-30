@@ -1,14 +1,18 @@
-//! StorageIntrospection (StorageStats) for InMemoryStorage.
-
+// codechi:test zit
 use super::*;
 
-// ─────────────────────────────────────────────────────────────────────
-// StorageIntrospection tests for InMemoryStorage.
-// ─────────────────────────────────────────────────────────────────────
+#[test]
+fn inmemory_migrate_needs_no_layout_row() {
+    let storage = make_storage();
+    assert_eq!(storage.table_exists("drawers"), Ok(true));
+    assert_eq!(storage.migrate(&SchemaDeclaration::new("k", 1, vec![])), Ok(()));
+    assert_eq!(storage.current_schema_version_for("k"), Ok(1));
+    assert_eq!(storage.current_schema_version_for("persistence-kit-layout"), Ok(0));
+}
+
 
 #[test]
 fn inmemory_introspection_row_count_zero_on_empty() {
-    // row_count must be 0 before any inserts.
     let storage = make_storage();
     let stats = storage.stats(0).unwrap();
     assert_eq!(stats.row_count, Some(0));
@@ -16,7 +20,6 @@ fn inmemory_introspection_row_count_zero_on_empty() {
 
 #[test]
 fn inmemory_introspection_row_count_reflects_inserts() {
-    // row_count tracks the number of rows inserted across all tables.
     let storage = make_storage();
     let id1 = Uuid::new_v4();
     let id2 = Uuid::new_v4();
@@ -34,7 +37,6 @@ fn inmemory_introspection_row_count_reflects_inserts() {
 
 #[test]
 fn inmemory_introspection_blob_count_reflects_puts() {
-    // blob_count tracks stored blob entries.
     let storage = make_storage();
     storage.blob_store().put("k1", b"hello").unwrap();
     storage.blob_store().put("k2", b"world").unwrap();
@@ -44,7 +46,6 @@ fn inmemory_introspection_blob_count_reflects_puts() {
 
 #[test]
 fn inmemory_introspection_logical_size_grows_with_blobs() {
-    // logical_size_bytes grows after adding a large blob.
     let storage = make_storage();
     let before = storage.stats(0).unwrap().logical_size_bytes;
     let payload = vec![0xFFu8; 1024];
@@ -55,7 +56,6 @@ fn inmemory_introspection_logical_size_grows_with_blobs() {
 
 #[test]
 fn inmemory_introspection_rollback_count_increments() {
-    // transaction_rollback_count increments when the user block returns Err.
     use persistence_kit::error::StorageError;
     let storage = make_storage();
     let before_stats = storage.stats(0).unwrap();
@@ -75,7 +75,6 @@ fn inmemory_introspection_rollback_count_increments() {
 
 #[test]
 fn inmemory_introspection_sqlite_fields_are_none() {
-    // SQLite-specific fields must be None for InMemory backend.
     let storage = make_storage();
     let stats = storage.stats(0).unwrap();
     assert_eq!(stats.page_size, None, "page_size must be None for InMemory");
@@ -87,7 +86,6 @@ fn inmemory_introspection_sqlite_fields_are_none() {
 
 #[test]
 fn inmemory_introspection_captured_at_matches_input() {
-    // captured_at_secs must equal the injected now_secs value.
     let storage = make_storage();
     let now = 1_700_000_000_i64;
     let stats = storage.stats(now).unwrap();

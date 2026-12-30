@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The wrapping row stores forward the projected read and never cache a projected result.
 
 use super::projected_support::{assert_id_only_rows, UnselectedCellStore};

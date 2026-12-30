@@ -1,3 +1,4 @@
+// codechi:test rit
 // Checks shared conflict-policy vectors through Federation's receive path.
 // The Swift twin, ConflictPolicyVectorTests.swift, reads the same file.
 // Expected outcomes come from SPEC B-4.

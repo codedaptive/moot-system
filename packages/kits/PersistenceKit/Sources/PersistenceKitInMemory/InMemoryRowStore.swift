@@ -94,4 +94,8 @@ final class InMemoryRowStore: RowStore, Sendable {
     func count(table: String, where predicate: StoragePredicate?) async throws -> Int {
         try await stateActor.countRows(table: table, where: predicate)
     }
+
+    func countGrouped(table: String, groupBy: GroupKey, where predicate: StoragePredicate?) async throws -> [RowGroupCount] {
+        try await stateActor.countGroupedRows(table: table, groupBy: groupBy, where: predicate)
+    }
 }

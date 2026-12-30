@@ -20,8 +20,7 @@ import SubstrateTypes
 // SubstrateTypes, SubstrateKernel, and SubstrateML. The inventory is in
 // docs/engineering/HARNESS_REFERENCE.md.
 // ─────────────────────────────────────────────────────────────────
-import PersistenceKit
-import PersistenceKitInMemory
+import QueueKitSharedTestSupport
 @testable import QueueKit
 
 /// The shared purge vectors and the backend-neutral scenarios, run against
@@ -124,10 +123,7 @@ final class PurgeCompletedTests {
     let root: URL
 
     init() throws {
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queuekit-purge-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        root = tmp
+        root = try makeQueueRoot()
     }
 
     deinit {
@@ -136,12 +132,10 @@ final class PurgeCompletedTests {
 
     // MARK: - FilesystemBackend
 
-    /// Scenario 1 on the filesystem: the purged jobs lose both their done/
-    /// file and their signal; the kept jobs keep both.
     @Test func filesystemPurgeRemovesTheOldestDoneJobsBeforeTheCutoff() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         try await PurgeScenario.removesTheOldestDoneJobs(fs)
-        let done = filesIn("done")
+        let done = filesIn(root, "done")
         for job in PurgeScenario.five {
             let kept = job.id.rawValue == "d" || job.id.rawValue == "g"
             #expect(done.contains(WireFormat.filename(for: job)) == kept, "job file of \(job.id.rawValue)")
@@ -150,18 +144,15 @@ final class PurgeCompletedTests {
     }
 
     @Test func filesystemPurgeIsBoundedAndIdempotent() async throws {
-        try await PurgeScenario.boundedAndIdempotent(try makeFilesystem())
+        try await PurgeScenario.boundedAndIdempotent(try makeFilesystemBackend(root: root))
     }
 
     @Test func filesystemPurgeSparesNewCurAndOtherStreams() async throws {
-        try await PurgeScenario.sparesNewCurAndOtherStreams(try makeFilesystem())
+        try await PurgeScenario.sparesNewCurAndOtherStreams(try makeFilesystemBackend(root: root))
     }
 
-    /// Only a decodable done/ file with its signal is a done job. A garbage
-    /// file, a decodable job with no signal, and a signal whose job is still
-    /// in cur/ all survive; only the signalled job a is purged.
     @Test func filesystemPurgeSparesUnsignalledAndRefusedFilesAndOrphanSignals() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         try await PurgeScenario.makeDone([PurgeScenario.job("a", at: 1)], on: fs)
         let doneDir = root.appendingPathComponent("done")
 
@@ -180,24 +171,21 @@ final class PurgeCompletedTests {
         try WireFormat.encoder.encode(signal).write(to: doneDir.appendingPathComponent("o.signal"))
 
         #expect(try await fs.purgeCompleted(stream: PurgeScenario.s, submittedBefore: PurgeScenario.cutoff, limit: 10) == 1)
-        let done = filesIn("done")
+        let done = filesIn(root, "done")
         #expect(!done.contains(WireFormat.filename(for: PurgeScenario.job("a", at: 1))), "the signalled job is purged")
         #expect(!done.contains("a.signal"))
         #expect(done.contains(garbage), "an undecodable refused file stays")
         #expect(done.contains(WireFormat.filename(for: u)), "a job file with no signal stays")
         #expect(done.contains("o.signal"), "a signal whose job is in cur/ stays")
-        #expect(filesIn("cur") == [WireFormat.filename(for: o)], "the cur job stays")
+        #expect(filesIn(root, "cur") == [WireFormat.filename(for: o)], "the cur job stays")
     }
 
     @Test func filesystemPurgeOrdersTiedSubmitTimesByLogicalCountThenNode() async throws {
-        try await PurgeScenario.ordersTiedSubmitTimes(try makeFilesystem())
+        try await PurgeScenario.ordersTiedSubmitTimes(try makeFilesystemBackend(root: root))
     }
 
-    /// A concurrent purger removes a's job file and signal just before this
-    /// purge unlinks a: the missing file is skipped, not counted and not an
-    /// error, and b is still purged.
     @Test func filesystemPurgeDoesNotCountAJobFileAConcurrentPurgerRemoved() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         let a = PurgeScenario.job("a", at: 1), b = PurgeScenario.job("b", at: 2)
         try await PurgeScenario.makeDone([a, b], on: fs)
         let doneDir = root.appendingPathComponent("done")
@@ -211,16 +199,12 @@ final class PurgeCompletedTests {
         }
         #expect(removed == 1, "only b was removed by this purge")
         #expect(try await PurgeScenario.doneIDs(fs).isEmpty)
-        #expect(filesIn("done").isEmpty, "no file or signal of a or b remains")
+        #expect(filesIn(root, "done").isEmpty, "no file or signal of a or b remains")
     }
 
-    /// An unlink that fails for a reason other than a missing file surfaces as
-    /// writeFailed carrying that errno, after a was already removed; done/ is
-    /// still synced once for the removal that happened.
-    // Root ignores the mode bits, so a read-only done/ cannot fail its unlink.
     @Test(.disabled(if: geteuid() == 0, "root ignores the mode bits"))
     func filesystemPurgeSurfacesAnUnlinkFailureAfterAPartialRemoval() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         let a = PurgeScenario.job("a", at: 1), b = PurgeScenario.job("b", at: 2)
         try await PurgeScenario.makeDone([a, b], on: fs)
         let bName = WireFormat.filename(for: b)
@@ -235,26 +219,22 @@ final class PurgeCompletedTests {
         #expect(chmod(doneDir.path, 0o755) == 0)
         #expect(try [doneInode()] == syncs.inodes, "one sync on done/ after the partial removal")
         #expect(try await PurgeScenario.doneIDs(fs) == ["b"])
-        let done = filesIn("done")
+        let done = filesIn(root, "done")
         #expect(done.contains("b.signal"), "b's signal remains")
         #expect(!done.contains(WireFormat.filename(for: a)), "a's job file is gone")
         #expect(!done.contains("a.signal"), "a's signal is gone")
     }
 
-    /// A purge that removes jobs syncs done/ once for the whole pass, not once
-    /// per job.
     @Test func filesystemPurgeSyncsDoneOnceWhenItRemovesJobs() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         try await PurgeScenario.makeDone([PurgeScenario.job("a", at: 1), PurgeScenario.job("b", at: 2)], on: fs)
         let syncs = SyncLog()
         #expect(try await purge(fs, syncs: syncs) == 2)
         #expect(try [doneInode()] == syncs.inodes, "one sync, on done/")
     }
 
-    /// When a concurrent purger removed every candidate first, this purge
-    /// unlinked nothing, so it neither counts nor syncs.
     @Test func filesystemPurgeDoesNotSyncWhenAConcurrentPurgerRemovedEverything() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         let a = PurgeScenario.job("a", at: 1), b = PurgeScenario.job("b", at: 2)
         try await PurgeScenario.makeDone([a, b], on: fs)
         let aName = WireFormat.filename(for: a)
@@ -266,15 +246,12 @@ final class PurgeCompletedTests {
         }
         #expect(removed == 0)
         #expect(syncs.inodes.isEmpty, "nothing was unlinked, so nothing is synced")
-        #expect(filesIn("done").isEmpty)
+        #expect(filesIn(root, "done").isEmpty)
     }
 
-    /// A failure on the very first unlink removes nothing: writeFailed, no
-    /// sync, and both jobs are still listed.
-    // Root ignores the mode bits, so a read-only done/ cannot fail its unlink.
     @Test(.disabled(if: geteuid() == 0, "root ignores the mode bits"))
     func filesystemPurgeDoesNotSyncWhenTheFirstUnlinkFails() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         try await PurgeScenario.makeDone([PurgeScenario.job("a", at: 1), PurgeScenario.job("b", at: 2)], on: fs)
         defer { chmod(doneDir.path, 0o755) }
         #expect(chmod(doneDir.path, 0o555) == 0)
@@ -285,11 +262,8 @@ final class PurgeCompletedTests {
         #expect(try await PurgeScenario.doneIDs(fs) == ["a", "b"])
     }
 
-    /// A job whose signal vanished after it was selected is still counted:
-    /// its job file was removed, the signal's ENOENT is not an error, and
-    /// done/ is synced.
     @Test func filesystemPurgeCountsAJobWhoseSignalIsAlreadyGone() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         let a = PurgeScenario.job("a", at: 1)
         try await PurgeScenario.makeDone([a], on: fs)
         let aName = WireFormat.filename(for: a)
@@ -299,17 +273,13 @@ final class PurgeCompletedTests {
             #expect(unlink(dir.appendingPathComponent("a.signal").path) == 0)
         }
         #expect(removed == 1)
-        #expect(!filesIn("done").contains(aName), "a's job file is gone")
+        #expect(!filesIn(root, "done").contains(aName), "a's job file is gone")
         #expect(try [doneInode()] == syncs.inodes, "one sync, on done/")
     }
 
-    /// A signal unlink that fails after its job file was removed surfaces as
-    /// writeFailed; the job file is gone, the signal remains, and done/ is
-    /// synced for the job file's removal.
-    // Root ignores the mode bits, so a read-only done/ cannot fail its unlink.
     @Test(.disabled(if: geteuid() == 0, "root ignores the mode bits"))
     func filesystemPurgeSurfacesASignalUnlinkFailureAndStillSyncs() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         let a = PurgeScenario.job("a", at: 1)
         try await PurgeScenario.makeDone([a], on: fs)
         defer { chmod(doneDir.path, 0o755) }
@@ -321,18 +291,15 @@ final class PurgeCompletedTests {
             }
         }
         #expect(chmod(doneDir.path, 0o755) == 0)
-        let done = filesIn("done")
+        let done = filesIn(root, "done")
         #expect(!done.contains(WireFormat.filename(for: a)), "a's job file is gone")
         #expect(done.contains("a.signal"), "a's signal remains")
         #expect(try [doneInode()] == syncs.inodes, "one sync, on done/")
     }
 
-    /// A done/ that cannot be listed is a backend failure, never an empty
-    /// purge.
-    // Root ignores the mode bits, so an unreadable done/ still lists.
     @Test(.disabled(if: geteuid() == 0, "root ignores the mode bits"))
     func filesystemPurgeSurfacesADoneListingFailure() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         try await PurgeScenario.makeDone([PurgeScenario.job("a", at: 1)], on: fs)
         defer { chmod(doneDir.path, 0o755) }
         #expect(chmod(doneDir.path, 0o000) == 0)
@@ -343,17 +310,14 @@ final class PurgeCompletedTests {
         }
     }
 
-    /// With no done/ directory there is nothing to purge: 0, no error.
     @Test func filesystemPurgeOfAMissingDoneDirectoryRemovesNothing() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         try FileManager.default.removeItem(at: doneDir)
         #expect(try await purge(fs, syncs: SyncLog()) == 0)
     }
 
-    /// A done job whose id is not a single path component ("x/y") stays,
-    /// even though its signal exists at done/x/y.signal inside done/.
     @Test func filesystemPurgeSkipsAJobWhoseIdIsNotAPathComponent() async throws {
-        let fs = try makeFilesystem()
+        let fs = try makeFilesystemBackend(root: root)
         let planted = doneDir.appendingPathComponent("planted-x-y")
         try WireFormat.encoder.encode(PurgeScenario.job("x/y", at: 1)).write(to: planted)
         let nested = doneDir.appendingPathComponent("x")
@@ -368,15 +332,15 @@ final class PurgeCompletedTests {
     // MARK: - PersistenceKitBackend (InMemory)
 
     @Test func persistenceKitPurgeRemovesTheOldestDoneJobsBeforeTheCutoff() async throws {
-        try await PurgeScenario.removesTheOldestDoneJobs(try await makePersistenceKit())
+        try await PurgeScenario.removesTheOldestDoneJobs(try await makeInMemoryPersistenceKitBackend())
     }
 
     @Test func persistenceKitPurgeIsBoundedAndIdempotent() async throws {
-        try await PurgeScenario.boundedAndIdempotent(try await makePersistenceKit())
+        try await PurgeScenario.boundedAndIdempotent(try await makeInMemoryPersistenceKitBackend())
     }
 
     @Test func persistenceKitPurgeOrdersTiedSubmitTimesByLogicalCountThenNode() async throws {
-        try await PurgeScenario.ordersTiedSubmitTimes(try await makePersistenceKit())
+        try await PurgeScenario.ordersTiedSubmitTimes(try await makeInMemoryPersistenceKitBackend())
     }
 
     /// 901 done jobs, one more than the 900-id delete chunk (InList.chunkSize,
@@ -386,7 +350,7 @@ final class PurgeCompletedTests {
     // slow: 901 jobs is the floor: one more than the 900-id delete InList.chunkSize (packages/kits/PersistenceKit/Sources/PersistenceKit/InListChunking.swift:26), which this test exists to cross.
     // Its cost is PersistenceKit InMemory (copy-on-write snapshot, then touched table and index copied on first write, InMemoryStorage.swift:477,1559; linear IN-list checks per candidate row, PredicateEvaluator.swift:99), reported to that lane (QueueKit NOTE #9667).
     @Test func persistenceKitPurgeCrossesTheDeleteChunkBoundary() async throws {
-        let backend = try await makePersistenceKit()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let jobs = (0..<901).map { PurgeScenario.job("j\($0)", at: 1 + Int64($0)) }
         #expect(try await backend.writeBatch(jobs) == 901)
         let drained = try await backend.drainAvailable(limit: 901)
@@ -400,7 +364,7 @@ final class PurgeCompletedTests {
     /// the cutoff: the purge removes done rows only, so the checkpoint still
     /// reads back its payload.
     @Test func persistenceKitPurgeSparesNewCurOtherStreamsAndCheckpoints() async throws {
-        let backend = try await makePersistenceKit()
+        let backend = try await makeInMemoryPersistenceKitBackend()
         let store = try QueueCheckpointStore(queue: QueueKit(backend: backend))
         let id = JobID(rawValue: "state"), payload = Data("cursor".utf8)
         #expect(try await store.compareAndSwap(
@@ -424,7 +388,7 @@ final class PurgeCompletedTests {
     /// A conformer that does not implement the purge gets the protocol
     /// default, which removes nothing and answers 0.
     @Test func defaultPurgeCompletedRemovesNothing() async throws {
-        let inner = try await makePersistenceKit()
+        let inner = try await makeInMemoryPersistenceKitBackend()
         try await PurgeScenario.makeDone([PurgeScenario.job("a", at: 1)], on: inner)
         let backend: any QueueBackend = ForwardingBackend(inner: inner)
         #expect(try await backend.purgeCompleted(stream: PurgeScenario.s, submittedBefore: PurgeScenario.cutoff, limit: 10) == 0)
@@ -432,18 +396,6 @@ final class PurgeCompletedTests {
     }
 
     // MARK: - helpers
-
-    /// A filesystem backend over this test's temp root, node id 1.
-    private func makeFilesystem() throws -> FilesystemBackend {
-        try FilesystemBackend(root: root, hlcGenerator: HLCGenerator(nodeID: 1))
-    }
-
-    /// A PersistenceKit backend over a fresh InMemory storage.
-    private func makePersistenceKit() async throws -> PersistenceKitBackend {
-        let storage = InMemoryStorage(configuration: EstateConfiguration(estateID: UUID(), backend: .inMemory))
-        try await PersistenceKitBackend.openSchema(on: storage)
-        return PersistenceKitBackend(storage: storage)
-    }
 
     private var doneDir: URL { root.appendingPathComponent("done") }
 
@@ -492,12 +444,6 @@ final class PurgeCompletedTests {
             throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: doneDir.path])
         }
         return UInt64(info.st_ino)
-    }
-
-    /// The sorted entry names in one of the queue's subdirectories.
-    private func filesIn(_ sub: String) -> [String] {
-        let dir = root.appendingPathComponent(sub).path
-        return ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted()
     }
 }
 

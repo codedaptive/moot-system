@@ -88,9 +88,7 @@ extension InMemoryKeyIndexTests {
     @Test func dropColumnOfPrimaryKeyLeavesNoMatches() async throws {
         let storage = try await kvStoreWithEightRows()
 
-        // `migrate` creates only tables that do not exist yet; `kv` exists, so
-        // its layout changes by the operation below alone.
-        try await storage.migrate(to: SchemaDeclaration(
+        try await storage.runAdmittedLadder(SchemaDeclaration(
             kitID: kit,
             version: 2,
             tables: [kvTable()],
@@ -111,7 +109,7 @@ extension InMemoryKeyIndexTests {
     @Test func addColumnOfNonKeyKeepsKeyDeleteAtOneVisit() async throws {
         let storage = try await kvStoreWithEightRows()
 
-        try await storage.migrate(to: SchemaDeclaration(
+        try await storage.runAdmittedLadder(SchemaDeclaration(
             kitID: kit,
             version: 2,
             tables: [kvTable()],

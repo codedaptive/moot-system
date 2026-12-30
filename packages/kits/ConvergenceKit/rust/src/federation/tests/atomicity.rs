@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Value write and HLC bookkeeping commit or roll back as one transaction.
 
 use super::*;

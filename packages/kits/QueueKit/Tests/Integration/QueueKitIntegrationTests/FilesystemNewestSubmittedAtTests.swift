@@ -7,6 +7,7 @@
 
 import Foundation
 import QueueKit
+import QueueKitSharedTestSupport
 import SubstrateTypes
 import Testing
 
@@ -14,9 +15,7 @@ import Testing
     let root: URL
 
     init() throws {
-        root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queuekit-newest-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        root = try makeQueueRoot()
     }
 
     private func backend() throws -> FilesystemBackend {

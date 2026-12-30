@@ -30,16 +30,14 @@ pub fn decode_job(bytes: &[u8]) -> Result<Job, serde_json::Error> {
         .ok_or_else(|| serde_json::Error::custom("missing 'submitted_at'"))?;
     let sa = RawObject::parse(sa_raw.get())
         .map_err(|_| serde_json::Error::custom("non-object 'submitted_at'"))?;
-    // node_id is written unsigned (0 ..= u32::MAX) and held as the signed
-    // i32 with the same bits.
-    let node = read_int(sa.get("node_id"), "submitted_at.node_id", 0, u32::MAX as i64)?;
+    let node = read_int(sa.get("node_id"), "submitted_at.node_id", 0..=u32::MAX as i64)?;
     let hlc = HLC {
-        physical_time: read_int(sa.get("physical_time"), "submitted_at.physical_time", i64::MIN, i64::MAX)?,
+        physical_time: read_int(sa.get("physical_time"), "submitted_at.physical_time", i64::MIN..=i64::MAX)?,
         logical_count: read_int(sa.get("logical_count"), "submitted_at.logical_count",
-                                i32::MIN as i64, i32::MAX as i64)? as i32,
+                                i32::MIN as i64..=i32::MAX as i64)? as i32,
         node_id: node as u32 as i32,
     };
-    let priority = read_int(obj.get("priority"), "priority", i64::MIN, i64::MAX)?;
+    let priority = read_int(obj.get("priority"), "priority", i64::MIN..=i64::MAX)?;
     let payload_str = read_str(obj.get("payload"), "payload")?;
     let payload = base64url_decode(&payload_str)
         .ok_or_else(|| serde_json::Error::custom("'payload' is not base64url"))?;

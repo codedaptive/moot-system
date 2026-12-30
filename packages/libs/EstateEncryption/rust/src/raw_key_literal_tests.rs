@@ -1,3 +1,4 @@
+// codechi:test zut
 //! Keying literal gate for `raw_key_literal` (request shard-keyhex).
 //!
 //! `raw_key_literal` turns a key's hex text into the `x'<hex>'` literal that a

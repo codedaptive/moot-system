@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Tests of `change_to_record`'s HLC stamping: an exhausted generator withholds the record, a supplied stamp bypasses it.
 
 use super::*;

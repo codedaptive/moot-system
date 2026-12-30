@@ -1,3 +1,4 @@
+import PersistenceKitSchemaMigrations
 // withIndicesDropped nested in and around the checkpoint brackets and itself,
 // and a window waiting behind a foreign transaction.
 
@@ -16,7 +17,7 @@ struct WithIndicesDroppedNestingTests: WithIndicesDroppedFixture {
         let ready = Signal(), release = Signal()
         let transaction = Task.detached {
             try await storage.transaction { _ in
-                try await storage.migrate(to: Self.v2)
+                try await migrateSchema(of: storage, to: Self.v2, admission: mintSchemaUpgradeAdmission())
                 await ready.send()
                 await release.wait()
                 throw BlockFailure.sample

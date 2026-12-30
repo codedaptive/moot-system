@@ -1,3 +1,4 @@
+// codechi:test zit
 //! AppendOnly is insert-if-absent (SPEC B-4, PLAYGROUND Rule 2; rulings S-217,
 //! S-218). A pulled record for a row this device already holds is a silent
 //! no-op, identical or differing: it counts as pulled, never as a conflict, and

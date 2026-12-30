@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A refused `_fed_peers` persist or outbox confirm fails `pair` or `push` with no completion.
 
 use super::support::*;

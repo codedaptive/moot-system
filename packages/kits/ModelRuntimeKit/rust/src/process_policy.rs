@@ -10,6 +10,20 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+mod start_unit;
+pub use start_unit::{set_start_unit, start_unit, starting_unit};
+pub(crate) use start_unit::start_unit_reason;
+mod start_unit_for;
+pub use start_unit_for::start_unit_for;
+#[cfg(test)]
+mod start_unit_for_tests;
+mod gpu_barred;
+pub use gpu_barred::gpu_barred;
+mod note_if_waiting;
+pub use note_if_waiting::note_if_waiting;
+#[cfg(test)]
+mod wait_rule_tests;
+
 /// What a load does when the Neural Engine refuses a model in this process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EngineRefusalRule {
@@ -96,7 +110,6 @@ pub fn set_gpu_first_models(models: BTreeSet<String>) {
     *GPU_FIRST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = models;
 }
 
-// Shared by tests that inspect or change the process-wide GPU-first set.
 #[cfg(test)]
 pub(crate) static GPU_FIRST_TEST_LOCK: Mutex<()> = Mutex::new(());
 

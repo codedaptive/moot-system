@@ -1,4 +1,4 @@
-use super::is_digest;
+use crate::is_digest::is_digest;
 
 /// Whether `value` is a well-formed weights ID: `<name>@<sha256>`, the
 /// identity of the exact weights a package carries, digest included.

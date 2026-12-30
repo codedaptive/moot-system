@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: an observed SQLite update keeps the full path for a per-table
 //! update subscriber and for an all-tables subscriber alike: one change per
 //! updated row, carrying the row's values and the columns whose value changed

@@ -1,3 +1,4 @@
+// codechi:test rit
 //! The whole-file key reaches SQL only as `"x'<hex>'"` (`PRAGMA key`, `ATTACH
 //! ... KEY`), so a FullDatabase key that is not 32 bytes is refused with
 //! `InvalidConfiguration` when the estate is opened or a shard is created,
@@ -145,7 +146,7 @@ unsafe extern "C" fn deny_key_pragma(
 // test's marker files. Other concurrently opened estates are unchanged.
 unsafe extern "C" fn install_key_pragma_denial(
     db: *mut ffi::sqlite3,
-    _: *mut *const c_char,
+    _: *mut *mut c_char,
     _: *const ffi::sqlite3_api_routines,
 ) -> c_int {
     let path = ffi::sqlite3_db_filename(db, b"main\0".as_ptr().cast());
@@ -202,7 +203,7 @@ fn key_pragma_failure_carries_result_codes() {
     let rusqlite::Error::SqliteFailure(code, Some(install_message)) = install_error else {
         panic!("the helper must retain SqliteFailure, got {install_error:?}");
     };
-    assert_eq!(code.extended_code, ffi::SQLITE_AUTH);
+    assert_eq!(i32::from(code.extended_code), ffi::SQLITE_AUTH);
     assert_eq!(std::fs::metadata(&install_path).unwrap().len(), 0, "no keyless install pages are written");
 
     let messages = [open_message, shard_message, install_message];

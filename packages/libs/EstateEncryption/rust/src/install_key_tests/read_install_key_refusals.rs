@@ -1,3 +1,4 @@
+// codechi:test zut
 //! read_install_key refusals (K-2, K-3): an unreadable key file, a link or a directory
 //! at the key path, and a key directory that cannot be inspected.
 

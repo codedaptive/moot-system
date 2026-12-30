@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use super::predicate_compare::{dataset_compare_non_null, dataset_non_null, dataset_predicate_eq, dataset_predicate_less};
-use crate::inmemory::predicate_comparison_null;
+use crate::inmemory::{predicate_comparison_null, sqlite_integer_cast};
 use crate::predicate::{like_matches, StoragePredicate};
 use crate::types::TypedValue;
 
@@ -16,38 +16,6 @@ pub(super) fn inmemory_evaluate_predicate(
     inmemory_evaluate_predicate_3v(pred, row) == Some(true)
 }
 
-/// Evaluate a `StoragePredicate` against an in-memory dataset row under
-/// SQLite three-valued logic: `Some(true)` TRUE, `Some(false)` FALSE, `None`
-/// UNKNOWN. The NULL and composition rules are the row store's
-/// (`inmemory::evaluate_predicate_3v`). Two things are this store's own: the
-/// comparison of two non-null values, and `BitmaskNone` on a non-null value
-/// that is not an Int or Bitmap, TRUE here and FALSE in the row store.
-///
-/// - A comparison (`Eq`, `Neq`, `Lt`, `Lte`, `Gt`, `Gte`) is UNKNOWN for an
-///   absent column, `Null` or scalar NaN on either side. Int and Float compare
-///   by exact numeric value, with equal values satisfying `Eq`, `Lte` and
-///   `Gte`, unlike the total sort's Int-first tiebreak (I-26).
-///   Other pairs use derived `PartialEq` for equality and
-///   `dataset_predicate_less` for ordering; nested array elements keep their
-///   derived equality, and a pair that does not order makes `Lt` / `Gt` FALSE.
-/// - `In(column, values)`: an empty list is FALSE on every row, NULL and NaN
-///   included (SQLite `x IN ()`; the SQLite compilers render `1=0`, the
-///   PostgreSQL compilers `FALSE`). Otherwise a NULL or scalar NaN column is
-///   UNKNOWN. A matching member is TRUE, including across Int and Float;
-///   failing that, a `Null` or scalar NaN member makes it UNKNOWN, and none
-///   FALSE.
-/// - `LikePattern` (the shared matcher `predicate::like_matches`, as the row
-///   store uses; `Like` is that rule with no escape) and the bitmask
-///   operators are UNKNOWN on a NULL column, `BitmaskNone` included.
-///   Otherwise `LikePattern` matches a Text and the bitmask operators test
-///   an Int or Bitmap; on a non-null value of any other type `LikePattern`,
-///   `BitmaskAll`, `BitmaskAny` and `BitwiseEq` are FALSE and `BitmaskNone`
-///   is TRUE.
-/// - `IsNull`, `IsNotNull`, `IsTrue` and `IsFalse` are never UNKNOWN.
-/// - `Not` keeps UNKNOWN; `And` is FALSE if any conjunct is FALSE, else
-///   UNKNOWN if any is UNKNOWN, else TRUE (an empty `And` is TRUE); `Or` is
-///   TRUE if any disjunct is TRUE, else UNKNOWN if any is UNKNOWN, else FALSE
-///   (an empty `Or` is FALSE).
 fn inmemory_evaluate_predicate_3v(
     pred: &StoragePredicate,
     row: &BTreeMap<String, TypedValue>,
@@ -97,6 +65,7 @@ fn inmemory_evaluate_predicate_3v(
         }),
         IsNull(c) => Some(dataset_non_null(row, &c.name).is_none()),
         IsNotNull(c) => Some(dataset_non_null(row, &c.name).is_some()),
+        IsText(c) => Some(dataset_non_null(row, &c.name).is_some_and(TypedValue::is_stored_as_text)),
         In(c, values) => {
             if values.is_empty() {
                 return Some(false);
@@ -119,22 +88,17 @@ fn inmemory_evaluate_predicate_3v(
             TypedValue::Text(text) => Some(like_matches(text, pattern, *escape)),
             _ => Some(false),
         },
-        BitmaskAll { column, mask } => match dataset_non_null(row, &column.name)? {
-            TypedValue::Int(i) | TypedValue::Bitmap(i) => Some((i & mask) == *mask),
-            _ => Some(false),
-        },
-        BitmaskAny { column, mask } => match dataset_non_null(row, &column.name)? {
-            TypedValue::Int(i) | TypedValue::Bitmap(i) => Some((i & mask) != 0),
-            _ => Some(false),
-        },
-        BitmaskNone { column, mask } => match dataset_non_null(row, &column.name)? {
-            TypedValue::Int(i) | TypedValue::Bitmap(i) => Some((i & mask) == 0),
-            // A non-null value of another type has no bits set here.
-            _ => Some(true),
-        },
-        BitwiseEq { column, expected, mask } => match dataset_non_null(row, &column.name)? {
-            TypedValue::Int(i) | TypedValue::Bitmap(i) => Some((i & mask) == *expected),
-            _ => Some(false),
-        },
+        BitmaskAll { column, mask } => {
+            sqlite_integer_cast(dataset_non_null(row, &column.name)?).map(|i| (i & mask) == *mask)
+        }
+        BitmaskAny { column, mask } => {
+            sqlite_integer_cast(dataset_non_null(row, &column.name)?).map(|i| (i & mask) != 0)
+        }
+        BitmaskNone { column, mask } => {
+            sqlite_integer_cast(dataset_non_null(row, &column.name)?).map(|i| (i & mask) == 0)
+        }
+        BitwiseEq { column, expected, mask } => {
+            sqlite_integer_cast(dataset_non_null(row, &column.name)?).map(|i| (i & mask) == *expected)
+        }
     }
 }

@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Vectors 1-3: the seam refuses, repeats and stands aside on a routed `sqlite_open_v2`.
 
 use crate::common::ScratchDir;

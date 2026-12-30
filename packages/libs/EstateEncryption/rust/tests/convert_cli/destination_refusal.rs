@@ -1,3 +1,4 @@
+// codechi:test zut
 //! V13 and gates 3 and 6: a destination the export refuses exits 1 with the refusal
 //! line and leaves the source and the existing file as they were.
 

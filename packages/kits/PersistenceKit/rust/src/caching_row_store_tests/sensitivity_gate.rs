@@ -1,3 +1,4 @@
+// codechi:test zit
 //! CachingRowStore tests: the sensitivity gate on hot-tier admission.
 
 use super::support::{make_storage, make_caching, id_predicate, row, row_with_provenance};

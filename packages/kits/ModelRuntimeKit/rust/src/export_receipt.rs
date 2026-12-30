@@ -6,7 +6,11 @@
 //! integers are JSON integers (MODELRUNTIMEKIT_SPEC § Receipts beside a model
 //! asset). Swift twins: `ModelPackageReceipt`, `ModelReceiptFile`.
 
+mod read_failure;
+mod read_receipt;
 mod read_bytes;
+mod read_bytes_if_present;
+mod receipt_name_beside;
 mod model_package_receipt;
 mod model_package_receipt_impl;
 mod model_package_receipt_error;
@@ -14,8 +18,14 @@ mod display_for_model_package_receipt_error;
 mod error_for_model_package_receipt_error;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod receipt_name_beside_tests;
+#[cfg(test)]
+mod read_bytes_if_present_tests;
 
-pub use read_bytes::*;
+pub use read_bytes::read_bytes;
+pub use read_bytes_if_present::read_bytes_if_present;
+pub use receipt_name_beside::receipt_name_beside;
 pub use model_package_receipt::*;
 pub use model_package_receipt_error::*;
 

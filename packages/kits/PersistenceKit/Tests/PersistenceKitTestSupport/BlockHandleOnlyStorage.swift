@@ -52,14 +52,18 @@ public final class BlockHandleOnlyStorage: Storage, @unchecked Sendable {
     public var datasetStore: any DatasetStore { get throws { try inner.datasetStore } }
 
     public func open(schema: SchemaDeclaration) async throws { try await inner.open(schema: schema) }
+
+    public func schemaLadderBase() -> SchemaLadderBase? { inner.schemaLadderBase() }
     /// Forward read-only registration; it requires no transaction write handle.
     public func openExisting(schema: SchemaDeclaration) async throws { try await inner.openExisting(schema: schema) }
+    public func openExistingForUpgrade(schema: SchemaDeclaration) async throws { try await inner.openExistingForUpgrade(schema: schema) }
     /// Forward catalog checks unchanged, including while a transaction is open.
     public func tableExists(_ name: String) async throws -> Bool { try await inner.tableExists(name) }
     /// Forward the audit-table catalog check unchanged, as `tableExists`.
     public func auditTableExists() async throws -> Bool { try await inner.auditTableExists() }
     /// Forward the database fact unchanged; it needs no transaction write handle.
     public func hasNoTables() async throws -> Bool { try await inner.hasNoTables() }
+    public func databaseHasUserTables() async throws -> Bool { try await inner.databaseHasUserTables() }
     /// Forward the ledger read unchanged; it writes nothing.
     public func schemaLedgerVersion(for kitID: String) async throws -> SchemaLedgerVersion {
         try await inner.schemaLedgerVersion(for: kitID)

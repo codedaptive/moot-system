@@ -1,3 +1,4 @@
+// codechi:test rit
 // keyless_conformance.rs
 //
 // Conformance suite pinning "SQLCipher keyless == stock SQLite" behaviour.

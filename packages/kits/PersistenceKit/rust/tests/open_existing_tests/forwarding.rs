@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The forwarding wrappers answer open_existing from their inner store.
 
 use std::sync::Arc;
@@ -29,7 +30,7 @@ mod wrappers {
         assert_eq!(wrapper.open_existing(&legacy_at(3)), Ok(()), "the inner registration answers");
         assert_eq!(
             wrapper.open_existing(&legacy_at(4)),
-            Err(requires_migration()),
+            Err(requires_migration(3, 4)),
             "the inner refusal comes through unchanged"
         );
     }
@@ -41,7 +42,7 @@ mod wrappers {
         assert_eq!(wrapper.open_existing(&legacy_at(3)), Ok(()), "the inner registration answers");
         assert_eq!(
             wrapper.open_existing(&legacy_at(4)),
-            Err(requires_migration()),
+            Err(requires_migration(3, 4)),
             "the inner refusal comes through unchanged"
         );
     }

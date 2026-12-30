@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Table-aware protection: `drawers.subject` is sealed, `kg_facts.subject` is not.
 
 // ─────────────────────────────────────────────────────────────────────────────

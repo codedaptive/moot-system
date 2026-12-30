@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Audit and schema-version reads raise instead of panicking on an unreadable value.
 
 use persistence_kit::audit_log::AuditEvent;

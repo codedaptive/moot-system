@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The teardown's SIGKILLs and notices, the cleanup gate, and how a poll reads.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -35,7 +36,7 @@ fn end_and_reap_after_the_pipe_reader_reaped_returns_the_cached_status() {
     let dir = scratch();
     let root = dir.path();
     frames(&[ack(1, "p")], root, "ack1.bin");
-    let mootai = child_with(EXITING_CHILD, root, MootAIChildLimits::new(0, 0, 10), None, None);
+    let mootai = child_with(EXITING_CHILD, root, MootAIChildLimits::new(0, 0), None, None);
     let signals = mootai.lock().signals_sent.clone();
     // The load starts the child and returns after its answer, so its pid is on
     // file; the owner stays alive so no unload stops the child.

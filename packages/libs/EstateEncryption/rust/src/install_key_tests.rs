@@ -18,12 +18,17 @@ mod encrypted_estate_scan;
 mod encrypted_estate_manifest;
 #[cfg(not(windows))]
 mod platform_default;
+mod platform_default_product;
+#[cfg(not(windows))]
+mod platform_default_in_folder;
 mod loaded_install_key_debug;
 #[cfg(feature = "harness-keyfile")]
 mod harness;
 mod read_no_follow;
 mod remove_install_key;
 mod remove_install_key_refusals;
+mod remove_install_key_backup;
+mod move_install_key_backup;
 mod repair_install_key;
 mod read_install_key;
 mod read_install_key_refusals;

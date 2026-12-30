@@ -246,12 +246,15 @@ impl DatasetStore for SqliteDatasetStoreShim {
         let projection = match columns {
             Some(cols) if !cols.is_empty() => {
                 validate_projected_columns(&table_name, cols, None)?;
-                let declared = dataset_declared_columns(&guard.conn, &table_name)?;
+                let declared: Option<std::collections::HashSet<String>> =
+                    dataset_declared_columns(&guard.conn, &table_name)?.map(|columns| columns.into_keys().collect());
                 validate_projected_columns(&table_name, cols, declared.as_ref())?;
                 cols.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")
             }
             _ => "*".to_string(),
         };
+
+        validate_dataset_text_predicate(&guard.conn, &table_name, predicate)?;
 
         let mut sql = format!("SELECT {projection} FROM {}", quote_identifier(&table_name));
         let mut binds: Vec<SqlValue> = Vec::new();

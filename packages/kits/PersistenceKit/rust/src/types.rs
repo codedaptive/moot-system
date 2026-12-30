@@ -9,9 +9,11 @@ pub type RowKey = uuid::Uuid;
 
 mod column;
 mod column_type;
+mod column_type_is_stored_as_text;
 mod row_handle;
 mod storage_row;
 mod typed_value;
+mod typed_value_is_stored_as_text;
 
 pub use column::Column;
 pub use column_type::ColumnType;

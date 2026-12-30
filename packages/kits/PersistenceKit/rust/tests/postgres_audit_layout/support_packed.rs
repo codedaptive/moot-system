@@ -11,7 +11,7 @@ pub(super) fn packed(h: &HLC) -> i64 {
 
 /// The legacy audit table (`hlc_packed`, superseded by ruling R-35), in the estate
 /// schema, holding one row for `event`. Without `with_reason` it has no `reason` column.
-pub(super) fn make_packed_layout(client: &mut postgres::Client, event: &AuditEvent) {
+pub(crate) fn make_packed_layout(client: &mut postgres::Client, event: &AuditEvent) {
     make_packed_layout_with(client, event, true)
 }
 

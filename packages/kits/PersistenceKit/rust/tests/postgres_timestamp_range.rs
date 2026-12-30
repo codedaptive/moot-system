@@ -1,3 +1,4 @@
+// codechi:test zit
 //! A TIMESTAMPTZ read from PostgreSQL is accepted only inside the codec's
 //! round-trip range, [`MIN_ROUND_TRIP_MS`, `MAX_ROUND_TRIP_MS`]
 //! (0001-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z) after the

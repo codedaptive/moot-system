@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Unit tests: Fingerprint and Array values round-trip.
 
 use super::*;

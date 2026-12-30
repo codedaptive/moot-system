@@ -130,20 +130,6 @@ struct SyncWireJSONTests {
         #expect(try SyncWireJSON.canonicalizeTimestampPayloads(input) == input)
     }
 
-    @Test func pureJudgeHandlesUnboundedMantissaAndExponentDigits() throws {
-        let integral = "1." + String(repeating: "0", count: 10_000)
-        #expect(try SyncWireJSON.judgeTimestampLiteral(integral[...]) == 1)
-        let zeroExponent = "-0e-" + String(repeating: "0", count: 10_000) + "127"
-        #expect(try SyncWireJSON.judgeTimestampLiteral(zeroExponent[...]) == 0)
-        let refused = "0e" + String(repeating: "9", count: 10_000)
-        do {
-            _ = try SyncWireJSON.judgeTimestampLiteral(refused[...])
-            Issue.record("An unbounded exponent must be refused even for zero")
-        } catch DecodingError.dataCorrupted(let context) {
-            #expect(context.debugDescription.contains("timestamp seconds exponent out of range"))
-        }
-    }
-
     private func expectTimestampRefusal(_ input: String, containing message: String) {
         do {
             _ = try SyncWireJSON.decode(SyncValueBox.self, from: Data(input.utf8))

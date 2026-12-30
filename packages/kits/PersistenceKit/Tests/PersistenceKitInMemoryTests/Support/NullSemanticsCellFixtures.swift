@@ -72,6 +72,7 @@ let matrixCells: [NullCell] = [
     // stored NULL both read as NULL.
     both("isNull(v)", .isNull(nullsCol("v")), ["sn", "ab"], not: ["n1", "n2"]),
     both("isNotNull(v)", .isNotNull(nullsCol("v")), ["n1", "n2"], not: ["sn", "ab"]),
+    both("isText(s)", .isText(nullsCol("s")), ["n1", "n2"], not: ["sn", "ab"]),
     both("isNull(s) text column", .isNull(nullsCol("s")), ["sn", "ab"], not: ["n1", "n2"]),
     both("isNotNull(s) text column", .isNotNull(nullsCol("s")), ["n1", "n2"], not: ["sn", "ab"]),
     both("isTrue", .isTrue, allRows, not: []),

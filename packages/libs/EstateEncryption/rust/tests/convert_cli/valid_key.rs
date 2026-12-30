@@ -1,3 +1,4 @@
+// codechi:test zut
 //! The success path: a valid key in either case exports the source and prints the
 //! destination's counts.
 

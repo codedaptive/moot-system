@@ -54,6 +54,20 @@ pub fn inode(path: &Path) -> u64 {
     std::fs::symlink_metadata(path).unwrap().ino()
 }
 
+pub fn assert_unavailable<T: std::fmt::Debug>(
+    result: estate_encryption::MigrationResult<T>,
+    path: &Path,
+    expected_detail: &str,
+) {
+    match result {
+        Err(estate_encryption::MigrationError::InstallKeyUnavailable { path: actual, detail }) => {
+            assert_eq!(actual, path.display().to_string());
+            assert_eq!(detail, expected_detail);
+        }
+        other => panic!("expected InstallKeyUnavailable, got {other:?}"),
+    }
+}
+
 pub const KEY_A: [u8; 32] = [0xA5; 32];
 pub const KEY_B: [u8; 32] = [0x5A; 32];
 

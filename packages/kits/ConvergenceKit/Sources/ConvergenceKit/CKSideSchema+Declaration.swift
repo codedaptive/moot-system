@@ -15,10 +15,8 @@ extension CKSideSchema {
 
     package static let declaration: SchemaDeclaration = {
         // sync_hlc_wire: full-width HLC.wireBytes. Comparisons use it in place of
-        // the legacy `sync_hlc` packed column. _ck_sync_meta is the one carrier with
-        // shipped v1.0.33 data. The v9 → v10 step only adds the nullable column;
-        // explicit upgrade repair reconstructs packed-only rows from `sync_hlc` via
-        // LegacyPackedHLCMigration, which has the recoverability proof.
+        // the legacy `sync_hlc` packed column. The v9 → v10 step only adds the
+        // nullable column; nothing fills it for rows written before v10.
         let syncHLCWireDecl = ColumnDeclaration(name: "sync_hlc_wire", type: .blob, nullable: true)
         let syncMetaDecl = TableDeclaration(
             name: syncMetaTable,
@@ -288,12 +286,8 @@ extension CKSideSchema {
                 //   tracking. That self-heals, and no backfill is needed: the
                 //   untruncated physicalTime was never persisted before v10.
                 //
-                //   `sync_hlc_wire` (_ck_sync_meta) is the one carrier with shipped
-                //   data. This migration only adds the nullable column; ensure and
-                //   engine enable leave packed-only rows unchanged. The explicit
-                //   upgrade repair (backfillSyncHLCWireIfNeeded, CKSideSchema+Ensure.swift) rebuilds the
-                //   full-width value from `sync_hlc` via LegacyPackedHLCMigration.
-                //   That file has the recoverability proof.
+                //   `sync_hlc_wire` (_ck_sync_meta): this migration only adds the nullable
+                //   column, like the other two; a NULL wire reads as no HLC.
                 Migration(fromVersion: 9, toVersion: 10, operations: [
                     .addColumn(table: syncMetaColsTable, column: colHLCWireDecl),
                     .addColumn(table: syncMetaTable, column: syncHLCWireDecl),

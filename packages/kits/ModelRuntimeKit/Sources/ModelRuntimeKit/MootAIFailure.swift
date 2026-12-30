@@ -18,7 +18,6 @@ public enum MootAIFailure: Error, Sendable, Equatable, CustomStringConvertible {
     /// The child cannot start: its executable is unavailable, or its process
     /// does not start ("start <name>: ...").
     case unavailable(String)
-    /// The same request lost two children ("mootai child died twice on one request: <reason>").
     case inferenceFailed(String)
     /// The child answered out of protocol ("mootai answered out of protocol:
     /// <reason>"), or answered without the payload its request asks for.

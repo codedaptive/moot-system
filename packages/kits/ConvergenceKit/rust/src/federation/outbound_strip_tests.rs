@@ -1,3 +1,4 @@
+// codechi:test zit
 // ─── unit tests (pure merge logic) ────────────────────────────────────────────
 
 use super::*;

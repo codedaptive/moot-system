@@ -1,12 +1,55 @@
+// codechi:test zit
 use super::*;
 use crate::process_policy::LLMLINGUA_LOAD_LABEL;
 use crate::protocol::WorkerRequest;
+use crate::quiet_backend::Quiet;
 use crate::{ChipSlotCount, ModelComputeUnit, ModelHost, ModelHostError, ModelHostLoaders, ModelPackageDescriptor,
     RuntimeFailure};
 
 const DESCRIPTOR: &str = r#"{"packageID":"p","checkpointRevision":"r","assets":[],"tokenizerHash":"","architecture":"llmlingua2-mbert-onnx","precision":"fp16","backendABI":"onnx-llmlingua2-token-scores-v2","adapterVersion":"a","supportedTaskKinds":["token-scoring"],"languages":["en"],"inputLimit":512,"outputLimit":0,"installedBytes":0,"estimatedPeakBytes":1}"#;
 
-fn request(json: serde_json::Value) -> WorkerRequest { serde_json::from_value(json).unwrap() }
+fn request(json: serde_json::Value) -> WorkerRequest { serde_json::from_str(&json.to_string()).unwrap() }
+
+#[test]
+fn answer_marks_failed_dead_encoder_and_scorer() {
+    use std::sync::Arc;
+    use crate::{HostedPairScorer, HostedPlacement, HostedSpanEncoder, HostedTextKind};
+
+    struct Failing(bool);
+    impl HostedSpanEncoder for Failing {
+        fn encode(&self, _: &[String], _: HostedTextKind) -> Result<Vec<Vec<f32>>, ModelHostError> {
+            Err(ModelHostError::Failed("model failed".into()))
+        }
+        fn hosted_placement(&self) -> Option<HostedPlacement> { None }
+        fn is_dead(&self) -> bool { self.0 }
+    }
+    impl HostedPairScorer for Failing {
+        fn score(&self, _: &str, _: &[String]) -> Result<Vec<f32>, ModelHostError> {
+            Err(ModelHostError::Failed("model failed".into()))
+        }
+        fn hosted_placement(&self) -> Option<HostedPlacement> { None }
+        fn is_dead(&self) -> bool { self.0 }
+    }
+    for (scorer, dead) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut loaders = ModelHostLoaders::default();
+        if scorer {
+            loaders.pair_scorers.insert("m".into(), Box::new(move |_, _| Ok(Arc::new(Failing(dead)))));
+        } else {
+            loaders.span_encoders.insert("m".into(), Box::new(move |_, _| Ok(Arc::new(Failing(dead)))));
+        }
+        let host = ModelHost::new(loaders);
+        let operation = if scorer {
+            serde_json::json!({"score": {"model": "m", "query": "q", "passages": ["p"]}})
+        } else {
+            serde_json::json!({"encode": {"model": "m", "textKind": "span", "texts": ["p"]}})
+        };
+        let mut json = serde_json::json!({"protocolVersion": 6, "requestId": 1});
+        json.as_object_mut().unwrap().extend(operation.as_object().unwrap().clone());
+        let response = answer(&request(json), &host);
+        assert_eq!(response.error.as_deref(), Some("model failed"), "scorer={scorer} dead={dead}");
+        assert_eq!(response.error_code.as_deref() == Some("dead"), dead, "scorer={scorer} dead={dead}");
+    }
+}
 
 /// Swift twin: `MootAIWireTests.answersOverAnEmptyHost`.
 #[test]
@@ -38,12 +81,9 @@ fn answers_over_an_empty_host() {
     assert_eq!(states, ["arctic-embed-s-w60 off"]);
 }
 
-/// The refusal loader's mapping under the process's default rule (lib tests
-/// never set the rule; `host_registration_tests` covers Wait): every failure,
-/// `ResourceDenied` among them, is off by its wire name; and a load the rule
-/// stopped is waiting with the restart both ports share.
 #[test]
 fn the_backend_loader_maps_the_rule_stop_to_waiting() {
+    let _guard = crate::process_policy::GPU_FIRST_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let host = ModelHost::new(ModelHostLoaders {
         backends: Some(backend_loader_with_refusal(LLMLINGUA_LOAD_LABEL, |descriptor, _| {
             match descriptor.checkpoint_revision.as_str() {
@@ -70,19 +110,6 @@ fn the_backend_loader_maps_the_rule_stop_to_waiting() {
         Some(format!("{LOAD_STOPPED_BY_REFUSAL_RULE}; restart mootai with --gpu-first \"llmlingua\"").as_str()));
 }
 
-/// A backend that answers nothing; its load is all the unload test needs.
-struct Idle;
-impl crate::ModelRuntimeBackend for Idle {
-    fn classify(&mut self, _: &crate::ClassificationRequest, _: &std::sync::atomic::AtomicBool)
-        -> Result<crate::RuntimeClassification, RuntimeFailure> { Err(RuntimeFailure::UnsupportedPackage) }
-    fn generate(&mut self, _: &crate::StructuredGenerationRequest, _: &std::sync::atomic::AtomicBool)
-        -> Result<crate::RuntimeGeneration, RuntimeFailure> { Err(RuntimeFailure::UnsupportedPackage) }
-    fn observed_memory(&self, now_millis: i64) -> crate::RuntimeMemorySample {
-        crate::RuntimeMemorySample { resident_bytes: None, worker_bytes: None, sampled_at_millis: now_millis }
-    }
-    fn unload(&mut self) {}
-}
-
 /// Swift twin: `MootAIWireTests.backendLoaderReturnsPlacementOnReload`.
 /// Three loads of one model record GPU, then CPU, then CPU again: the second
 /// catches a loader that keeps its first answer, the third one that reports
@@ -99,7 +126,7 @@ fn backend_loader_returns_placement_on_reload() {
             model: "own-load-reload".into(), requested_unit: ModelComputeUnit::NeuralEngine,
             unit, fallback_reason: Some(reason.into()),
         });
-        Ok(Box::new(Idle))
+        Ok(Box::new(Quiet))
     });
     let mut descriptor: ModelPackageDescriptor = serde_json::from_str(DESCRIPTOR).unwrap();
     descriptor.package_id = descriptor.derived_package_id().unwrap();
@@ -126,7 +153,7 @@ fn backend_loader_returns_own_concurrent_placement() {
                 unit, fallback_reason: Some(reason.into()),
             });
             barrier.wait();
-            Ok(Box::new(Idle))
+            Ok(Box::new(Quiet))
         })
     };
     let load_a = make_loader("own-load-concurrent-a", ModelComputeUnit::Gpu, "neuralEngine: refused a");
@@ -151,7 +178,7 @@ fn backend_loader_returns_own_concurrent_placement() {
 #[test]
 fn an_unload_takes_no_slot() {
     let host = ModelHost::new(ModelHostLoaders {
-        backends: Some(backend_loader(|_, _| Ok(Box::new(Idle)))), ..Default::default() });
+        backends: Some(backend_loader(|_, _| Ok(Box::new(Quiet)))), ..Default::default() });
     let mut descriptor: ModelPackageDescriptor = serde_json::from_str(DESCRIPTOR).unwrap();
     descriptor.package_id = descriptor.derived_package_id().unwrap();
     let id = descriptor.package_id.clone();
@@ -178,6 +205,28 @@ fn a_package_no_loader_serves_is_unsupported() {
         (Some("unsupportedPackage"), Some("modelOff")));
 }
 
+#[test]
+fn a_fresh_classifier_load_refused_on_identity_is_recorded_off() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let host = ModelHost::new(ModelHostLoaders {
+        backends: Some(Box::new(move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok((Box::new(Quiet), None))
+        })), ..Default::default()
+    });
+    let descriptor: ModelPackageDescriptor = serde_json::from_str(DESCRIPTOR).unwrap();
+    let response = answer(&request(serde_json::json!({"protocolVersion": 6, "requestId": 1,
+        "classifierLoad": {"descriptor": descriptor}})), &host);
+    assert_eq!((response.runtime_failure.as_deref(), response.error_code.as_deref()),
+        (Some("unsupportedPackage"), None));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(host.load_states().iter().find(|status| status.model == "p").map(|status| status.state),
+        Some(crate::ModelLoadState::Off));
+}
+
 /// A load error named by no `RuntimeFailure` carries no typed reason, so it
 /// reaches the parent as `unavailableBackend` (MODELRUNTIMEKIT_SPEC § The compute ladder).
 #[test]
@@ -190,3 +239,52 @@ fn a_load_failure_with_an_unknown_name_is_unavailable_backend() {
         "classifierLoad": {"descriptor": serde_json::to_value(&descriptor).unwrap()}})), &host);
     assert_eq!(refused.runtime_failure.as_deref(), Some("unavailableBackend"));
 }
+
+#[test]
+fn backend_loader_with_refusal_queues_skipped_units() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use crate::compile_ahead::CompileAheadQueue;
+    use crate::{ModelCompiledEntry, ModelPlacements, RungFailure};
+    let tried = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&tried);
+    let compiled = Arc::new(AtomicBool::new(false));
+    let loader = backend_loader_with_refusal(LLMLINGUA_LOAD_LABEL, move |_, _| {
+        crate::walk_under_rule("refusal-compile-ahead", None, ModelComputeUnit::NeuralEngine, &[],
+            &ModelPlacements::default(), crate::process_policy::EngineRefusalRule::FallBack, || false, || {},
+            |unit| match unit {
+                ModelComputeUnit::NeuralEngine if compiled.load(Ordering::SeqCst) => ModelCompiledEntry::InPlace,
+                ModelComputeUnit::NeuralEngine => ModelCompiledEntry::Missing,
+                _ => ModelCompiledEntry::None,
+            },
+            |unit| {
+                log.lock().unwrap().push(unit);
+                compiled.store(unit == ModelComputeUnit::NeuralEngine, Ordering::SeqCst);
+                Ok::<_, RungFailure<RuntimeFailure>>(Box::new(Quiet) as Box<dyn crate::ModelRuntimeBackend>)
+            }).map_err(|failure| crate::runtime_failure_for_walk(failure, |error| error)).map(|(backend, _)| backend)
+    });
+    let mut descriptor: ModelPackageDescriptor = serde_json::from_str(DESCRIPTOR).unwrap();
+    descriptor.package_id = descriptor.derived_package_id().unwrap();
+    assert_eq!(loader(&descriptor, None).unwrap().1, Some(crate::HostedPlacement { unit: ModelComputeUnit::Gpu,
+        fallback_reason: Some("neural-engine: compiled entry missing; compiling ahead".into()) }));
+    CompileAheadQueue::shared().wait_idle();
+    assert_eq!(*tried.lock().unwrap(), [ModelComputeUnit::Gpu, ModelComputeUnit::NeuralEngine]);
+}
+
+#[test]
+fn backend_loader_maps_a_no_rung_walk_to_its_reasons() {
+    use std::sync::Arc;
+    use crate::compile_ahead::CompileAheadQueue;
+    use crate::{ModelCompiledEntry, ModelPlacements, RungFailure};
+    let loader = backend_loader_on(|_, _| {
+        crate::walk_under_rule("no-rung-wire", None, ModelComputeUnit::NeuralEngine, &[], &ModelPlacements::default(),
+            crate::process_policy::EngineRefusalRule::FallBack, || false, || {}, |_| ModelCompiledEntry::None,
+            |unit| Err::<Box<dyn crate::ModelRuntimeBackend>, _>(RungFailure::Absent(format!("no {} provider", unit.as_str()))))
+            .map_err(|failure| crate::runtime_failure_for_walk(failure, |_| RuntimeFailure::InferenceFailed)).map(|(backend, _)| backend)
+    }, Arc::new(CompileAheadQueue::new()));
+    let mut descriptor: ModelPackageDescriptor = serde_json::from_str(DESCRIPTOR).unwrap();
+    descriptor.package_id = descriptor.derived_package_id().unwrap();
+    assert_eq!(loader(&descriptor, None).err(),
+        Some(ModelHostError::Failed("neural-engine: no neural-engine provider; gpu: no gpu provider; cpu: no cpu provider".into())));
+}
+

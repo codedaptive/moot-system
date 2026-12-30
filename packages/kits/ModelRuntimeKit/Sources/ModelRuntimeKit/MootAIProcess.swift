@@ -16,6 +16,7 @@ final class MootAIProcess: @unchecked Sendable {
     let writes = DispatchQueue(label: MootAIChild.subsystem + ".mootai.write")
     let lock = NSLock()
     var stopped = false
+    var readerOwnsStdout = false
     /// Answers read from this child (the actor counts them, under its isolation).
     var answers = 0
     /// Seconds a graceful stop of this child waits for it to exit after its
@@ -65,41 +66,38 @@ final class MootAIProcess: @unchecked Sendable {
                              reapObservation: reapObservation)
     }
 
-    /// Start `process` with piped stdin and stdout (stderr passed through),
-    /// returning the parent's ends: stdin's write end and stdout's read end.
-    /// The write end of stdin is marked `F_SETNOSIGPIPE`: a frame written to a
-    /// child that has died, or closed its stdin, fails with EPIPE, which the
-    /// write reports as a typed error, instead of raising SIGPIPE, whose
-    /// default action would kill the parent this child exists to protect.
-    ///
-    /// - Throws: `MootAIFailure.unavailable` naming `name` when the process
-    ///   cannot start.
     static func start(_ process: Process, name: String) throws -> (stdin: FileHandle, stdout: FileHandle) {
         let input = Pipe()
         let output = Pipe()
-        // Every pipe end close-on-exec, as soon as the pipes exist: a process another
-        // thread spawns without closing inherited descriptors would otherwise hold our
-        // ends open, so a dead child's write would never fail and its stdout never end
-        // (measured: the McpOneShot test under concurrent suites). This narrows the
-        // window to the instant between pipe() and these calls; it does not close it.
-        // The child still gets its ends: they are duplicated onto its 0 and 1.
-        for end in [input.fileHandleForReading, input.fileHandleForWriting, output.fileHandleForReading, output.fileHandleForWriting] {
+        let ends = [input.fileHandleForReading, input.fileHandleForWriting, output.fileHandleForReading, output.fileHandleForWriting]
+        for end in ends {
             _ = fcntl(end.fileDescriptor, F_SETFD, FD_CLOEXEC)
         }
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
-            throw MootAIFailure.unavailable("start \(name): F_SETNOSIGPIPE failed (errno \(errno))")
+            let failure = MootAIFailure.unavailable("start \(name): F_SETNOSIGPIPE failed (errno \(errno))")
+            for end in ends { try? end.close() }
+            throw failure
         }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.standardError
         do { try process.run() } catch {
+            for end in ends { try? end.close() }
             throw MootAIFailure.unavailable("start \(name): \(error)")
         }
         return (input.fileHandleForWriting, output.fileHandleForReading)
     }
 
     /// A teardown: it kills and reaps the child with the same bounded wait, and
-    /// nothing follows it that could use the result.
-    deinit { stop(graceful: false) }
+    /// nothing follows it that could use the result. It then closes stdout's read
+    /// end unless a frame reader owns it (`readFrames`), which closes it itself
+    /// once its reading ends.
+    deinit {
+        stop(graceful: false)
+        lock.lock()
+        let readerOwns = readerOwnsStdout
+        lock.unlock()
+        if !readerOwns { try? stdout.close() }
+    }
 }
 #endif

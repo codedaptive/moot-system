@@ -128,4 +128,26 @@ struct PostgreSQLConnectionStringTests {
         _ = try await PostgreSQLTestDatabase.strings("DROP ROLE \"\(role)\"", in: cs)
         if let opened { Issue.record("open with percent-encoded credentials failed: \(opened)") }
     }
+
+    @Test
+    func queryErrorCarriesNoCredential() async {
+        let storage = PostgreSQLStorage(configuration: EstateConfiguration(
+            estateID: UUID(),
+            backend: .postgresql(connectionString: redactionConnectionString, poolSize: 1)
+        ))
+        do {
+            _ = try await storage.tableExists("drawers-s3cretPW")
+            Issue.record("tableExists accepted a name that is not an identifier")
+        } catch {
+            let described = String(describing: error)
+            let reflected = String(reflecting: error)
+            let redacted = (error as? StorageError) == .invalidIdentifier(name: "drawers-[REDACTED]")
+            #expect(redacted, "the error is not the redacted invalidIdentifier")
+            #expect(!described.contains("s3cretPW"), "String(describing:) carries the password")
+            #expect(!reflected.contains("s3cretPW"), "String(reflecting:) carries the password")
+            #expect(described.contains("[REDACTED]"), "String(describing:) lacks [REDACTED]")
+            #expect(reflected.contains("[REDACTED]"), "String(reflecting:) lacks [REDACTED]")
+        }
+        await storage.close()
+    }
 }

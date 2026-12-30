@@ -1,7 +1,3 @@
-// SQLiteStorage+Schema.swift
-//
-// SQLiteStorage's schema entry points: open, migrate, rename, ladder replay.
-
 import Foundation
 import SQLCipher
 import PersistenceKit
@@ -9,17 +5,6 @@ import EstateEncryption
 import SubstrateTypes
 
 extension SQLiteStorage {
-    // Schema DDL (open, migrate, renameSchemaKit, replayLadder) is a write
-    // and goes through the same foreign-write gate as row writes: another
-    // task's open transaction holds it until it ends.
-    // openExisting only reads the file and registers declarations in memory.
-    //
-    // Every registration entry below (open, openExisting, migrate, replayLadder)
-    // validates all SQL identifiers first, then the kit ID: before the write
-    // gate, before any ledger, meta or audit table is created, and before
-    // openExisting's PRAGMA table_xinfo runs. A refused declaration leaves the
-    // file exactly as it was.
-
     /// Apply `schema`, evicting this storage's present-read cache on success or failure.
     /// Emits no `TableChange`; a first open's cache is empty, so eviction is a no-op.
     public func open(schema: SchemaDeclaration) async throws {
@@ -41,10 +26,14 @@ extension SQLiteStorage {
     /// registered types, so a surviving entry would answer with the old decoding.
     /// Emits no `TableChange`.
     public func openExisting(schema: SchemaDeclaration) async throws {
+        try await registerExisting(schema, checkingLayout: true)
+    }
+
+    func registerExisting(_ schema: SchemaDeclaration, checkingLayout: Bool) async throws {
         let caching = rowStore as? CachingRowStore
         do {
             try schema.validateTableNames()
-            try await backend.openExistingSchema(schema)
+            try await backend.openExistingSchema(schema, checkingLayout: checkingLayout)
             await caching?.invalidateAllPresent()
         } catch {
             await caching?.invalidateAllPresent()
@@ -94,39 +83,7 @@ extension SQLiteStorage {
         return try await backend.gatedWrite { backend in try backend.renameSchemaKit(from: oldKitID, to: newKitID) }
     }
 
-    /// Run migrations, evicting this storage's present-read cache on success or failure.
-    /// Evicts even if an earlier hop committed before failure; emits no `TableChange`.
     public func migrate(to schema: SchemaDeclaration) async throws {
-        let caching = rowStore as? CachingRowStore
-        do {
-            try schema.validateTableNames()
-            try await backend.gatedWrite { backend in try backend.applyMigrations(schema) }
-            await caching?.invalidateAllPresent()
-        } catch {
-            await caching?.invalidateAllPresent()
-            throw error
-        }
-    }
-
-    /// The columns `schema`'s ladder adds from `fromVersion` up that this
-    /// file lacks. Empty when the objects behind the ledger row all exist.
-    public func missingLadderColumns(schema: SchemaDeclaration, fromVersion: Int) async throws -> [LadderColumn] {
-        try await backend.missingLadderColumns(schema: schema, fromVersion: fromVersion)
-    }
-
-    /// Replay `schema`'s hops from `fromVersion` up, ledger untouched: the
-    /// repair for an estate whose ledger row outran its objects.
-    /// Evicts this storage's present-read cache after success or failure,
-    /// without emitting a `TableChange`.
-    public func replayLadder(schema: SchemaDeclaration, fromVersion: Int) async throws {
-        let caching = rowStore as? CachingRowStore
-        do {
-            try schema.validateTableNames()
-            try await backend.gatedWrite { backend in try backend.replayLadder(schema: schema, fromVersion: fromVersion) }
-            await caching?.invalidateAllPresent()
-        } catch {
-            await caching?.invalidateAllPresent()
-            throw error
-        }
+        try await open(schema: schema)
     }
 }

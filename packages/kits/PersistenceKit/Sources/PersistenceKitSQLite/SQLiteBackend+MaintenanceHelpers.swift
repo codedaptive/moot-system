@@ -61,8 +61,8 @@ extension SQLiteBackend {
     }
 
     func volumeAvailableBytes() -> Int64? {
-        let dir = connection.url.deletingLastPathComponent()
-        guard let values = try? dir.resourceValues(
+        guard let dir = Self.volumeDirectory(forDatabaseAt: connection.url.path) else { return nil }
+        guard let values = try? URL(fileURLWithPath: dir, isDirectory: true).resourceValues(
             forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
             let capacity = values.volumeAvailableCapacityForImportantUsage
         else { return nil }

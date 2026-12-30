@@ -1,3 +1,4 @@
+// codechi:test zit
 //! The autocommit check (PERSISTENCEKIT_SPEC B-2c). After a full disk or an
 //! I/O error SQLite can roll the whole open transaction back by itself while
 //! the block is still running. The backend then fails the block with

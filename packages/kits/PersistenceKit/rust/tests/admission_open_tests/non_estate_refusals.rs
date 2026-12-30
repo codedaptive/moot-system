@@ -1,3 +1,4 @@
+// codechi:test zit
 //! `admit` refuses a non-SQLite backend and a path that names no estate file as `InvalidConfiguration`.
 
 use super::*;

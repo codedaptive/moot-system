@@ -311,6 +311,9 @@ impl DatasetStore for PgDatasetStore {
             }
             _ => schema.columns.clone(),
         };
+        crate::error::validate_text_predicate_columns(&table_name, predicate, |c| {
+            schema.columns.iter().find(|d| d.name == c).map(|d| d.column_type)
+        })?;
 
         let col_select = projected
             .iter()

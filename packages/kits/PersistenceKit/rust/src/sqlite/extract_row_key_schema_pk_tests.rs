@@ -1,3 +1,4 @@
+// codechi:test zit
 //! Unit tests: `extract_row_key` reads the declared primary key.
 
 use super::*;

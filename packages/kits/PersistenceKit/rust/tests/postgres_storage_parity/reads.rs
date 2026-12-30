@@ -1,3 +1,4 @@
+// codechi:test rit
 //! Fingerprint, array and JSON reads, refused binds, read errors and undeclared columns.
 
 use persistence_kit::error::StorageError;
