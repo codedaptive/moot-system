@@ -43,7 +43,7 @@ test-support = ["pg-test-support", "estate-encryption/test-init-seam", "rusqlite
 test-features = ["test-support"]
 
 [dependencies]
-substrate-types = { package = "substrate-types", git = "https://github.com/codedaptive/moot-core", tag = "v1.2.0" }
+substrate-types = { package = "substrate-types", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.9" }
 uuid = { version = "1", features = ["v4"] }
 rusqlite = { workspace = true }
 # Compiles packages/libs/SQLCipher's amalgamation unedited and links the archive whole;
