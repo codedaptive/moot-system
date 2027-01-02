@@ -24,4 +24,4 @@ test = false
 [dependencies]
 loopback-http = { path = "../../LoopbackHTTP/rust" }
 serde_json = { workspace = true }
-substrate-kernel = { package = "substrate-kernel", git = "https://github.com/codedaptive/moot-core", tag = "v1.2.0" }
+substrate-kernel = { package = "substrate-kernel", git = "https://github.com/codedaptive/moot-core", tag = "v1.1.9" }
