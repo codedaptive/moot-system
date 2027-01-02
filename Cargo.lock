@@ -871,6 +871,11 @@ dependencies = [
 [[package]]
 name = "intellectus-lib"
 version = "0.1.0"
+source = "git+https://github.com/codedaptive/moot-core?tag=v1.1.9#2fbefc04fe270c41b33640dea40355afe4a20ed1"
+
+[[package]]
+name = "intellectus-lib"
+version = "0.1.0"
 source = "git+https://github.com/codedaptive/moot-core?tag=v1.2.0#89690f05dcc94f3fc5474786b8386011bdda3a92"
 
 [[package]]
@@ -1228,7 +1233,7 @@ name = "observer-sink"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "intellectus-lib",
+ "intellectus-lib 0.1.0 (git+https://github.com/codedaptive/moot-core?tag=v1.1.9)",
  "persistence-kit",
  "rusqlite",
  "serde_json",
@@ -1412,7 +1417,7 @@ dependencies = [
  "aes-gcm",
  "chrono",
  "estate-encryption",
- "intellectus-lib",
+ "intellectus-lib 0.1.0 (git+https://github.com/codedaptive/moot-core?tag=v1.1.9)",
  "libc",
  "native-tls",
  "persistence-kit",
@@ -1573,7 +1578,7 @@ dependencies = [
 name = "queuekit"
 version = "0.1.0"
 dependencies = [
- "intellectus-lib",
+ "intellectus-lib 0.1.0 (git+https://github.com/codedaptive/moot-core?tag=v1.1.9)",
  "notify",
  "persistence-kit",
  "serde",
@@ -2005,7 +2010,7 @@ name = "substrate-kernel"
 version = "1.0.0"
 source = "git+https://github.com/codedaptive/moot-core?tag=v1.2.0#89690f05dcc94f3fc5474786b8386011bdda3a92"
 dependencies = [
- "intellectus-lib",
+ "intellectus-lib 0.1.0 (git+https://github.com/codedaptive/moot-core?tag=v1.2.0)",
  "substrate-types",
 ]
 
